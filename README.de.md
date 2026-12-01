@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Native-First, React-Native-kompatibles, evidenzbasiertes (Zero-Lie) Open-Source Mobile APM**
+**Native-First, Flutter- & React-Native-kompatibles, evidenzbasiertes (Zero-Lie) Open-Source Mobile APM**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -13,13 +13,13 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch**
 
-**[🚀 Interaktive Live-Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [Architektur](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [RN-Adapter](docs/sdk-react-native.md) · [Benchmarks](benchmarks/REPORT.md) · [Changelog](CHANGELOG.md)
+**[🚀 Interaktive Live-Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [Architektur](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter-Adapter](docs/sdk-flutter.md) · [RN-Adapter](docs/sdk-react-native.md) · [Benchmarks](benchmarks/REPORT.md) · [Changelog](CHANGELOG.md)
 
 <br />
 
 <a href="https://caliper-apm.github.io/caliper/?lang=de&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Klicken für Interaktive Live-Demo" width="100%" /></a>
 
-*Console 2.4 mit Echtdaten auf einer einzigen Zero-CGO-Go-Binary (~15 MiB im Leerlauf / ~69 MiB bei 30.000 Events): DDSketch (±2%) P50/P90/P95/P99-Trends, Release-Rollout-Marker, Native vs. React Native Vergleich, Dark/Light-Theme und 6-sprachige Oberfläche.*
+*Console 2.4 mit Echtdaten auf einer einzigen Zero-CGO-Go-Binary (~15 MiB im Leerlauf / ~69 MiB bei 30.000 Events): DDSketch (±2%) P50/P90/P95/P99-Trends, Release-Rollout-Marker, Native / Flutter / React Native Slicing (inkl. UI-vs.-Raster-Fluency), Dark/Light-Theme und 6-sprachige Oberfläche.*
 
 </div>
 
@@ -37,26 +37,26 @@
 
 ## Warum Caliper APM?
 
-Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritische Kernpfade (Feeds, Startzeit, Netzwerk, Medien)** und **React Native für schnell iterierende Produkt-Screens** ein. Caliper APM schließt diese Lücke mit fünf Kernprinzipien:
+Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritische Kernpfade (Feeds, Startzeit, Netzwerk, Medien)** und **Flutter oder React Native für schnell iterierende Produkt-Screens** ein. Caliper APM schließt diese Lücke mit fünf Kernprinzipien:
 
-1. **Native-First-Kern + Erstklassiger RN-Adapter**: `sdk-android` (Kotlin + NDK) und `sdk-ios` (Swift SPM + C/Mach) haben **null React-Native-Abhängigkeiten**. Hybride Apps binden `sdk-react-native` nahtlos in denselben nativen Lebenszyklus, W3C-`traceparent` und dieselbe Symbolisierung ein.
-2. **Zero-Lie-Statistik-Engine**: Abhängigkeitsfreies Pure-Go **DDSketch ($\alpha = 2\%$)** für zusammenführbare `P50 / P90 / P95 / P99`-Quantile, **`DDSketchKSTest`**, fenstergeclusterte Z-Tests für Fluency sowie **Benjamini-Hochberg-FDR**-Korrektur. Keine Null-Auffüllung fehlender Tage, strikte Zero-Frame-Isolation und explizite Stichprobengrenzen (`n >= 100`).
-3. **Integrierte Zero-CGO-Auto-Symbolisierung**: Löst **R8/ProGuard**, **Source Map v3 (JS/Hermes)**, **Mach-O `.dSYM` / ELF `.so` DWARF (inkl. Inline-Expansion, Swift 5+ & Itanium-C++-Demangler)** und **Breakpad `.sym`** direkt im Go-Prozess auf — ohne externe Symbolicator-Dienste.
+1. **Native-First-Kern + Erstklassige Flutter- & RN-Adapter**: `sdk-android` (Kotlin + NDK) und `sdk-ios` (Swift SPM + C/Mach) haben **null Flutter- oder React-Native-Abhängigkeiten**. Hybride und Cross-Platform-Apps binden `sdk-flutter` (`caliper_flutter`) und `sdk-react-native` nahtlos in denselben nativen Lebenszyklus, W3C-`traceparent` und dieselbe Symbolisierung ein.
+2. **Zero-Lie-Statistik-Engine**: Abhängigkeitsfreies Pure-Go **DDSketch ($\alpha = 2\%$)** für zusammenführbare `P50 / P90 / P95 / P99`-Quantile, **`DDSketchKSTest`**, fenstergeclusterte Z-Tests für Fluency sowie **Benjamini-Hochberg-FDR**-Korrektur. Keine Null-Auffüllung fehlender Tage, strikte Zero-Frame- & Algorithmus-Isolation (inkl. `flutter_frame_timings`) und explizite Stichprobengrenzen (`n >= 100`).
+3. **Integrierte Zero-CGO-Auto-Symbolisierung (6 Formate)**: Löst **R8/ProGuard**, **Source Map v3 (JS/Hermes)**, **Mach-O `.dSYM` / ELF `.so` DWARF (inkl. Inline-Expansion, Swift 5+ & Itanium-C++-Demangler)**, **Flutter Dart AOT DWARF (`--split-debug-info`, Multi-ABI Build-ID & `PC-1`)** und **Breakpad `.sym`** direkt im Go-Prozess auf — ohne externe Symbolicator-Dienste.
 4. **CI/CD-Release-Gate & AI-Nativer MCP-Server**: `caliper-gate` CLI / GitHub Action blockiert statistisch signifikante Regressionen automatisch (`PASS` / `BLOCK` / `GATED` + artefaktreiner Binary-Size-Vergleich), und der Pure-Go-MCP-Server (`POST /v1/mcp` + `caliper-mcp`) verbindet Cursor, Claude Code, Codex und Antigravity mit RBAC-Mandantentrennung und **ohne serverseitige LLM-Keys**.
 5. **Single-Binary in 60s → Horizontaler Cluster**: Lokal in Sekunden mit einer Go-Binary (Embedded WAL mit automatischer Kompaktierung) starten und in Produktion ohne SDK-Änderung auf **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm** skalieren.
 
 ---
 
-## Mobile-SDK-Funktionsmatrix (Android · iOS · React Native)
+## Mobile-SDK-Funktionsmatrix (Android · iOS · Flutter · React Native)
 
-| Bereich | Android SDK (Kotlin + C++ NDK · **0 RN-Deps**) | iOS SDK (Swift SPM + `8.4 KiB` C/Mach · **0 RN-Deps**) | React Native Adapter (Optional TS) |
-|---|---|---|---|
-| **Kaltstart & Fluency** | 3-Phasen-Kaltstart, `FrameMetrics` (`DEADLINE` vs. `heuristic`), `Looper`-Verlauf, `CaliperWatchdog` | 3-Phasen-Kaltstart, `CADisplayLink` (120Hz ProMotion), Mach-`thread_suspend`-Watchdog ohne Deadlock | JS-Event-Loop-`LongTask`, Routing & Native-vs-RN-Slicing |
-| **Crash · ANR · FOOM** | NDK `libcaliper_native.so` (ohne `libc++_shared.so`, `SIGQUIT`-ANR-Forwarding) + `ApplicationExitInfo` | Pure-C Mach-Exception + `sigaltstack` + **9-Zweig-FOOM-Detektor** + `MetricKit`-Parser | Unbehandelte JS/Hermes-Fehler via `SourceMap v3` auf TS/TSX-Zeilen |
-| **Netzwerk · CPU · Build** | 5-Phasen-`OkHttp`-Wasserfall + W3C `traceparent` + Gradle-ASM9/R8-Plugins, `CaliperCpuProfiler` | Transparenter `CaliperAutoURLSessionDelegate`, `CaliperIOSCPUProfiler` (Mach-PC-Sampling), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA | `wrapFetchForDenominator` (5 Fehlerdomänen · **`42 ns` / 550× Bridge-Reduktion**) |
-| **Schutz & Koexistenz** | Keine fragilen Global-Hooks; `CaliperExternalProbeBridge` bindet Matrix/KOOM/eigene Probes an; FNV-1a-Lease + begrenzte Disk-Queue | Identisch: `CaliperExternalProbeBridge`, PII-bereinigtes Ring-Log & auditierter Remote-Log-Abruf | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client |
+| Bereich | Android SDK (Kotlin + C++ NDK · **0 RN/Flutter-Deps**) | iOS SDK (Swift SPM + `8.4 KiB` C/Mach · **0 RN/Flutter-Deps**) | Flutter-Adapter (`caliper_flutter` · **0 Dritt-Dart-Deps**) | React Native Adapter (Optional TS) |
+|---|---|---|---|---|
+| **Kaltstart & Fluency** | 3-Phasen-Kaltstart, `FrameMetrics` (`DEADLINE` vs. `heuristic`), `Looper`-Verlauf, `CaliperWatchdog` | 3-Phasen-Kaltstart, `CADisplayLink` (120Hz ProMotion), Mach-`thread_suspend`-Watchdog ohne Deadlock | Pure Flutter & Add-to-App, `flutter_frame_timings` (**UI- vs. Raster-Split** via `max(build, raster)`) | JS-Event-Loop-`LongTask`, Routing & Native/Flutter/RN-Slicing |
+| **Crash · ANR · FOOM** | NDK `libcaliper_native.so` (ohne `libc++_shared.so`, `SIGQUIT`-ANR-Forwarding) + `ApplicationExitInfo` | Pure-C Mach-Exception + `sigaltstack` + **9-Zweig-FOOM-Detektor** + `MetricKit`-Parser | `FlutterError` / `PlatformDispatcher` + 100 % Native-NDK/Mach/ANR/FOOM-Wiederverwendung + **Dart AOT DWARF** | Unbehandelte JS/Hermes-Fehler via `SourceMap v3` auf TS/TSX-Zeilen |
+| **Netzwerk · CPU · Build** | 5-Phasen-`OkHttp`-Wasserfall + W3C `traceparent` + Gradle-ASM9/R8-Plugins, `CaliperCpuProfiler` | Transparenter `CaliperAutoURLSessionDelegate`, `CaliperIOSCPUProfiler` (Mach-PC-Sampling), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA | `dart:io` `CaliperHttpOverrides` (5 Domänen · W3C `traceparent` · **~500× Kompression**), `CaliperNavigatorObserver`, `--split-debug-info`-Batch-Upload | `wrapFetchForDenominator` (5 Fehlerdomänen · **`42 ns` / 550× Bridge-Reduktion**) |
+| **Schutz & Koexistenz** | Keine fragilen Global-Hooks; `CaliperExternalProbeBridge` bindet Matrix/KOOM/eigene Probes an; FNV-1a-Lease + begrenzte Disk-Queue | Identisch: `CaliperExternalProbeBridge`, PII-bereinigtes Ring-Log & auditierter Remote-Log-Abruf | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client |
 
-### Einzeilige SDK-Integration ([`sdk-android.md`](docs/sdk-android.md) · [`sdk-ios.md`](docs/sdk-ios.md) · [`sdk-react-native.md`](docs/sdk-react-native.md))
+### Einzeilige SDK-Integration ([`sdk-android.md`](docs/sdk-android.md) · [`sdk-ios.md`](docs/sdk-ios.md) · [`sdk-flutter.md`](docs/sdk-flutter.md) · [`sdk-react-native.md`](docs/sdk-react-native.md))
 
 ```kotlin
 // Android (Application.onCreate) — inkl. Gradle-ASM9- & R8-Plugins
@@ -68,6 +68,12 @@ window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 // iOS (SwiftPM) — inkl. SwiftUI .caliperScene() & URLSession-Proxy
 let client = CaliperIOSAgent.install(config: config)
 CaliperIOSAgent.markFirstContentFrame()
+```
+
+```dart
+// Flutter (Pure Flutter & Add-to-App) — UI-vs.-Raster-Fluency & Dart AOT DWARF
+await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
+runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
 ```
 
 ```ts
@@ -89,7 +95,7 @@ caliperRN.setScene('home_feed');
 </p>
 
 - **Datenebene vs. Kontrollschleife**: Mobile SDKs senden gzip-komprimierte Telemetrie (`POST /v1/ingest`, W3C `traceparent`) und beziehen im Rückkanal deterministische FNV-1a-Sampling-Leases (`GET /v1/policy`) sowie auditierte Remote-Log-Aufträge; die CI-Pipeline lädt Symbole und `binary_size_bytes` hoch.
-- **Zero-CGO Pure-Go-Kernplattform**: `server/cmd/caliper` (`CGO_ENABLED=0`) bündelt Fail-Closed-Mandanten-RBAC, Zero-Lie-Statistik (`DDSketch ±2%`, geclusterter Z-Test, KS, FDR) sowie In-Process-Symbolisierung für alle 5 Formate (R8, SourceMap v3, Mach-O `.dSYM`/ELF `.so` DWARF, Swift 5+ / C++, Breakpad) ohne externe Sidecars.
+- **Zero-CGO Pure-Go-Kernplattform**: `server/cmd/caliper` (`CGO_ENABLED=0`) bündelt Fail-Closed-Mandanten-RBAC, Zero-Lie-Statistik (`DDSketch ±2%`, geclusterter Z-Test, KS, FDR) sowie In-Process-Symbolisierung für alle 6 Formate (R8, SourceMap v3, Mach-O `.dSYM`/ELF `.so` DWARF, Flutter Dart AOT DWARF, Swift 5+ / C++, Breakpad) ohne externe Sidecars.
 - **Austauschbare Dual-Mode-Persistenz**: Starte in < 60 s mit Embedded WAL (~50–100 MiB RAM) oder skaliere ohne SDK-Änderung horizontal auf **ClickHouse + PostgreSQL + S3/MinIO** — als einheitliche Basis für Console 2.4, `caliper-gate`, MCP (`2025-06-18`), Webhooks und OTLP/HTTP-Push.
 
 ---
