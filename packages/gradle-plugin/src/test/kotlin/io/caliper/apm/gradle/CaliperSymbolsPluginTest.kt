@@ -81,4 +81,52 @@ class CaliperSymbolsPluginTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun pluginUploadsFlutterDwarfSymbolsDirectory() {
+        val requests = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/releases/register") { ex ->
+            requests += "register:" + ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            val resp = """{"status":"registered"}""".toByteArray()
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        server.createContext("/v1/symbols/upload") { ex ->
+            ex.requestBody.readBytes()
+            requests += "upload:${ex.requestURI.rawQuery}"
+            val resp = """{"symbol_id":"sym-flt-1"}""".toByteArray()
+            ex.sendResponseHeaders(201, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        server.start()
+
+        try {
+            val project = ProjectBuilder.builder().build()
+            project.plugins.apply("io.caliper.apm.symbols")
+            val task = project.tasks.findByName("caliperUploadSymbols") as CaliperUploadSymbolsTask
+
+            val symDir = File(project.projectDir, "flutter-symbols").apply { mkdirs() }
+            File(symDir, "app.android-arm64.symbols").writeText("mock-arm64-elf-dwarf")
+            File(symDir, "app.android-arm.symbols").writeText("mock-arm-elf-dwarf")
+            File(symDir, "notes.txt").writeText("ignored")
+
+            val ext = project.extensions.getByType(CaliperSymbolsExtension::class.java)
+            ext.serverUrl.set("http://127.0.0.1:${server.address.port}")
+            ext.appId.set("dev.caliper.flutter")
+            ext.appVersion.set("2.0.0")
+            ext.buildNumber.set("200")
+            ext.adapter.set("flutter")
+            ext.flutterSymbolsDir.set(symDir)
+
+            task.run()
+
+            assertEquals(3, requests.size)
+            assertTrue(requests[0].contains("\"adapter\":\"flutter\""))
+            assertTrue(requests[1].contains("kind=flutter_dwarf"))
+            assertTrue(requests[2].contains("kind=flutter_dwarf"))
+        } finally {
+            server.stop(0)
+        }
+    }
 }

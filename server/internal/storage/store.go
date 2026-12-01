@@ -62,7 +62,7 @@ type QueryFilter struct {
 	Env         string // default "prod"
 	AppVersion  string // optional
 	BuildNumber string // optional
-	Adapter     string // optional: "native" | "react-native"
+	Adapter     string // optional: "native" | "react-native" | "flutter"
 	Scene       string // optional
 	DeviceModel string // optional
 	OSVersion   string // optional
@@ -100,6 +100,8 @@ type FluencyAggregate struct {
 	TotalFrames       int64
 	JankFrames        int64
 	SevereJankFrames  int64
+	UIJankFrames      int64
+	RasterJankFrames  int64
 	FrameDurationHist contract.Histogram
 	StallWindowCount  int64
 	SampleStallStacks [][]string

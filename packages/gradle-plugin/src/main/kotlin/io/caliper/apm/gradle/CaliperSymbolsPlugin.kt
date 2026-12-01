@@ -4,9 +4,11 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.TaskAction
@@ -43,6 +45,7 @@ abstract class CaliperSymbolsExtension {
     abstract val adapter: Property<String>
     abstract val r8MappingFile: RegularFileProperty
     abstract val hermesSourceMapFile: RegularFileProperty
+    abstract val flutterSymbolsDir: DirectoryProperty
     abstract val dryRun: Property<Boolean>
 
     init {
@@ -72,6 +75,7 @@ class CaliperSymbolsPlugin : Plugin<Project> {
             task.adapter.set(ext.adapter)
             task.r8MappingFile.set(ext.r8MappingFile)
             task.hermesSourceMapFile.set(ext.hermesSourceMapFile)
+            task.flutterSymbolsDir.set(ext.flutterSymbolsDir)
             task.dryRun.set(ext.dryRun)
         }
     }
@@ -88,6 +92,7 @@ abstract class CaliperUploadSymbolsTask : DefaultTask() {
     @get:Input abstract val adapter: Property<String>
     @get:InputFile @get:Optional abstract val r8MappingFile: RegularFileProperty
     @get:InputFile @get:Optional abstract val hermesSourceMapFile: RegularFileProperty
+    @get:InputDirectory @get:Optional abstract val flutterSymbolsDir: DirectoryProperty
     @get:Input abstract val dryRun: Property<Boolean>
 
     @TaskAction
@@ -114,8 +119,16 @@ abstract class CaliperUploadSymbolsTask : DefaultTask() {
         hermesSourceMapFile.orNull?.asFile?.takeIf { it.exists() }?.let { file ->
             receipts += uploader.uploadSymbol(cfg, "hermes_sourcemap", file)
         }
+        flutterSymbolsDir.orNull?.asFile?.takeIf { it.exists() && it.isDirectory }?.let { dir ->
+            dir.walkTopDown()
+                .filter { it.isFile && (it.name.endsWith(".symbols", ignoreCase = true) || it.name.endsWith(".dwarf", ignoreCase = true)) }
+                .sortedBy { it.path }
+                .forEach { file ->
+                    receipts += uploader.uploadSymbol(cfg, "flutter_dwarf", file)
+                }
+        }
         if (receipts.isEmpty()) {
-            throw GradleException("caliperUploadSymbols: neither r8MappingFile nor hermesSourceMapFile exists")
+            throw GradleException("caliperUploadSymbols: none of r8MappingFile, hermesSourceMapFile, or flutterSymbolsDir (*.symbols) exists")
         }
         receipts.forEach { r ->
             logger.lifecycle("Caliper uploaded ${r.kind}: sha256=${r.sha256.take(12)} raw=${r.rawBytes}B gzip=${r.gzipBytes}B status=${r.httpStatus}")

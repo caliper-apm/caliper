@@ -47,6 +47,8 @@ type FluencySceneReport struct {
 	TotalFrames       int64                   `json:"total_frames"`
 	JankFrames        int64                   `json:"jank_frames"`
 	JankRatePct       *float64                `json:"jank_rate_pct"`
+	UIJankRatePct     *float64                `json:"ui_jank_rate_pct,omitempty"`
+	RasterJankRatePct *float64                `json:"raster_jank_rate_pct,omitempty"`
 	Severity          string                  `json:"severity"`
 	MissingReason     string                  `json:"missing_reason,omitempty"`
 	FrameP90          contract.QuantileResult `json:"frame_p90_ms"`
@@ -117,13 +119,14 @@ type OverviewReport struct {
 
 // CompareRequest compares baseline vs candidate within the same platform and env.
 type CompareRequest struct {
-	AppID           string `json:"app_id"`
-	Platform        string `json:"platform"`
-	Env             string `json:"env"`
-	BaselineVersion string `json:"baseline_version"`
+	AppID            string `json:"app_id"`
+	Platform         string `json:"platform"`
+	Env              string `json:"env"`
+	BaselineVersion  string `json:"baseline_version"`
 	CandidateVersion string `json:"candidate_version"`
-	Scene           string `json:"scene,omitempty"`
-	Algorithm       string `json:"algorithm,omitempty"`
+	Adapter          string `json:"adapter,omitempty"`
+	Scene            string `json:"scene,omitempty"`
+	Algorithm        string `json:"algorithm,omitempty"`
 	StartDayUTC     string `json:"start_day_utc,omitempty"`
 	EndDayUTC       string `json:"end_day_utc,omitempty"`
 	MinSamples      int64  `json:"min_samples,omitempty"`
@@ -197,6 +200,12 @@ func (e *Engine) Fluency(ctx context.Context, f storage.QueryFilter) ([]FluencyS
 			if assessment.JankRatio != nil {
 				pct := *assessment.JankRatio * 100.0
 				item.JankRatePct = &pct
+			}
+			if agg.Algorithm == "flutter_frame_timings" || agg.UIJankFrames > 0 || agg.RasterJankFrames > 0 {
+				uiPct := (float64(agg.UIJankFrames) / float64(agg.TotalFrames)) * 100.0
+				rasterPct := (float64(agg.RasterJankFrames) / float64(agg.TotalFrames)) * 100.0
+				item.UIJankRatePct = &uiPct
+				item.RasterJankRatePct = &rasterPct
 			}
 		}
 		out = append(out, item)
@@ -346,6 +355,7 @@ func (e *Engine) Compare(ctx context.Context, req CompareRequest) (CompareReport
 		Platform:    req.Platform,
 		Env:         env,
 		AppVersion:  req.BaselineVersion,
+		Adapter:     req.Adapter,
 		Scene:       req.Scene,
 		Algorithm:   req.Algorithm,
 		StartDayUTC: req.StartDayUTC,

@@ -83,6 +83,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
     private var _inForeground: Bool = true
     private var _processStartMS: Double = 0
     private var _nativeInitDoneMS: Double = 0
+    private var _runtimeInitDoneMS: Double = 0
     private var _firstFrameReported: Bool = false
     private var _resourceTimer: DispatchSourceTimer?
     private var _lastCPUMS: Double?
@@ -134,6 +135,17 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         foom?.markForeground(scene: scene)
     }
 
+    /// Records cross-platform runtime bootstrap completion (e.g. Flutter Engine / JS runtime)
+    /// on the exact same clock as `p_starttime` / native init to avoid cross-language clock drift.
+    public static func markRuntimeInitDone() {
+        let nowMS = Date().timeIntervalSince1970 * 1000.0
+        shared.lock.lock()
+        if shared.installed && shared._runtimeInitDoneMS <= 0 {
+            shared._runtimeInitDoneMS = nowMS
+        }
+        shared.lock.unlock()
+    }
+
     /// Marks initial meaningful UI render once per launch, emitting a stage-conserved Cold Start
     /// event anchored at kernel `kp_proc.p_starttime` (`process_main`).
     public static func markFirstContentFrame(runtimeInitMS: Double? = nil) {
@@ -146,12 +158,21 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._firstFrameReported = true
         let startMS = shared._processStartMS > 0 ? shared._processStartMS : nowMS
         let initDoneMS = shared._nativeInitDoneMS > 0 ? shared._nativeInitDoneMS : nowMS
+        let runtimeDoneMS = shared._runtimeInitDoneMS
         shared.lock.unlock()
 
         let total = max(1.0, nowMS - startMS)
         let nativeInit = min(max(0.0, initDoneMS - startMS), total)
-        let rt: Double?
+        let effectiveRT: Double?
         if let rawRT = runtimeInitMS, rawRT.isFinite {
+            effectiveRT = rawRT
+        } else if runtimeDoneMS > initDoneMS {
+            effectiveRT = runtimeDoneMS - initDoneMS
+        } else {
+            effectiveRT = nil
+        }
+        let rt: Double?
+        if let rawRT = effectiveRT {
             rt = min(max(0.0, rawRT), max(0.0, total - nativeInit))
         } else {
             rt = nil
@@ -208,6 +229,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._inForeground = true
         shared._processStartMS = 0
         shared._nativeInitDoneMS = 0
+        shared._runtimeInitDoneMS = 0
         shared._firstFrameReported = false
         shared._lastCPUMS = nil
         shared._lastResourceWallMS = nil

@@ -108,7 +108,7 @@ func parseZipNativeArchive(raw []byte) (*NativeSymbolTable, error) {
 		prio := 2
 		if strings.Contains(name, "/Contents/Resources/DWARF/") || strings.Contains(name, "Resources/DWARF/") {
 			prio = 0
-		} else if strings.HasSuffix(strings.ToLower(name), ".so") || strings.HasSuffix(strings.ToLower(name), ".dwarf") {
+		} else if strings.HasSuffix(strings.ToLower(name), ".so") || strings.HasSuffix(strings.ToLower(name), ".dwarf") || strings.HasSuffix(strings.ToLower(name), ".symbols") {
 			prio = 1
 		}
 		cands = append(cands, candidate{f: f, priority: prio})

@@ -36,7 +36,7 @@
         "build_number": { "type": "string", "minLength": 1, "maxLength": 64 },
         "git_sha": { "type": "string", "pattern": "^[a-fA-F0-9]{7,40}$" },
         "symbol_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "adapter": { "type": "string", "enum": ["native", "react-native"] },
+        "adapter": { "type": "string", "enum": ["native", "react-native", "flutter"] },
         "sdk_name": { "type": "string", "minLength": 1, "maxLength": 64 },
         "sdk_version": { "type": "string", "minLength": 1, "maxLength": 32 },
         "install_hash": { "type": "string", "pattern": "^[a-f0-9]{16,64}$" },

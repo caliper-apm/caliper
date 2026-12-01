@@ -231,8 +231,8 @@ async function main() {
     for (const v of versions) {
       slices[sliceKey(v, '', '')] = await exportSlice(platform, env, v, '', '');
     }
-    // 3. Per adapter (native vs react-native)
-    for (const a of ['native', 'react-native']) {
+    // 3. Per adapter (native vs react-native vs flutter)
+    for (const a of ['native', 'react-native', 'flutter']) {
       slices[sliceKey('', a, '')] = await exportSlice(platform, env, '', a, '');
     }
     // 4. Per scene

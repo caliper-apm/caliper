@@ -819,6 +819,8 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 			agg.TotalFrames += p.FrameCount
 			agg.JankFrames += p.JankFrameCount
 			agg.SevereJankFrames += p.SevereJankFrameCount
+			agg.UIJankFrames += p.UIJankFrameCount
+			agg.RasterJankFrames += p.RasterJankFrameCount
 		}
 		if len(p.FrameDurationBuckets) == contract.HistogramBucketCount {
 			_ = agg.FrameDurationHist.AddSlice(p.FrameDurationBuckets)
@@ -1223,6 +1225,8 @@ func (s *EmbeddedStore) QueryFluency(_ context.Context, f QueryFilter) ([]Fluenc
 		dst.TotalFrames += agg.TotalFrames
 		dst.JankFrames += agg.JankFrames
 		dst.SevereJankFrames += agg.SevereJankFrames
+		dst.UIJankFrames += agg.UIJankFrames
+		dst.RasterJankFrames += agg.RasterJankFrames
 		dst.FrameDurationHist.Add(agg.FrameDurationHist)
 		dst.StallWindowCount += agg.StallWindowCount
 		for _, stack := range agg.SampleStallStacks {

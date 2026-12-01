@@ -35,7 +35,7 @@ function readInitialQuery() {
     platform: (rawPlatform === 'ios' ? 'ios' : 'android') as Platform,
     env: (rawEnv === 'staging' || rawEnv === 'dev' ? rawEnv : 'prod') as EnvName,
     appVersion: sp.get('version') ?? '',
-    adapter: (rawAdapter === 'native' || rawAdapter === 'react-native' ? rawAdapter : '') as AdapterFilter,
+    adapter: (rawAdapter === 'native' || rawAdapter === 'react-native' || rawAdapter === 'flutter' ? rawAdapter : '') as AdapterFilter,
     scene: sp.get('scene') ?? '',
     deviceModel: sp.get('device') ?? '',
     osVersion: sp.get('os') ?? '',
@@ -390,6 +390,7 @@ export function App() {
                   <option value="">{t(lang, 'adapterAll')}</option>
                   <option value="native">{t(lang, 'adapterNative')}</option>
                   <option value="react-native">{t(lang, 'adapterRN')}</option>
+                  <option value="flutter">{t(lang, 'adapterFlutter')}</option>
                 </select>
               </label>
 

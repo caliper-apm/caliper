@@ -31,10 +31,10 @@ inputs:
     required: false
     default: ""
   kind:
-    description: "Symbol bundle kind: r8_mapping | dsym | native_elf | hermes_sourcemap | breakpad"
+    description: "Symbol bundle kind: r8_mapping | dsym | native_elf | hermes_sourcemap | breakpad | flutter_dwarf"
     required: true
   symbol-file:
-    description: "Path to the symbol file to upload"
+    description: "Path to the symbol file, .dSYM bundle, or Flutter --split-debug-info symbols directory to upload"
     required: true
 
 runs:

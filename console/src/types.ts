@@ -1,6 +1,6 @@
 export type Platform = 'android' | 'ios';
 export type EnvName = 'prod' | 'staging' | 'dev';
-export type AdapterFilter = '' | 'native' | 'react-native';
+export type AdapterFilter = '' | 'native' | 'react-native' | 'flutter';
 
 export interface GlobalFilters {
   platform: Platform;
@@ -171,6 +171,8 @@ export interface FluencySceneReport {
   total_frames: number;
   jank_frames: number;
   jank_rate_pct: number | null;
+  ui_jank_rate_pct?: number | null;
+  raster_jank_rate_pct?: number | null;
   severity: string;
   missing_reason?: string;
   frame_p90_ms: QuantileResult;
@@ -474,7 +476,7 @@ export interface CPUProfileRecord {
   app_version: string;
   build_number: string;
   scene: string;
-  runtime: 'native' | 'hermes';
+  runtime: 'native' | 'hermes' | 'dart';
   thread_name?: string;
   sample_interval_ms: number;
   duration_ms: number;
@@ -497,7 +499,7 @@ export interface FlamegraphReport {
   app_version: string;
   build_number: string;
   scene: string;
-  runtime: 'native' | 'hermes';
+  runtime: 'native' | 'hermes' | 'dart';
   thread_name?: string;
   sample_interval_ms: number;
   duration_ms: number;

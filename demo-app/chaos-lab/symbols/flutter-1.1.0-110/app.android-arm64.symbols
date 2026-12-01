@@ -1,0 +1,16 @@
+[
+  {
+    "address": "0xfc4f0",
+    "size": 64,
+    "symbol": "CheckoutController.submitOrder",
+    "file": "package:atlas_flutter/checkout/checkout_controller.dart",
+    "line": 142
+  },
+  {
+    "address": "0xfa100",
+    "size": 64,
+    "symbol": "CartScreen._onPayTap",
+    "file": "package:atlas_flutter/cart/cart_screen.dart",
+    "line": 88
+  }
+]

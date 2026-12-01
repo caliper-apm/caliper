@@ -103,16 +103,29 @@ func (s *Service) ResolveFrames(ctx context.Context, scope LookupScope, frames [
 						frameResolved = true
 					}
 				}
-			case "dsym", "breakpad", "native_elf":
-				if !nativeModuleMatches(f.Module, b.nativeTbl.ModuleName) {
+			case "dsym", "breakpad", "native_elf", "flutter_dwarf":
+				if b.nativeTbl == nil {
 					continue
 				}
+				if b.kind == "flutter_dwarf" {
+					if !flutterBundleMatches(f.Module, f.BuildID, b.nativeTbl) {
+						continue
+					}
+				} else {
+					if !buildIDCompatible(f.BuildID, b.nativeTbl.BuildUUID) || !nativeModuleMatches(f.Module, b.nativeTbl.ModuleName) {
+						continue
+					}
+				}
 				addr := f.Address
-				if addr == "" && strings.HasPrefix(strings.TrimSpace(f.Symbol), "0x") {
-					addr = strings.TrimSpace(f.Symbol)
+				if addr == "" {
+					trimmedSym := strings.TrimSpace(f.Symbol)
+					if strings.HasPrefix(trimmedSym, "0x") || strings.Contains(trimmedSym, "+0x") {
+						addr = trimmedSym
+					}
 				}
 				if addr != "" {
-					if chain, ok := b.nativeTbl.ResolveAddressChain(addr); ok && len(chain) > 0 {
+					isReturnAddr := b.kind == "flutter_dwarf" && i > 0
+					if chain, ok := b.nativeTbl.ResolveAddressChainAdjusted(addr, isReturnAddr); ok && len(chain) > 0 {
 						first := chain[0]
 						if first.Symbol != "" {
 							f.Symbol = first.Symbol
@@ -195,8 +208,11 @@ func (s *Service) ResolveLines(ctx context.Context, scope LookupScope, lines []s
 						matched = true
 					}
 				}
-			case "dsym", "breakpad", "native_elf":
-				trimmed := strings.TrimSpace(raw)
+			case "dsym", "breakpad", "native_elf", "flutter_dwarf":
+				if b.nativeTbl == nil {
+					continue
+				}
+				trimmed := extractLineAddress(raw)
 				if entry, ok := b.nativeTbl.ResolveAddress(trimmed); ok {
 					if entry.File != "" && entry.Line > 0 {
 						line = fmt.Sprintf("%s (%s:%d)", entry.Symbol, entry.File, entry.Line)
@@ -270,7 +286,7 @@ func (s *Service) getOrParse(rec storage.SymbolRecord, content []byte) *parsedBu
 			return nil
 		}
 		b.sourceMap = sm
-	case "dsym", "breakpad", "native_elf":
+	case "dsym", "breakpad", "native_elf", "flutter_dwarf":
 		b.nativeTbl = ParseNativeSymbols(content)
 	default:
 		return nil
@@ -280,6 +296,58 @@ func (s *Service) getOrParse(rec storage.SymbolRecord, content []byte) *parsedBu
 	s.cache[cacheKey] = b
 	s.mu.Unlock()
 	return b
+}
+
+func normalizeBuildID(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "0x")
+	s = strings.ReplaceAll(s, "-", "")
+	return s
+}
+
+func buildIDCompatible(frameBuildID, bundleBuildUUID string) bool {
+	fb := normalizeBuildID(frameBuildID)
+	bb := normalizeBuildID(bundleBuildUUID)
+	if fb == "" || bb == "" {
+		return true
+	}
+	return fb == bb
+}
+
+// flutterBundleMatches prevents cross-ABI collisions (e.g. arm64 vs armeabi-v7a vs x64)
+// and prevents Flutter split-debug-info bundles from resolving unrelated native C/C++/Swift frames.
+func flutterBundleMatches(frameModule, frameBuildID string, tbl *NativeSymbolTable) bool {
+	if tbl == nil {
+		return false
+	}
+	fb := normalizeBuildID(frameBuildID)
+	bb := normalizeBuildID(tbl.BuildUUID)
+	if fb != "" && bb != "" {
+		return fb == bb
+	}
+	fm := strings.TrimSpace(frameModule)
+	if fm == "" {
+		return true
+	}
+	lower := strings.ToLower(fm)
+	if lower == "dart" || lower == "flutter" || lower == "libapp.so" || lower == "app" || lower == "app.framework" || strings.HasSuffix(lower, ".symbols") {
+		return true
+	}
+	return tbl.ModuleName != "" && strings.EqualFold(fm, tbl.ModuleName)
+}
+
+func extractLineAddress(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if idx := strings.Index(trimmed, " virt "); idx >= 0 {
+		rest := strings.TrimSpace(trimmed[idx+6:])
+		if sp := strings.IndexByte(rest, ' '); sp > 0 {
+			return "0x" + strings.TrimPrefix(rest[:sp], "0x")
+		}
+		if rest != "" {
+			return "0x" + strings.TrimPrefix(rest, "0x")
+		}
+	}
+	return trimmed
 }
 
 // nativeModuleMatches prevents app dSYM / ELF symbol bundles from mis-symbolicating

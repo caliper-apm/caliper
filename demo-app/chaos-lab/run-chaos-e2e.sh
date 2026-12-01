@@ -58,7 +58,7 @@ for i in $(seq 1 30); do
   sleep 0.1
 done
 
-echo "[3/6] Uploading R8, Hermes SourceMap v3, and iOS dSYM symbol bundles via caliper-symbols..."
+echo "[3/6] Uploading R8, Hermes SourceMap v3, iOS dSYM, and Flutter DWARF symbol bundles via caliper-symbols..."
 "$TMP_DIR/caliper-symbols" upload \
   --server "http://127.0.0.1:$CALIPER_PORT" --api-key "$API_KEY" \
   --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 \
@@ -76,6 +76,12 @@ echo "[3/6] Uploading R8, Hermes SourceMap v3, and iOS dSYM symbol bundles via c
   --app-id dev.caliper.demo --platform ios --version 1.1.0 --build 110 \
   --git-sha 1100002abcdef --kind dsym \
   --file "$ROOT_DIR/demo-app/chaos-lab/symbols/atlas-ios-1.1.0-110.dsym.json" >/dev/null
+
+"$TMP_DIR/caliper-symbols" upload \
+  --server "http://127.0.0.1:$CALIPER_PORT" --api-key "$API_KEY" \
+  --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 \
+  --git-sha 1100002abcdef --kind flutter_dwarf \
+  --file "$ROOT_DIR/demo-app/chaos-lab/symbols/flutter-1.1.0-110/" >/dev/null
 
 echo "[4/6] Configuring live Alert Rules (Feishu + Slack) & triggering mock-api Chaos (502 storm)..."
 curl -fsS -X POST "http://127.0.0.1:$CALIPER_PORT/v1/alerts/rules" \
@@ -211,6 +217,54 @@ post_batch(ios_res, [{
         ],
     },
 }])
+
+# Flutter Adapter Chaos batch (3-stage startup, UI+Raster fluency, dart:io traceparent, AOT Dart crash)
+flutter_res = {
+    "app_id": "dev.caliper.demo", "platform": "android", "env": "prod",
+    "app_version": "1.1.0", "build_number": "110", "git_sha": "1100002abcdef",
+    "adapter": "flutter", "sdk_name": "caliper-flutter", "sdk_version": "1.11.0",
+    "install_hash": "abcdef0123456789",
+}
+post_batch(flutter_res, [
+    {
+        "event_id": "chaos-flutter-startup-1", "kind": "startup", "occurred_at_ms": now + 4, "contract_version": 1,
+        "scene": "startup", "policy_id": "default_v1",
+        "payload": {
+            "total_duration_ms": 580.0, "native_init_ms": 110.0, "runtime_init_ms": 260.0, "first_frame_ms": 210.0,
+            "cold_start": True, "start_anchor": "process_start", "end_anchor": "first_content_frame", "result": "success",
+        },
+    },
+    {
+        "event_id": "chaos-flutter-fluency-1", "kind": "fluency_window", "occurred_at_ms": now + 5, "contract_version": 1,
+        "scene": "flutter_checkout", "policy_id": "default_v1",
+        "payload": {
+            "algorithm": "flutter_frame_timings", "window_duration_ms": 30000,
+            "frame_count": 1000, "jank_frame_count": 48, "severe_jank_frame_count": 8,
+            "ui_jank_frame_count": 32, "raster_jank_frame_count": 19, "refresh_rate_hz": 120,
+        },
+    },
+    {
+        "event_id": "chaos-flutter-net-1", "kind": "network_transport", "occurred_at_ms": now + 6, "contract_version": 1,
+        "scene": "flutter_checkout", "policy_id": "default_v1",
+        "payload": {
+            "operation": "/v1/orders/:id", "method": "POST", "status_code": 200, "result": "success",
+            "ttfb_ms": 74.0, "body_ms": 16.0, "total_ms": 90.0,
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7",
+        },
+    },
+    {
+        "event_id": "chaos-flutter-aot-crash", "kind": "crash", "occurred_at_ms": now + 7, "contract_version": 1,
+        "scene": "flutter_checkout",
+        "payload": {
+            "fingerprint": "fp-flutter-aot-checkout", "title": "StateError: Bad state: Empty cart", "fatal": True,
+            "exception_type": "StateError", "thread_name": "1.ui",
+            "frames": [
+                {"module": "libapp.so", "symbol": "0xfc4f8", "address": "0xfc4f8", "in_app": True},
+                {"module": "libapp.so", "symbol": "0xfa140", "address": "0xfa140", "in_app": True},
+            ],
+        },
+    },
+])
 PY
 
 echo "[6/6] Evaluating alerts & asserting auto-symbolication + real Webhook delivery..."
@@ -245,13 +299,25 @@ assert ios["symbol_status"] == "symbolicated", ios
 assert ios["sample_frames"][0]["file"] == "Sources/AtlasDemo/ImageDecoder.swift" and ios["sample_frames"][0]["line"] == 84, ios
 print("  PASS iOS dSYM symbolication:", ios["sample_frames"][0]["symbol"], f"({ios['sample_frames'][0]['file']}:{ios['sample_frames'][0]['line']})")
 
-# 4. Fluency same-window stall stack auto-retrace
-fl = get_json("/v1/analytics/fluency?app_id=dev.caliper.demo&platform=android&app_version=1.1.0&build_number=110")
+# 4. Flutter Dart AOT DWARF symbolication (with PC-1 return address on frame #1) + UI/Raster Fluency
+flt = get_json("/v1/stability/issues/fp-flutter-aot-checkout?app_id=dev.caliper.demo&platform=android")
+assert flt["symbol_status"] == "symbolicated", flt
+assert flt["sample_frames"][0]["symbol"] == "CheckoutController.submitOrder" and flt["sample_frames"][0]["line"] == 142, flt
+assert flt["sample_frames"][1]["symbol"] == "CartScreen._onPayTap" and flt["sample_frames"][1]["line"] == 88, flt
+print("  PASS Flutter DWARF symbolication:", flt["sample_frames"][0]["symbol"], f"({flt['sample_frames'][0]['file']}:{flt['sample_frames'][0]['line']})")
+
+flt_fl = get_json("/v1/analytics/fluency?app_id=dev.caliper.demo&platform=android&adapter=flutter")
+assert len(flt_fl["scenes"]) == 1 and flt_fl["scenes"][0]["algorithm"] == "flutter_frame_timings", flt_fl
+assert abs(flt_fl["scenes"][0]["ui_jank_rate_pct"] - 3.2) < 1e-6 and abs(flt_fl["scenes"][0]["raster_jank_rate_pct"] - 1.9) < 1e-6, flt_fl
+print("  PASS Flutter UI/Raster fluency:", f"jank={flt_fl['scenes'][0]['jank_rate_pct']}% (UI={flt_fl['scenes'][0]['ui_jank_rate_pct']}% · Raster={flt_fl['scenes'][0]['raster_jank_rate_pct']}%)")
+
+# 5. Fluency same-window stall stack auto-retrace
+fl = get_json("/v1/analytics/fluency?app_id=dev.caliper.demo&platform=android&app_version=1.1.0&build_number=110&scene=home_feed")
 stack0 = fl["scenes"][0]["sample_stall_stacks"][0][0]
 assert "FeedImageDecoder.decodeSync(FeedImageDecoder.kt:92)" in stack0, fl
 print("  PASS Fluency stall stack retrace:", stack0)
 
-# 5. Real Webhook deliveries (Feishu + Slack)
+# 6. Real Webhook deliveries (Feishu + Slack)
 alerts = json.load(open(sys.argv[2]))["outcomes"]
 firing = [o for o in alerts if o["state"] == "firing" and o["incident"]["delivery_status"] == "delivered"]
 assert len(firing) == 2, alerts

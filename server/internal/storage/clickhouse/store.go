@@ -261,6 +261,8 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"frame_count":             p.FrameCount,
 				"jank_frame_count":        p.JankFrameCount,
 				"severe_jank_frame_count": p.SevereJankFrameCount,
+				"ui_jank_frame_count":     p.UIJankFrameCount,
+				"raster_jank_frame_count": p.RasterJankFrameCount,
 				"is_valid_window":         isValid,
 				"is_zero_frame_window":    isZero,
 				"has_stall_stack":         hasStall,
@@ -637,6 +639,8 @@ SELECT
     sum(frame_count) AS total_frames,
     sum(jank_frame_count) AS jank_frames,
     sum(severe_jank_frame_count) AS severe_jank_frames,
+    sum(ui_jank_frame_count) AS ui_jank_frames,
+    sum(raster_jank_frame_count) AS raster_jank_frames,
     sum(has_stall_stack) AS stall_window_count,
     sumForEach(frame_buckets) AS frame_buckets,
     groupArrayIf(5)(stall_stack, has_stall_stack = 1) AS sample_stall_stacks,
@@ -656,6 +660,8 @@ FORMAT JSON`, s.database, where)
 		TotalFrames       flexInt64   `json:"total_frames"`
 		JankFrames        flexInt64   `json:"jank_frames"`
 		SevereJankFrames  flexInt64   `json:"severe_jank_frames"`
+		UIJankFrames      flexInt64   `json:"ui_jank_frames"`
+		RasterJankFrames  flexInt64   `json:"raster_jank_frames"`
 		StallWindowCount  flexInt64   `json:"stall_window_count"`
 		FrameBuckets      []flexInt64 `json:"frame_buckets"`
 		SampleStallStacks [][]string  `json:"sample_stall_stacks"`
@@ -681,6 +687,8 @@ FORMAT JSON`, s.database, where)
 			TotalFrames:       int64(r.TotalFrames),
 			JankFrames:        int64(r.JankFrames),
 			SevereJankFrames:  int64(r.SevereJankFrames),
+			UIJankFrames:      int64(r.UIJankFrames),
+			RasterJankFrames:  int64(r.RasterJankFrames),
 			FrameDurationHist: toHistogram(r.FrameBuckets),
 			StallWindowCount:  int64(r.StallWindowCount),
 			SampleStallStacks: r.SampleStallStacks,

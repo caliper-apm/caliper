@@ -139,6 +139,7 @@ func main() {
 	totalEvents := flag.Int("events", 30000, "Total telemetry events to replay via POST /v1/ingest")
 	apiKey := flag.String("api-key", "", "Optional X-Caliper-Key")
 	verify := flag.Bool("verify", true, "Verify cross-version comparison query latency and verdicts after replay")
+	includeFlutter := flag.Bool("include-flutter", false, "Also replay realistic 14-day Flutter adapter traffic (flutter_frame_timings + UI/Raster breakdown + Dart AOT traces)")
 	flag.Parse()
 
 	rng := rand.New(rand.NewSource(20261124))
@@ -212,17 +213,29 @@ func main() {
 						continue
 					}
 
-					// Split ~72% Native / ~28% React Native consistently on every day & tier.
-					nativeCount := int(math.Round(float64(tierEvents) * 0.72))
-					rnCount := tierEvents - nativeCount
-
-					for _, adapterSpec := range []struct {
+					// Split traffic across Native, React Native, and optional Flutter slices cleanly.
+					adapterSpecs := []struct {
 						name  string
 						count int
 					}{
-						{"native", nativeCount},
-						{"react-native", rnCount},
-					} {
+						{"native", int(math.Round(float64(tierEvents) * 0.72))},
+						{"react-native", tierEvents - int(math.Round(float64(tierEvents)*0.72))},
+					}
+					if *includeFlutter {
+						nCnt := int(math.Round(float64(tierEvents) * 0.56))
+						rnCnt := int(math.Round(float64(tierEvents) * 0.24))
+						fltCnt := tierEvents - nCnt - rnCnt
+						adapterSpecs = []struct {
+							name  string
+							count int
+						}{
+							{"native", nCnt},
+							{"react-native", rnCnt},
+							{"flutter", fltCnt},
+						}
+					}
+
+					for _, adapterSpec := range adapterSpecs {
 						if adapterSpec.count <= 0 {
 							continue
 						}
@@ -236,6 +249,10 @@ func main() {
 							if batchesSent%4 == 0 {
 								userHash = tier.demoUser
 							}
+							sdkName := "caliper-" + platform
+							if adapterSpec.name == "flutter" {
+								sdkName = "caliper-flutter"
+							}
 							env := protocol.BatchEnvelope{
 								SchemaVersion: 1,
 								SentAtMS:      nowUTC.UnixMilli(),
@@ -248,8 +265,8 @@ func main() {
 									GitSHA:      prof.gitSHA,
 									SymbolID:    fmt.Sprintf("sym-%s-%s-%s", platform, prof.version, prof.build),
 									Adapter:     adapterSpec.name,
-									SDKName:     "caliper-" + platform,
-									SDKVersion:  "1.9.0",
+									SDKName:     sdkName,
+									SDKVersion:  "1.11.0",
 									InstallHash: installHash,
 									UserHash:    userHash,
 									DeviceModel: tier.model,
@@ -273,7 +290,7 @@ func main() {
 							if ts > nowUTC.UnixMilli() {
 								ts = nowUTC.UnixMilli() - int64(rng.Intn(600_000))
 							}
-							ev := buildSyntheticEvent(rng, seq, platform, prof, tier, dayFactor, ts)
+							ev := buildSyntheticEvent(rng, seq, platform, adapterSpec.name, prof, tier, dayFactor, ts)
 							batchEvents = append(batchEvents, ev)
 							if len(batchEvents) >= protocol.MaxBatchEvents {
 								flush()
@@ -371,7 +388,7 @@ func main() {
 	}
 }
 
-func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProfile, tier deviceTier, dayFactor float64, ts int64) protocol.Event {
+func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter string, p releaseProfile, tier deviceTier, dayFactor float64, ts int64) protocol.Event {
 	id := fmt.Sprintf("replay-%s-%s-%07d", platform, p.version, seq)
 	slot := seq / 6
 	type sceneSpec struct {
@@ -385,6 +402,12 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 		{name: "streaming_reader", jankMult: 0.68, memMult: 0.84, cpuMult: 0.82},
 		{name: "media_gallery", jankMult: 1.38, memMult: 1.18, cpuMult: 1.22},
 	}
+	if adapter == "flutter" {
+		scenes = []sceneSpec{
+			{name: "flutter_catalog", jankMult: 1.05, memMult: 1.04, cpuMult: 1.02},
+			{name: "flutter_checkout", jankMult: 0.82, memMult: 0.92, cpuMult: 0.90},
+		}
+	}
 	sc := scenes[slot%len(scenes)]
 	scene := sc.name
 
@@ -393,6 +416,11 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 		median := p.startupMedMS * tier.startupScale * dayFactor
 		total := logNormal(rng, median, 0.30, 180, 4800)
 		native := total * (0.28 + rng.Float64()*0.06)
+		var runtimeInit *float64
+		if adapter == "flutter" {
+			rt := total * (0.32 + rng.Float64()*0.05)
+			runtimeInit = &rt
+		}
 		firstFrame := total * (0.24 + rng.Float64()*0.06)
 		anchor := "application_on_create"
 		if platform == "ios" {
@@ -401,6 +429,7 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 		payload, _ := json.Marshal(protocol.StartupPayload{
 			TotalDurationMS: total,
 			NativeInitMS:    &native,
+			RuntimeInitMS:   runtimeInit,
 			FirstFrameMS:    &firstFrame,
 			ColdStart:       true,
 			StartAnchor:     anchor,
@@ -414,6 +443,9 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 		if platform == "ios" {
 			algo = "ios_display_link"
 		}
+		if adapter == "flutter" {
+			algo = "flutter_frame_timings"
+		}
 		frames := int64(950 + rng.Intn(550))
 		effRate := p.jankRate * tier.jankScale * sc.jankMult * dayFactor * (0.85 + rng.Float64()*0.30)
 		jank := int64(math.Round(float64(frames) * effRate))
@@ -421,8 +453,19 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 			jank = frames
 		}
 		severe := jank / 4
+		var uiJank, rasterJank int64
+		if adapter == "flutter" && jank > 0 {
+			uiJank = int64(math.Round(float64(jank) * 0.62))
+			rasterJank = int64(math.Round(float64(jank) * 0.45))
+			if uiJank > frames {
+				uiJank = frames
+			}
+			if rasterJank > frames {
+				rasterJank = frames
+			}
+		}
 		if slot%35 == 0 {
-			frames, jank, severe = 0, 0, 0 // verify zero-frame windows remain isolated & never inflate smoothness
+			frames, jank, severe, uiJank, rasterJank = 0, 0, 0, 0, 0 // verify zero-frame windows remain isolated & never inflate smoothness
 		}
 		var buckets [contract.HistogramBucketCount]int64
 		if frames > 0 {
@@ -445,6 +488,11 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 					"com.caliper.demo.reader.MarkdownLayoutEngine.measureParagraph(MarkdownLayoutEngine.kt:205)",
 					"com.caliper.demo.reader.ReaderTextView.onDraw(ReaderTextView.kt:88)",
 				}
+			case "flutter_catalog", "flutter_checkout":
+				stall = []string{
+					"CatalogGridBuilder.buildTile (package:atlas_flutter/catalog/grid.dart:96)",
+					"Element.rebuild (package:flutter/src/widgets/framework.dart:5192)",
+				}
 			default:
 				stall = []string{
 					"com.caliper.demo.feed.FeedImageDecoder.decodeSync(FeedImageDecoder.kt:92)",
@@ -458,6 +506,8 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, p releaseProf
 			FrameCount:           frames,
 			JankFrameCount:       jank,
 			SevereJankFrameCount: severe,
+			UIJankFrameCount:     uiJank,
+			RasterJankFrameCount: rasterJank,
 			RefreshRateHz:        60,
 			FrameDurationBuckets: buckets[:],
 			StallStack:           stall,

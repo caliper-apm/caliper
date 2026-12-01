@@ -16,6 +16,7 @@ type ReleaseGateRequest struct {
 	Env                 string `json:"env"`
 	BaselineVersion     string `json:"baseline_version"`
 	CandidateVersion    string `json:"candidate_version"`
+	Adapter             string `json:"adapter,omitempty"`
 	Scene               string `json:"scene,omitempty"`
 	StartDayUTC         string `json:"start_day_utc,omitempty"`
 	EndDayUTC           string `json:"end_day_utc,omitempty"`
@@ -72,6 +73,7 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 		Env:              req.Env,
 		BaselineVersion:  req.BaselineVersion,
 		CandidateVersion: req.CandidateVersion,
+		Adapter:          req.Adapter,
 		Scene:            req.Scene,
 		StartDayUTC:      req.StartDayUTC,
 		EndDayUTC:        req.EndDayUTC,

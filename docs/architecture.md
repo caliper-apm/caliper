@@ -1,7 +1,7 @@
 # Caliper APM Architecture
 
 Caliper APM is designed around three non-negotiable engineering axioms frozen in [`NORTH_STAR.md`](../NORTH_STAR.md):
-1. **Native-First, React Native Compatible**: Android (`caliper-core` / `caliper-android`) and iOS (`CaliperSDK`) ship with **zero React Native dependencies**. Hybrid apps attach `@caliper-apm/react-native` onto the exact same Native lifecycle, window correlation, and symbolication timeline.
+1. **Native-First, React Native & Flutter Compatible**: Android (`caliper-core` / `caliper-android`) and iOS (`CaliperSDK`) ship with **zero React Native or Flutter dependencies**. Hybrid and cross-platform apps attach `@caliper-apm/react-native` or `caliper_flutter` onto the exact same Native lifecycle, window correlation, offline spool, and symbolication timeline.
 2. **Zero-Lie Statistics (Evidence-First)**: Pure-Go zero-dependency **DDSketch ($\alpha = 2\%$)** for mergeable `P50 / P90 / P95 / P99` quantiles and `DDSketchKSTest` intra-bucket regression detection, paired with backward-compatible 19-bucket histograms (with intra-bucket linear interpolation, never averaging daily P90s), zero-frame windows strictly isolated from smoothness denominators, missing values never zero-filled, Android API 31+ `deadline` separated from API 26–30 `heuristic`, and explicit sample-size gates (`n >= 10` display, `n >= 100` release comparison).
 3. **Zero-CGO Single Binary -> Stateless Horizontal Cluster**: Start on a laptop with one pure-Go binary (`EmbeddedStore` WAL), and scale seamlessly to ClickHouse OLAP + PostgreSQL 15+/16 HA `MetaStore` (`pgx/v5`) + S3/MinIO object storage + Kubernetes Helm without changing a single mobile SDK line.
 
@@ -11,17 +11,20 @@ Caliper APM is designed around three non-negotiable engineering axioms frozen in
 
 ```mermaid
 flowchart LR
-    subgraph Mobile["Mobile Clients (Native-First + Optional RN)"]
+    subgraph Mobile["Mobile Clients (Native-First + Optional RN / Flutter)"]
         AND["Android Native SDK\n(Kotlin + NDK · ASM9 · OkHttp W3C traceparent)"]
         IOS["iOS Native SDK\n(Swift SPM + C/Mach · FOOM · URLSession W3C)"]
         RN["Optional RN Adapter\n(550x bridge compression · LongTask · W3C Fetch)"]
+        FLT["Optional Flutter Adapter\n(UI+Raster FrameTiming · dart:io W3C · Dart AOT)"]
         RN --> AND
         RN --> IOS
+        FLT --> AND
+        FLT --> IOS
     end
 
     subgraph Ingest["Caliper Go Server (Zero-CGO)"]
         COL["POST /v1/ingest (Gzip)\nPOST /v1/otlp/v1/{traces,logs}\nGET/PUT /v1/policy · RBAC"]
-        SYM["Pure-Go Symbolicator\n(R8 · SourceMap v3 · Mach-O/ELF DWARF · Swift 5+ & C++)"]
+        SYM["Pure-Go Symbolicator\n(R8 · SourceMap v3 · Mach-O/ELF/Flutter DWARF · Swift 5+ & C++)"]
         ANA["Zero-Lie Analytics & Stat Engine\n(DDSketch ±2% P50/P90/P95/P99 · Z-Test · DDSketch KS · Gate)"]
         ALT["Alert Engine\n(Sample-Gated · Feishu / Slack / Discord / HTTP)"]
     end

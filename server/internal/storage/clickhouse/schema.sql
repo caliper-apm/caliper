@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS caliper_fluency_events (
     frame_count            UInt64,
     jank_frame_count       UInt64,
     severe_jank_frame_count UInt64,
+    ui_jank_frame_count    UInt64 DEFAULT 0,
+    raster_jank_frame_count UInt64 DEFAULT 0,
     is_valid_window        UInt8,
     is_zero_frame_window   UInt8,
     has_stall_stack        UInt8,
@@ -60,6 +62,8 @@ CREATE TABLE IF NOT EXISTS caliper_fluency_events (
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, app_version, scene, algorithm, day_utc, event_id)
 TTL day_utc + INTERVAL 90 DAY;
+ALTER TABLE caliper_fluency_events ADD COLUMN IF NOT EXISTS ui_jank_frame_count UInt64 DEFAULT 0;
+ALTER TABLE caliper_fluency_events ADD COLUMN IF NOT EXISTS raster_jank_frame_count UInt64 DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS caliper_resource_events (
     event_id           String,

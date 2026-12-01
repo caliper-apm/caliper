@@ -176,20 +176,40 @@ func (t *NativeSymbolTable) ResolveAddress(addrStr string) (NativeSymbolEntry, b
 // ResolveAddressChain resolves an address to one or more frames (innermost inlined frame first,
 // followed by enclosing caller frames with callsite file/line when DWARF inline info is present).
 func (t *NativeSymbolTable) ResolveAddressChain(addrStr string) ([]NativeSymbolEntry, bool) {
+	return t.ResolveAddressChainAdjusted(addrStr, false)
+}
+
+// ResolveAddressChainAdjusted resolves an instruction address (or Dart AOT symbol+0xoffset),
+// applying PC-1 return-address adjustment for caller frames (isReturnAddr=true) so DWARF
+// lookups hit the callsite rather than the instruction immediately following a call.
+func (t *NativeSymbolTable) ResolveAddressChainAdjusted(addrStr string, isReturnAddr bool) ([]NativeSymbolEntry, bool) {
 	if t == nil || (t.dwarf == nil && len(t.Entries) == 0) {
 		return nil, false
 	}
 	addr, ok := parseHexAddress(addrStr)
 	if !ok {
-		return nil, false
+		addr, ok = t.resolveSymbolOffsetAddress(addrStr)
+		if !ok {
+			return nil, false
+		}
 	}
 
-	candidates := []uint64{addr}
-	if t.FileOffsetBias > 0 {
-		candidates = append(candidates, addr+t.FileOffsetBias)
+	baseAddrs := []uint64{addr}
+	if isReturnAddr && addr > 0 {
+		// Try PC-1 first for return addresses (standard DWARF / Dart native_stack_traces behavior),
+		// falling back to exact addr if needed.
+		baseAddrs = []uint64{addr - 1, addr}
 	}
-	if t.ImageBase > 0 && addr < t.ImageBase && t.ImageBase != t.FileOffsetBias {
-		candidates = append(candidates, addr+t.ImageBase)
+
+	var candidates []uint64
+	for _, base := range baseAddrs {
+		candidates = append(candidates, base)
+		if t.FileOffsetBias > 0 {
+			candidates = append(candidates, base+t.FileOffsetBias)
+		}
+		if t.ImageBase > 0 && base < t.ImageBase && t.ImageBase != t.FileOffsetBias {
+			candidates = append(candidates, base+t.ImageBase)
+		}
 	}
 
 	if t.dwarf != nil {
@@ -206,6 +226,28 @@ func (t *NativeSymbolTable) ResolveAddressChain(addrStr string) ([]NativeSymbolE
 		}
 	}
 	return nil, false
+}
+
+// resolveSymbolOffsetAddress resolves Dart AOT relative expressions such as
+// "_kDartIsolateSnapshotInstructions+0xf14f8" against ELF/Mach-O symbol table entries.
+func (t *NativeSymbolTable) resolveSymbolOffsetAddress(expr string) (uint64, bool) {
+	s := strings.TrimSpace(expr)
+	plus := strings.LastIndexByte(s, '+')
+	if plus <= 0 || plus >= len(s)-1 {
+		return 0, false
+	}
+	symName := strings.TrimSpace(s[:plus])
+	off, ok := parseHexAddress(s[plus+1:])
+	if !ok || symName == "" {
+		return 0, false
+	}
+	altName := strings.TrimPrefix(symName, "_")
+	for _, e := range t.Entries {
+		if e.Symbol == symName || e.Symbol == altName || strings.TrimPrefix(e.Symbol, "_") == altName {
+			return e.Address + off, true
+		}
+	}
+	return 0, false
 }
 
 func (t *NativeSymbolTable) lookupTableEntry(addr uint64) (NativeSymbolEntry, bool) {

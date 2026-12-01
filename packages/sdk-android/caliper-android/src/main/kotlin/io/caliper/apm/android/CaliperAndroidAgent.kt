@@ -29,7 +29,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Drop-in Pure-Native Android APM Agent (Zero React Native dependencies).
+ * Framework-agnostic configuration switches for [CaliperAndroidAgent.install].
+ * All options default to `true` for pure Native Android apps. Optional cross-platform adapters
+ * (e.g. Flutter) may disable native Activity FrameMetrics / automatic Activity scene naming
+ * when the cross-platform rendering engine owns frame timing and route scenes.
+ */
+data class CaliperAndroidAgentOptions(
+    val enableAutoFrameMetrics: Boolean = true,
+    val enableAutoActivityScenes: Boolean = true,
+    val enableResourceMonitor: Boolean = true,
+    val enableWatchdog: Boolean = true,
+    val enableLooperMonitor: Boolean = true,
+    val enableDailyDiskAudit: Boolean = true,
+)
+
+/**
+ * Drop-in Pure-Native Android APM Agent (Zero React Native or Flutter dependencies).
  *
  * Wires public Android OS APIs automatically on [install]:
  * - Single-anchor 3-stage Cold Start conservation (`Process.getStartElapsedRealtime()` -> first content frame)
@@ -46,18 +61,29 @@ object CaliperAndroidAgent {
     private val activeForegroundActivities = AtomicInteger(0)
     @Volatile
     private var currentScene: String = "startup"
+    @Volatile
+    private var agentOptions: CaliperAndroidAgentOptions = CaliperAndroidAgentOptions()
     private var watchdog: CaliperWatchdog? = null
     private var looperMonitor: CaliperLooperMonitor? = null
     private var processStartElapsedMs: Long = 0L
     private var nativeInitDoneElapsedMs: Long = 0L
+    @Volatile
+    private var runtimeInitDoneElapsedMs: Long = 0L
     private val firstFrameReported = AtomicBoolean(false)
     private const val RESOURCE_SAMPLE_INTERVAL_MS = 30_000L
 
     @JvmStatic
-    fun install(application: Application, config: CaliperConfig, defaultLease: PolicyLease? = null): CaliperClient {
+    @JvmOverloads
+    fun install(
+        application: Application,
+        config: CaliperConfig,
+        defaultLease: PolicyLease? = null,
+        options: CaliperAndroidAgentOptions = CaliperAndroidAgentOptions(),
+    ): CaliperClient {
         if (!installed.compareAndSet(false, true)) {
             return client
         }
+        agentOptions = options
         processStartElapsedMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             Process.getStartElapsedRealtime()
         } else {
@@ -67,7 +93,9 @@ object CaliperAndroidAgent {
         client = CaliperClient(config.copy(spoolDir = spool))
         defaultLease?.let { client.applyLease(it) }
 
-        looperMonitor = CaliperLooperMonitor(client).also { it.start() }
+        if (options.enableLooperMonitor) {
+            looperMonitor = CaliperLooperMonitor(client).also { it.start() }
+        }
         val tombstoneDir = File(application.filesDir, "caliper-tombstones")
         CaliperNativeBridge.install(
             tombstoneDir = tombstoneDir,
@@ -77,10 +105,14 @@ object CaliperAndroidAgent {
         )
         installUncaughtExceptionChain()
         reportHistoricalAbnormalExits(application)
-        installLifecycleAndFrameMetrics(application)
-        installWatchdog()
+        installLifecycleAndFrameMetrics(application, options)
+        if (options.enableWatchdog) {
+            installWatchdog()
+        }
         wireAutoInstrumentHooks()
-        CaliperDiskMonitor.scheduleDailyAuditAsync(application, client)
+        if (options.enableDailyDiskAudit) {
+            CaliperDiskMonitor.scheduleDailyAuditAsync(application, client)
+        }
 
         nativeInitDoneElapsedMs = SystemClock.elapsedRealtime()
         ringLog.append("INFO", "Caliper", "installed android agent sdk=${config.resource.sdkVersion}")
@@ -88,7 +120,28 @@ object CaliperAndroidAgent {
     }
 
     @JvmStatic
+    fun isInstalled(): Boolean = installed.get()
+
+    @JvmStatic
     fun client(): CaliperClient = client
+
+    /** Synchronizes active route/scene across resource sampler, telemetry client, and NDK tombstone context. */
+    @JvmStatic
+    fun setScene(scene: String) {
+        val clean = scene.trim().ifEmpty { "unknown" }
+        currentScene = clean
+        if (installed.get()) {
+            client.setScene(clean)
+            CaliperNativeBridge.setScene(clean)
+        }
+    }
+
+    /** Records runtime engine bootstrap completion on the same monotonic clock used for process start. */
+    @JvmStatic
+    fun markRuntimeInitDone() {
+        if (!installed.get() || runtimeInitDoneElapsedMs > 0L) return
+        runtimeInitDoneElapsedMs = SystemClock.elapsedRealtime()
+    }
 
     @JvmStatic
     fun log(level: String, tag: String, message: String) {
@@ -97,12 +150,18 @@ object CaliperAndroidAgent {
 
     /** Call once when the first meaningful screen renders its initial content. */
     @JvmStatic
+    @JvmOverloads
     fun markFirstContentFrame(runtimeInitMs: Double? = null) {
         if (!installed.get() || !firstFrameReported.compareAndSet(false, true)) return
         val now = SystemClock.elapsedRealtime()
         val total = (now - processStartElapsedMs).coerceAtLeast(1L).toDouble()
         val nativeInit = (nativeInitDoneElapsedMs - processStartElapsedMs).coerceIn(0L, total.toLong()).toDouble()
-        val rt = runtimeInitMs?.coerceIn(0.0, (total - nativeInit).coerceAtLeast(0.0))
+        val derivedRt = runtimeInitMs ?: if (runtimeInitDoneElapsedMs > nativeInitDoneElapsedMs) {
+            (runtimeInitDoneElapsedMs - nativeInitDoneElapsedMs).toDouble()
+        } else {
+            null
+        }
+        val rt = derivedRt?.coerceIn(0.0, (total - nativeInit).coerceAtLeast(0.0))
         val firstFrame = (total - nativeInit - (rt ?: 0.0)).coerceAtLeast(0.0)
 
         val payload = buildString {
@@ -199,24 +258,26 @@ object CaliperAndroidAgent {
         val resumedAtElapsedMs: Long,
     )
 
-    private fun installLifecycleAndFrameMetrics(application: Application) {
+    private fun installLifecycleAndFrameMetrics(application: Application, options: CaliperAndroidAgentOptions) {
         val metricsThread = HandlerThread("caliper-framemetrics", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
         val metricsHandler = Handler(metricsThread.looper)
 
-        // Prime CPU baseline off the main thread and schedule low-frequency foreground PSS/CPU sampling.
-        metricsHandler.post { runCatching { cpuSampler.sampleSelf(SystemClock.elapsedRealtime()) } }
-        val periodicResourceSampler = object : Runnable {
-            override fun run() {
-                if (!installed.get()) return
-                if (activeForegroundActivities.get() > 0) {
-                    runCatching {
-                        captureProcessMemoryAndCpu(scene = currentScene, cpuPct = null, windowDurationMs = RESOURCE_SAMPLE_INTERVAL_MS)
+        if (options.enableResourceMonitor) {
+            // Prime CPU baseline off the main thread and schedule low-frequency foreground PSS/CPU sampling.
+            metricsHandler.post { runCatching { cpuSampler.sampleSelf(SystemClock.elapsedRealtime()) } }
+            val periodicResourceSampler = object : Runnable {
+                override fun run() {
+                    if (!installed.get()) return
+                    if (activeForegroundActivities.get() > 0) {
+                        runCatching {
+                            captureProcessMemoryAndCpu(scene = currentScene, cpuPct = null, windowDurationMs = RESOURCE_SAMPLE_INTERVAL_MS)
+                        }
                     }
+                    metricsHandler.postDelayed(this, RESOURCE_SAMPLE_INTERVAL_MS)
                 }
-                metricsHandler.postDelayed(this, RESOURCE_SAMPLE_INTERVAL_MS)
             }
+            metricsHandler.postDelayed(periodicResourceSampler, RESOURCE_SAMPLE_INTERVAL_MS)
         }
-        metricsHandler.postDelayed(periodicResourceSampler, RESOURCE_SAMPLE_INTERVAL_MS)
 
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             private val listeners = HashMap<Int, ActiveFluencyWindow>()
@@ -232,11 +293,13 @@ object CaliperAndroidAgent {
             }
 
             override fun onActivityResumed(activity: Activity) {
-                val scene = activity.javaClass.simpleName
-                currentScene = scene
-                client.setScene(scene)
-                CaliperNativeBridge.setScene(scene)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (options.enableAutoActivityScenes) {
+                    val scene = activity.javaClass.simpleName
+                    currentScene = scene
+                    client.setScene(scene)
+                    CaliperNativeBridge.setScene(scene)
+                }
+                if (options.enableAutoFrameMetrics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     val algo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         "android_frame_metrics_deadline"
                     } else {

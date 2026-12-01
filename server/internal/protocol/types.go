@@ -61,7 +61,7 @@ type Resource struct {
 	BuildNumber string `json:"build_number"`
 	GitSHA      string `json:"git_sha,omitempty"`
 	SymbolID    string `json:"symbol_id,omitempty"`
-	Adapter     string `json:"adapter,omitempty"` // "native" | "react-native"
+	Adapter     string `json:"adapter,omitempty"` // "native" | "react-native" | "flutter"
 	SDKName     string `json:"sdk_name"`
 	SDKVersion  string `json:"sdk_version"`
 	InstallHash string `json:"install_hash"`
@@ -102,6 +102,7 @@ type StackFrame struct {
 	File    string `json:"file,omitempty"`
 	Line    int    `json:"line,omitempty"`
 	Address string `json:"address,omitempty"`
+	BuildID string `json:"build_id,omitempty"` // Optional ELF GNU build-id or Mach-O LC_UUID for exact multi-ABI DWARF matching
 	InApp   bool   `json:"in_app,omitempty"`
 	Inlined bool   `json:"inlined,omitempty"`
 }
@@ -128,11 +129,13 @@ type StabilityPayload struct {
 
 // FluencyWindowPayload tracks frame rendering smoothness and optional same-window stall stack.
 type FluencyWindowPayload struct {
-	Algorithm            string   `json:"algorithm"` // android_frame_metrics_deadline | android_frame_metrics_heuristic | ios_display_link
+	Algorithm            string   `json:"algorithm"` // android_frame_metrics_deadline | android_frame_metrics_heuristic | ios_display_link | flutter_frame_timings
 	WindowDurationMS     int64    `json:"window_duration_ms"`
 	FrameCount           int64    `json:"frame_count"`
 	JankFrameCount       int64    `json:"jank_frame_count"`
 	SevereJankFrameCount int64    `json:"severe_jank_frame_count,omitempty"`
+	UIJankFrameCount     int64    `json:"ui_jank_frame_count,omitempty"`
+	RasterJankFrameCount int64    `json:"raster_jank_frame_count,omitempty"`
 	RefreshRateHz        float64  `json:"refresh_rate_hz,omitempty"`
 	FrameDurationBuckets []int64  `json:"frame_duration_buckets,omitempty"`
 	StallStack           []string `json:"stall_stack,omitempty"`
@@ -221,9 +224,9 @@ type ProfileStackSample struct {
 	Samples int64    `json:"samples"`
 }
 
-// CPUProfilePayload captures bounded Native (ART/mach) or Hermes JS sampling CPU profiles.
+// CPUProfilePayload captures bounded Native (ART/mach), Hermes JS, or Dart sampling CPU profiles.
 type CPUProfilePayload struct {
-	Runtime          string               `json:"runtime"` // "native" | "hermes"
+	Runtime          string               `json:"runtime"` // "native" | "hermes" | "dart"
 	ThreadName       string               `json:"thread_name,omitempty"`
 	SampleIntervalMS int                  `json:"sample_interval_ms"`
 	DurationMS       int64                `json:"duration_ms"`
@@ -242,7 +245,7 @@ type HeapDominator struct {
 // HeapSnapshotPayload captures privacy-safe trimmed heap/OOM dominator diagnostics.
 type HeapSnapshotPayload struct {
 	TriggerReason     string          `json:"trigger_reason"` // "oom_warning" | "high_watermark" | "manual"
-	MemoryKind        string          `json:"memory_kind"`    // android_pss_kib | ios_phys_footprint_kib | hermes_heap_kib
+	MemoryKind        string          `json:"memory_kind"`    // android_pss_kib | ios_phys_footprint_kib | hermes_heap_kib | dart_heap_kib
 	TotalAllocatedKiB float64         `json:"total_allocated_kib"`
 	TotalRetainedKiB  float64         `json:"total_retained_kib"`
 	MemoryLimitKiB    float64         `json:"memory_limit_kib,omitempty"`
@@ -286,8 +289,8 @@ func (r *Resource) Validate() error {
 	if r.GitSHA != "" && !reHexHash.MatchString(r.GitSHA) {
 		return fmt.Errorf("invalid git_sha: %q", r.GitSHA)
 	}
-	if r.Adapter != "" && r.Adapter != "native" && r.Adapter != "react-native" {
-		return fmt.Errorf("adapter must be native or react-native, got %q", r.Adapter)
+	if r.Adapter != "" && r.Adapter != "native" && r.Adapter != "react-native" && r.Adapter != "flutter" {
+		return fmt.Errorf("adapter must be native, react-native, or flutter, got %q", r.Adapter)
 	}
 	if r.SDKName == "" || r.SDKVersion == "" {
 		return errors.New("sdk_name and sdk_version are required")
@@ -361,14 +364,16 @@ func ValidateEvent(e *Event) (any, error) {
 			return nil, fmt.Errorf("decode fluency_window: %w", err)
 		}
 		switch p.Algorithm {
-		case "android_frame_metrics_deadline", "android_frame_metrics_heuristic", "ios_display_link":
+		case "android_frame_metrics_deadline", "android_frame_metrics_heuristic", "ios_display_link", "flutter_frame_timings":
 		default:
 			return nil, fmt.Errorf("invalid fluency algorithm %q", p.Algorithm)
 		}
 		if p.WindowDurationMS <= 0 || p.WindowDurationMS > 300_000 {
 			return nil, errors.New("fluency window_duration_ms out of (0, 300000]")
 		}
-		if p.FrameCount < 0 || p.JankFrameCount < 0 || p.JankFrameCount > p.FrameCount {
+		if p.FrameCount < 0 || p.JankFrameCount < 0 || p.JankFrameCount > p.FrameCount ||
+			p.UIJankFrameCount < 0 || p.UIJankFrameCount > p.FrameCount ||
+			p.RasterJankFrameCount < 0 || p.RasterJankFrameCount > p.FrameCount {
 			return nil, errors.New("fluency frame/jank counts inconsistent")
 		}
 		if len(p.FrameDurationBuckets) > 0 {
@@ -508,7 +513,7 @@ func ValidateEvent(e *Event) (any, error) {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return nil, fmt.Errorf("decode cpu_profile: %w", err)
 		}
-		if p.Runtime != "native" && p.Runtime != "hermes" {
+		if p.Runtime != "native" && p.Runtime != "hermes" && p.Runtime != "dart" {
 			return nil, fmt.Errorf("invalid cpu_profile runtime %q", p.Runtime)
 		}
 		if p.SampleIntervalMS <= 0 || p.SampleIntervalMS > 1000 || p.DurationMS <= 0 || p.DurationMS > 300_000 {
@@ -540,7 +545,7 @@ func ValidateEvent(e *Event) (any, error) {
 			return nil, fmt.Errorf("invalid heap_snapshot trigger_reason %q", p.TriggerReason)
 		}
 		switch p.MemoryKind {
-		case "android_pss_kib", "ios_phys_footprint_kib", "hermes_heap_kib":
+		case "android_pss_kib", "ios_phys_footprint_kib", "hermes_heap_kib", "dart_heap_kib":
 		default:
 			return nil, fmt.Errorf("invalid heap_snapshot memory_kind %q", p.MemoryKind)
 		}

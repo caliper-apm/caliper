@@ -52,10 +52,11 @@ function flattenFlame(root: FlameNode): { bars: FlatBar[]; maxDepth: number } {
   return { bars, maxDepth };
 }
 
-function barColor(runtime: 'native' | 'hermes', selfPct: number, depth: number): string {
+function barColor(runtime: 'native' | 'hermes' | 'dart', selfPct: number, depth: number): string {
   if (selfPct >= 40) return '#f53f3f';
   if (selfPct >= 20) return '#ff7d00';
   if (runtime === 'hermes') return depth % 2 === 0 ? '#722ed1' : '#551db0';
+  if (runtime === 'dart') return depth % 2 === 0 ? '#027dfd' : '#02569b';
   return depth % 2 === 0 ? '#165dff' : '#0fc6c2';
 }
 

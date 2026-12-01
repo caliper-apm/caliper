@@ -175,7 +175,7 @@ func (s *Server) Tools() []ToolDefinition {
 					"platform":      map[string]any{"type": "string", "enum": []string{"android", "ios"}, "description": "Mobile platform (android or ios)"},
 					"env":           map[string]any{"type": "string", "description": "Environment (default: prod)"},
 					"app_version":   map[string]any{"type": "string", "description": "Optional app version filter (e.g. 1.1.0)"},
-					"adapter":       map[string]any{"type": "string", "enum": []string{"native", "react-native"}, "description": "Optional tech stack adapter filter"},
+					"adapter":       map[string]any{"type": "string", "enum": []string{"native", "react-native", "flutter"}, "description": "Optional tech stack adapter filter"},
 					"scene":         map[string]any{"type": "string", "description": "Optional screen/scene filter"},
 					"device_model":  map[string]any{"type": "string", "description": "Optional device model slice"},
 					"os_version":    map[string]any{"type": "string", "description": "Optional OS version slice"},

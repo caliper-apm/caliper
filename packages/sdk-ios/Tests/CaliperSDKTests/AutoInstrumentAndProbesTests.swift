@@ -302,4 +302,58 @@ final class AutoInstrumentAndProbesTests: XCTestCase {
         CaliperIOSAgent.captureResourceSampleNow()
         XCTAssertEqual(client.pendingCount(), 2)
     }
+
+    func testRuntimeInitDoneClockAndStackFrameBuildID() throws {
+        let stateDir = FileManager.default.temporaryDirectory.appendingPathComponent("caliper-agent-rt-\(UUID().uuidString)")
+        defer {
+            CaliperIOSAgent.resetForTesting()
+            try? FileManager.default.removeItem(at: stateDir)
+        }
+
+        let cfg = CaliperConfig(
+            endpointURL: URL(string: "http://127.0.0.1:8080")!,
+            resource: ResourceIdentity(
+                appID: "dev.caliper.flutter",
+                appVersion: "2.0.0",
+                buildNumber: "200",
+                adapter: "flutter",
+                sdkName: "caliper-flutter",
+                installHash: "0123456789abcdef"
+            )
+        )
+        let client = CaliperIOSAgent.install(
+            config: cfg,
+            options: CaliperIOSAgentOptions(
+                enableNativeCrash: false,
+                enableFOOMDetector: false,
+                enableWatchdog: false,
+                enableMetricKit: false,
+                enableFluencyMonitor: false,
+                enableResourceMonitor: false,
+                autoInstrumentViewControllers: false,
+                enableThermalMonitor: false,
+                enableDailyDiskAudit: false,
+                stateDirectoryURL: stateDir
+            )
+        )
+        client.applyLease(PolicyLease(
+            policyID: "pol-rt-ios",
+            ratePPM: 1_000_000,
+            issuedAtMS: Int64(Date().timeIntervalSince1970 * 1000) - 1000,
+            leaseTTLMS: 3_600_000,
+            maxEvents24h: 100,
+            enabledCollectors: ["startup"]
+        ))
+
+        Thread.sleep(forTimeInterval: 0.01)
+        CaliperIOSAgent.markRuntimeInitDone()
+        CaliperIOSAgent.markFirstContentFrame()
+        XCTAssertEqual(client.pendingCount(), 1)
+
+        let frame = StackFrame(module: "App", symbol: "0xfc4f8", address: "0xfc4f8", buildID: "8a9b0c1d2e3f4a5b", inApp: true)
+        let encoded = try JSONEncoder().encode(frame)
+        let decoded = try JSONDecoder().decode(StackFrame.self, from: encoded)
+        XCTAssertEqual(decoded.buildID, "8a9b0c1d2e3f4a5b")
+        XCTAssertEqual(decoded.address, "0xfc4f8")
+    }
 }

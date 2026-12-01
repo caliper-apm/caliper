@@ -91,7 +91,7 @@ func (e *Engine) Breakdown(ctx context.Context, meta storage.MetaStore, f storag
 	var keys []string
 	switch dimension {
 	case "adapter":
-		keys = []string{"native", "react-native"}
+		keys = []string{"native", "react-native", "flutter"}
 	case "version":
 		if meta != nil {
 			rels, err := meta.ListReleases(ctx, f.AppID, f.Platform, f.Env)
@@ -203,6 +203,10 @@ func (e *Engine) Breakdown(ctx context.Context, meta storage.MetaStore, f storag
 		slice.MemoryP90MiB = maxMemP90
 		for _, iss := range ov.TopIssues {
 			slice.IssueEvents += iss.EventCount
+		}
+		if dimension == "adapter" && k == "flutter" &&
+			slice.StartupSamples == 0 && slice.FluencyWindows == 0 && slice.APICalls == 0 && resWin == 0 && slice.IssueEvents == 0 {
+			continue
 		}
 		out = append(out, slice)
 	}

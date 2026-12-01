@@ -34,6 +34,9 @@ module Fastlane
           bin_kind ||= ext if %w[apk aab ipa xcarchive bundle].include?(ext)
         end
 
+        kind = params[:kind] || "dsym"
+        adapter = params[:adapter] || (kind == "flutter_dwarf" ? "flutter" : "native")
+
         uploader.register_release(
           app_id: params[:app_id],
           platform: params[:platform] || "ios",
@@ -41,18 +44,37 @@ module Fastlane
           app_version: params[:app_version],
           build_number: params[:build_number],
           git_sha: git_sha,
-          adapter: params[:adapter] || "native",
+          adapter: adapter,
           binary_size_bytes: bin_size,
           binary_artifact_kind: bin_kind
         )
+        symbol_path = params[:symbol_path]
+        if kind == "flutter_dwarf" && symbol_path && File.directory?(symbol_path)
+          files = Dir.glob(File.join(symbol_path, "**", "*.{symbols,dwarf}")).sort
+          raise "No *.symbols or *.dwarf files found in #{symbol_path}" if files.empty?
+
+          return files.map do |fp|
+            uploader.upload_symbol(
+              app_id: params[:app_id],
+              platform: params[:platform] || "ios",
+              env: params[:env] || "prod",
+              app_version: params[:app_version],
+              build_number: params[:build_number],
+              kind: kind,
+              file_path: fp,
+              git_sha: git_sha
+            )
+          end
+        end
+
         uploader.upload_symbol(
           app_id: params[:app_id],
           platform: params[:platform] || "ios",
           env: params[:env] || "prod",
           app_version: params[:app_version],
           build_number: params[:build_number],
-          kind: params[:kind] || "dsym",
-          file_path: params[:symbol_path],
+          kind: kind,
+          file_path: symbol_path,
           git_sha: git_sha
         )
       end

@@ -390,7 +390,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
           <div className="card-header">
             <div>
               <h2 className="card-title">{t(lang, 'adapterBreakdown')}</h2>
-              <p className="card-sub">{lang === 'zh' ? 'Native 核心与 React Native 混合页独立归因对比' : 'Pure Native foundation vs React Native adapter slice'}</p>
+              <p className="card-sub">{lang === 'zh' ? 'Native 核心与 React Native / Flutter 混合页独立归因对比' : 'Pure Native foundation vs React Native & Flutter adapter slices'}</p>
             </div>
             <span className="badge purple">Native + RN</span>
           </div>

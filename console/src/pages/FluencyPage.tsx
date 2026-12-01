@@ -170,7 +170,7 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
           <div className="kpi-card">
             <div className="kpi-label">Runtime / Bridge P90</div>
             <div className="kpi-value">{formatQuantile(startup?.runtime_init_p90_ms, 'ms').main}</div>
-            <div className="kpi-meta">{lang === 'zh' ? '可选 RN / JS 引擎启动' : 'Optional RN runtime'}</div>
+            <div className="kpi-meta">{lang === 'zh' ? '可选 RN / Flutter 引擎启动' : 'Optional RN / Flutter runtime'}</div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">First Content Frame P90</div>
@@ -243,6 +243,11 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
                       <span className={`badge ${s.severity === 'critical' ? 'red' : s.severity === 'degraded' ? 'amber' : s.severity === 'healthy' ? 'green' : 'slate'}`}>
                         {s.jank_rate_pct !== null ? `${s.jank_rate_pct.toFixed(2)}%` : missingLabel(s.missing_reason)}
                       </span>
+                      {(s.ui_jank_rate_pct != null || s.raster_jank_rate_pct != null) && (
+                        <div className="mono kpi-meta" style={{ marginTop: 3 }}>
+                          UI {(s.ui_jank_rate_pct ?? 0).toFixed(2)}% · Raster {(s.raster_jank_rate_pct ?? 0).toFixed(2)}%
+                        </div>
+                      )}
                     </td>
                     <td className="mono">{formatQuantile(s.frame_p90_ms, 'ms').main}</td>
                     <td>

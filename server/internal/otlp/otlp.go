@@ -484,13 +484,24 @@ func mapResource(kvs []KeyValue) protocol.Resource {
 		sum := sha256.Sum256([]byte(userHash))
 		userHash = hex.EncodeToString(sum[:16])
 	}
+	adapter := strings.ToLower(strings.TrimSpace(strAttr(attrs, "caliper.adapter")))
+	switch adapter {
+	case "native", "react-native", "flutter":
+	default:
+		if strings.EqualFold(strAttr(attrs, "telemetry.sdk.language"), "dart") ||
+			strings.Contains(strings.ToLower(strAttr(attrs, "telemetry.sdk.name")), "flutter") {
+			adapter = "flutter"
+		} else {
+			adapter = "native"
+		}
+	}
 	return protocol.Resource{
 		AppID:       truncate(nonEmpty(strAttr(attrs, "service.name", "app.id"), "dev.caliper.otlp"), 128),
 		Platform:    plat,
 		Env:         env,
 		AppVersion:  truncate(nonEmpty(strAttr(attrs, "service.version", "app.version"), "1.0.0"), 64),
 		BuildNumber: truncate(nonEmpty(strAttr(attrs, "app.build_id", "caliper.build_number"), "1"), 64),
-		Adapter:     "native",
+		Adapter:     adapter,
 		SDKName:     truncate(nonEmpty(strAttr(attrs, "telemetry.sdk.name"), "opentelemetry-otlp"), 64),
 		SDKVersion:  truncate(nonEmpty(strAttr(attrs, "telemetry.sdk.version"), "1.0.0"), 32),
 		InstallHash: install,

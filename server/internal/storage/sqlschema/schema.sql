@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS symbols (
     platform     TEXT NOT NULL,
     app_version  TEXT NOT NULL,
     build_number TEXT NOT NULL,
-    kind         TEXT NOT NULL, -- dsym | r8_mapping | hermes_sourcemap | breakpad
+    kind         TEXT NOT NULL, -- dsym | r8_mapping | hermes_sourcemap | breakpad | native_elf | flutter_dwarf
     sha256       TEXT NOT NULL,
     storage_path TEXT NOT NULL,
     uploaded_at_ms BIGINT NOT NULL

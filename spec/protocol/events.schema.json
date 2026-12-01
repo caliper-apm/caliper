@@ -41,6 +41,7 @@
               "file": { "type": "string", "maxLength": 256 },
               "line": { "type": "integer", "minimum": 0 },
               "address": { "type": "string", "maxLength": 32 },
+              "build_id": { "type": "string", "maxLength": 64 },
               "in_app": { "type": "boolean" }
             }
           }
@@ -66,12 +67,14 @@
       "properties": {
         "algorithm": {
           "type": "string",
-          "enum": ["android_frame_metrics_deadline", "android_frame_metrics_heuristic", "ios_display_link"]
+          "enum": ["android_frame_metrics_deadline", "android_frame_metrics_heuristic", "ios_display_link", "flutter_frame_timings"]
         },
         "window_duration_ms": { "type": "integer", "minimum": 1, "maximum": 300000 },
         "frame_count": { "type": "integer", "minimum": 0 },
         "jank_frame_count": { "type": "integer", "minimum": 0 },
         "severe_jank_frame_count": { "type": "integer", "minimum": 0 },
+        "ui_jank_frame_count": { "type": "integer", "minimum": 0 },
+        "raster_jank_frame_count": { "type": "integer", "minimum": 0 },
         "refresh_rate_hz": { "type": "number", "minimum": 1, "maximum": 240 },
         "frame_duration_buckets": {
           "type": "array",

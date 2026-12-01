@@ -30,12 +30,14 @@ CREATE TABLE IF NOT EXISTS caliper_symbols (
     app_version    TEXT NOT NULL,
     build_number   TEXT NOT NULL,
     git_sha        TEXT NOT NULL DEFAULT '',
-    kind           TEXT NOT NULL CHECK (kind IN ('r8_mapping', 'dsym', 'hermes_sourcemap', 'breakpad', 'native_elf')),
+    kind           TEXT NOT NULL CHECK (kind IN ('r8_mapping', 'dsym', 'hermes_sourcemap', 'breakpad', 'native_elf', 'flutter_dwarf')),
     sha256         TEXT NOT NULL,
     size_bytes     BIGINT NOT NULL,
     object_key     TEXT NOT NULL, -- S3 / MinIO or shared PVC object key via objectstore.ObjectStore
     uploaded_at_ms BIGINT NOT NULL
 );
+ALTER TABLE caliper_symbols DROP CONSTRAINT IF EXISTS caliper_symbols_kind_check;
+ALTER TABLE caliper_symbols ADD CONSTRAINT caliper_symbols_kind_check CHECK (kind IN ('r8_mapping', 'dsym', 'hermes_sourcemap', 'breakpad', 'native_elf', 'flutter_dwarf'));
 CREATE INDEX IF NOT EXISTS idx_caliper_symbols_build ON caliper_symbols (app_id, platform, app_version, build_number);
 
 CREATE TABLE IF NOT EXISTS caliper_sampling_policies (

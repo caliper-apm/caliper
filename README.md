@@ -13,7 +13,7 @@
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 Launch Live Demo Console](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [RN Adapter](docs/sdk-react-native.md) · [Device Benchmarks](benchmarks/REPORT.md) · [Architecture](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Changelog](CHANGELOG.md)
+**[🚀 Launch Live Demo Console](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [RN Adapter](docs/sdk-react-native.md) · [Flutter Adapter](docs/sdk-flutter.md) · [Device Benchmarks](benchmarks/REPORT.md) · [Architecture](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Changelog](CHANGELOG.md)
 
 <br />
 

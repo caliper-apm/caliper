@@ -1,0 +1,25 @@
+name: caliper_flutter_sample
+description: >-
+  Minimal production-style Flutter sample app and Chaos Lab demonstrating
+  Caliper APM 3-stage cold start, UI vs Raster frame jank attribution,
+  dart:io W3C traceparent propagation, custom multi-stage journeys, and
+  Release AOT --obfuscate --split-debug-info DWARF symbolication.
+publish_to: none
+version: 2.0.0+200
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+  flutter: '>=3.16.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  caliper_flutter:
+    path: ../../packages/sdk-flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

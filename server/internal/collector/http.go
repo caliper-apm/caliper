@@ -444,9 +444,9 @@ func (h *Handler) handleUploadSymbol(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	kind := q.Get("kind")
 	switch kind {
-	case "r8_mapping", "dsym", "hermes_sourcemap", "breakpad", "native_elf":
+	case "r8_mapping", "dsym", "hermes_sourcemap", "breakpad", "native_elf", "flutter_dwarf":
 	default:
-		writeError(w, http.StatusBadRequest, "invalid_symbol_kind", "kind must be r8_mapping, dsym, hermes_sourcemap, breakpad, or native_elf")
+		writeError(w, http.StatusBadRequest, "invalid_symbol_kind", "kind must be r8_mapping, dsym, hermes_sourcemap, breakpad, native_elf, or flutter_dwarf")
 		return
 	}
 	platform := q.Get("platform")

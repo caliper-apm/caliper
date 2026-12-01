@@ -29,10 +29,11 @@ jobs:
           go build -o bin/caliper-gate ./cmd/caliper-gate
           go build -o bin/caliper-mcp ./cmd/caliper-mcp
           go build -o bin/seed-replay ./cmd/seed-replay
-      - name: Build cli-symbols
+      - name: Test and build cli-symbols
         working-directory: packages/cli-symbols
         run: |
           go vet ./...
+          go test -race -v ./...
           go build -o bin/caliper-symbols .
       - name: Test mock-api and run live Chaos Lab E2E
         run: |
@@ -49,6 +50,27 @@ jobs:
       - name: Run TS golden contract tests
         working-directory: packages/sdk-react-native
         run: node --test tests/*.test.ts
+
+  sdk-flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Run Flutter golden contract and adapter tests
+        working-directory: packages/sdk-flutter
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Analyze and test Flutter sample app
+        working-directory: demo-app/flutter-sample
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
 
   console-web:
     runs-on: ubuntu-latest

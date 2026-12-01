@@ -2,6 +2,20 @@
 
 All notable releases of **Caliper APM** are documented here.
 
+## v1.11.0 — First-Class Flutter Adapter SDK (`caliper_flutter`), Pure-Go Dart AOT DWARF Symbolication & UI/Raster Fluency Attribution
+- **First-Class Flutter Adapter Plugin (`packages/sdk-flutter/`) — Zero Third-Party Dart Dependencies**:
+  - Added full Android (Kotlin `FlutterPlugin`) and iOS (Swift `FlutterPlugin`, supporting both **CocoaPods** via `caliper_flutter.podspec` + `CaliperSDK.podspec` and **Flutter SwiftPM** via `Package.swift`) adapter bridging directly onto `CaliperAndroidAgent` & `CaliperIOSAgent` while preserving **zero Flutter dependencies** inside `sdk-android` and `sdk-ios`.
+  - Supports both **Pure Flutter** (3-line `CaliperFlutter.init()` + `CaliperNavigatorObserver`) and **Add-to-App Hybrid** (`attachToExistingNative: true`) modes, 3-stage monotonic Cold Start (`markRuntimeInitDone()`), chained `FlutterError.onError` / `PlatformDispatcher.instance.onError` / `Isolate` error capture, symbolic & Release AOT obfuscated stack trace parsing (`build_id` + `virt` + `_kDartIsolateSnapshotInstructions+0x...`), and multi-stage custom journeys (`startJourney`).
+  - Added `CaliperHttpOverrides` (`dart:io` global HTTP interception covering `package:http`, `Dio`, and `Image.network` which bypass OkHttp/`URLSession`), achieving ~500× bridge reduction via in-memory 19-bucket `network_summary` window aggregation, W3C `traceparent` injection, collector self-call exclusion, and Zero-Lie omission of unavailable `dns_ms`/`tcp_ms`/`tls_ms`.
+- **Zero-Lie Flutter UI vs Raster Fluency (`flutter_frame_timings`)**:
+  - Captured `SchedulerBinding.instance.addTimingsCallback` evaluating `max(buildDuration, rasterDuration)` against the display's dynamic refresh budget (`1000 / refreshRateHz`) to eliminate pipelined `totalSpan` false positives, strictly algorithm-isolated from `android_frame_metrics_*` and `ios_display_link`.
+  - Added optional backward-compatible `ui_jank_frame_count` & `raster_jank_frame_count` across protocol, Embedded WAL, ClickHouse (`caliper_fluency_events`), Analytics (`ui_jank_rate_pct` / `raster_jank_rate_pct`), and Console 2.4 (`FluencyPage`) so Flutter engineers immediately distinguish Dart UI-thread jank from Skia/Impeller Raster-thread jank.
+- **Pure-Go Zero-CGO Dart AOT `--split-debug-info` DWARF Symbolication (`flutter_dwarf`)**:
+  - Extended `server/internal/symbolicator` (`flutter_dwarf`) to reuse Caliper's pure-Go ELF/Mach-O DWARF engine with **exact multi-ABI Build-ID (`LC_UUID` / `.note.gnu.build-id`) routing**, non-top-frame **`PC - 1` return-address adjustment**, `_kDartIsolateSnapshotInstructions+0x...` symbol+offset resolution, and DWARF inline frame expansion — zero Dart/Flutter SDK required on the server.
+  - Upgraded `caliper-symbols`, Gradle plugin (`flutterSymbolsDir`), Fastlane plugin (`kind: "flutter_dwarf"`), and GitHub Action for automatic directory batch upload of all ABI `app.*.symbols` files.
+- **Console 2.4, Adapter-Scoped Comparisons, Chaos Lab E2E & CI**:
+  - Added `Flutter` to Console 2.4 global stack filter, 6-language `i18n.ts`, `CompareRequest.adapter` / `ReleaseGateRequest.adapter`, `Breakdown("adapter")` slicing, `seed-replay --include-flutter`, live `demo-app/chaos-lab/run-chaos-e2e.sh` 4-engine symbolication assertions (R8 + Hermes + dSYM + Flutter DWARF), and `sdk-flutter` GitHub Actions CI job.
+
 ## v1.10.0 — Pure-Go DDSketch (±2%) Tail Quantiles, DDSketch KS & Public OSS Release Polish
 - **Pure-Go Zero-Dependency DDSketch Engine (`server/internal/contract/ddsketch.go`)**:
   - Implemented a clean-room, fully-mergeable logarithmic `DDSketch` ($\alpha = 2\%$ relative accuracy) guaranteeing $\le 2\%$ relative quantile error across arbitrary positive durations and memory sizes (`P50 / P75 / P90 / P95 / P99 / P99.9`), verified on 10,000 log-normal samples, associative merges, and Embedded WAL replay parity.

@@ -213,19 +213,22 @@ public struct StackFrame: Codable, Sendable, Equatable {
     public let file: String?
     public let line: Int?
     public let address: String?
+    public let buildID: String?
     public let inApp: Bool?
 
     enum CodingKeys: String, CodingKey {
         case module, symbol, file, line, address
+        case buildID = "build_id"
         case inApp = "in_app"
     }
 
-    public init(module: String? = nil, symbol: String, file: String? = nil, line: Int? = nil, address: String? = nil, inApp: Bool? = nil) {
+    public init(module: String? = nil, symbol: String, file: String? = nil, line: Int? = nil, address: String? = nil, buildID: String? = nil, inApp: Bool? = nil) {
         self.module = module
         self.symbol = symbol
         self.file = file
         self.line = line
         self.address = address
+        self.buildID = buildID
         self.inApp = inApp
     }
 }
@@ -285,6 +288,8 @@ public struct FluencyWindowPayload: Codable, Sendable {
     public let frameCount: Int64
     public let jankFrameCount: Int64
     public let severeJankFrameCount: Int64?
+    public let uiJankFrameCount: Int64?
+    public let rasterJankFrameCount: Int64?
     public let refreshRateHz: Double?
     public let frameDurationBuckets: [Int64]?
     public let stallStack: [String]?
@@ -295,17 +300,21 @@ public struct FluencyWindowPayload: Codable, Sendable {
         case frameCount = "frame_count"
         case jankFrameCount = "jank_frame_count"
         case severeJankFrameCount = "severe_jank_frame_count"
+        case uiJankFrameCount = "ui_jank_frame_count"
+        case rasterJankFrameCount = "raster_jank_frame_count"
         case refreshRateHz = "refresh_rate_hz"
         case frameDurationBuckets = "frame_duration_buckets"
         case stallStack = "stall_stack"
     }
 
-    public init(algorithm: String = "ios_display_link", windowDurationMS: Int64, frameCount: Int64, jankFrameCount: Int64, severeJankFrameCount: Int64? = nil, refreshRateHz: Double? = nil, frameDurationBuckets: [Int64]? = nil, stallStack: [String]? = nil) {
+    public init(algorithm: String = "ios_display_link", windowDurationMS: Int64, frameCount: Int64, jankFrameCount: Int64, severeJankFrameCount: Int64? = nil, uiJankFrameCount: Int64? = nil, rasterJankFrameCount: Int64? = nil, refreshRateHz: Double? = nil, frameDurationBuckets: [Int64]? = nil, stallStack: [String]? = nil) {
         self.algorithm = algorithm
         self.windowDurationMS = windowDurationMS
         self.frameCount = frameCount
         self.jankFrameCount = jankFrameCount
         self.severeJankFrameCount = severeJankFrameCount
+        self.uiJankFrameCount = uiJankFrameCount
+        self.rasterJankFrameCount = rasterJankFrameCount
         self.refreshRateHz = refreshRateHz
         self.frameDurationBuckets = frameDurationBuckets
         self.stallStack = stallStack
