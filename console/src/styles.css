@@ -677,7 +677,240 @@ tbody tr:hover { background: var(--surface-hover); }
   height: 8px;
   border-radius: 99px;
   background: var(--primary);
-  border: 2px solid #fff;
+  border: 2px solid var(--surface);
+}
+.timeline-item.is-fault::before {
+  background: var(--red);
+  width: 10px;
+  height: 10px;
+  left: -20px;
+}
+.timeline-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+.timeline-item.is-fault .timeline-card {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+.timeline-rel-delta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-crumbs {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.artifact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.artifact-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.drawer-subtle-box {
+  padding: 12px;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+}
+
+/* ===== Generic Span Waterfall (v1.12 M5) ===== */
+.waterfall-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.waterfall-row {
+  display: grid;
+  grid-template-columns: minmax(190px, 280px) 1fr 78px;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+  text-align: left;
+  width: 100%;
+  color: var(--text);
+  font-family: inherit;
+}
+.waterfall-row:hover {
+  border-color: var(--primary);
+  background: var(--surface-hover);
+}
+.waterfall-row.selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.waterfall-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.waterfall-name {
+  font-family: var(--mono);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.waterfall-track {
+  position: relative;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: visible;
+}
+.waterfall-bar {
+  position: absolute;
+  top: 3px;
+  height: 12px;
+  min-width: 4px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.waterfall-bar.status-error {
+  background: var(--red);
+}
+.waterfall-bar.status-cancelled {
+  background: var(--amber);
+}
+.waterfall-bar.is-child {
+  background: var(--cyan);
+}
+.waterfall-bar.is-child.status-error {
+  background: var(--red);
+}
+.waterfall-cp {
+  position: absolute;
+  top: 2px;
+  width: 8px;
+  height: 14px;
+  margin-left: -4px;
+  border-radius: 2px;
+  background: var(--amber);
+  border: 1px solid var(--surface);
+  z-index: 2;
+}
+.waterfall-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ===== Masked Diagnostic Artifact Preview & Layout Tree (v1.12 M4) ===== */
+.artifact-preview-box {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--primary);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.artifact-preview-img-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px dashed var(--border-strong);
+}
+.artifact-preview-img {
+  max-width: 260px;
+  max-height: 460px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  display: block;
+}
+.layout-tree-node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.layout-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.layout-tree-toggle {
+  all: unset;
+  cursor: pointer;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 10px;
+  font-family: var(--mono);
+}
+.layout-tree-children {
+  margin-left: 16px;
+  padding-left: 10px;
+  border-left: 1px dashed var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.collector-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.collector-chip.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.collector-chip.opt-in {
+  border-style: dashed;
 }
 
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }

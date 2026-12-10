@@ -108,7 +108,9 @@ object NativeTombstoneParser {
                 val inApp = !fr.module.startsWith("libc.") && !fr.module.startsWith("libart.") && !fr.module.startsWith("libandroid_runtime.")
                 """{"module":"${escJson(fr.module)}","symbol":"${escJson(fr.relativeHex)}","address":"${escJson(fr.relativeHex)}","in_app":$inApp}"""
             }
-            val payload = """{"fingerprint":"${escJson(fp)}","title":"${escJson(title)}","fatal":${!isAnr},"exception_type":"${escJson(report.exception)}","thread_name":"native","frames":[$framesJson]}"""
+            val crumbsJson = client.breadcrumbsJsonForAttachment()
+            val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
+            val payload = """{"fingerprint":"${escJson(fp)}","title":"${escJson(title)}","fatal":${!isAnr},"exception_type":"${escJson(report.exception)}","thread_name":"native","frames":[$framesJson]$crumbsPart}"""
             client.enqueue(
                 kind = if (isAnr) "anr" else "crash",
                 payloadJson = payload,

@@ -102,3 +102,164 @@ func TestEmbeddedStoreWALPersistenceAndDeduplication(t *testing.T) {
 		t.Fatalf("expected auto-discovered release 1.0.0, got %+v (err=%v)", rels, err)
 	}
 }
+
+func TestEmbeddedStoreSessionTimelineBreadcrumbsAndLaunchTypeIsolation(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+
+	store, err := OpenEmbedded(dir)
+	if err != nil {
+		t.Fatalf("open embedded store: %v", err)
+	}
+
+	res := protocol.Resource{
+		AppID:       "dev.caliper.demo",
+		Platform:    "android",
+		Env:         "prod",
+		AppVersion:  "1.12.0",
+		BuildNumber: "112",
+		Adapter:     "native",
+		SDKName:     "caliper-android",
+		SDKVersion:  "1.12.0",
+		InstallHash: "0123456789abcdef",
+	}
+
+	sessionA := "sess-aaaa1111"
+	sessionB := "sess-bbbb2222"
+
+	batch1 := &protocol.BatchEnvelope{
+		SchemaVersion: 1,
+		SentAtMS:      1763540000000,
+		Resource:      res,
+		Events: []protocol.Event{
+			{
+				EventID:         "evt-sessA-startup",
+				Kind:            protocol.KindStartup,
+				OccurredAtMS:    1763539990000,
+				ContractVersion: 1,
+				SessionID:       sessionA,
+				Scene:           "home_feed",
+				Payload:         json.RawMessage(`{"total_duration_ms":510,"native_init_ms":130,"first_frame_ms":110,"cold_start":true,"launch_type":"cold","start_anchor":"process_start","end_anchor":"first_content_frame","result":"success"}`),
+			},
+			{
+				EventID:         "evt-sessA-crash",
+				Kind:            protocol.KindCrash,
+				OccurredAtMS:    1763539995000,
+				ContractVersion: 1,
+				SessionID:       sessionA,
+				Scene:           "checkout",
+				Payload: json.RawMessage(`{
+					"fingerprint": "fp-checkout-npe",
+					"title": "NullPointerException in Checkout",
+					"fatal": true,
+					"frames": [{"symbol": "com.example.Checkout.pay"}],
+					"breadcrumbs": [
+						{"timestamp_ms": 1763539991000, "category": "nav", "message": "home_feed -> cart"},
+						{"timestamp_ms": 1763539993000, "category": "http", "message": "POST /v1/orders 200"},
+						{"timestamp_ms": 1763539994500, "category": "lifecycle", "message": "CheckoutActivity.onResume"}
+					]
+				}`),
+			},
+			{
+				EventID:         "evt-sessB-fluency",
+				Kind:            protocol.KindFluencyWindow,
+				OccurredAtMS:    1763539996000,
+				ContractVersion: 1,
+				SessionID:       sessionB,
+				Scene:           "home_feed",
+				Payload:         json.RawMessage(`{"algorithm":"android_frame_metrics_deadline","window_duration_ms":10000,"frame_count":100,"jank_frame_count":2}`),
+			},
+		},
+	}
+
+	if _, err := store.IngestBatch(ctx, batch1); err != nil {
+		t.Fatalf("ingest batch1: %v", err)
+	}
+
+	// Verify cold-start aggregate count before ingesting a warm startup.
+	qf := QueryFilter{AppID: res.AppID, Platform: res.Platform, Env: res.Env, AppVersion: res.AppVersion}
+	beforeWarm, err := store.QueryStartup(ctx, qf)
+	if err != nil {
+		t.Fatalf("query startup before warm: %v", err)
+	}
+	if beforeWarm.SuccessCount != 1 {
+		t.Fatalf("expected 1 cold start before warm, got %+v", beforeWarm)
+	}
+
+	// Ingest a warm startup in session B — must never pollute cold-start aggregates.
+	batchWarm := &protocol.BatchEnvelope{
+		SchemaVersion: 1,
+		SentAtMS:      1763540010000,
+		Resource:      res,
+		Events: []protocol.Event{
+			{
+				EventID:         "evt-sessB-warm",
+				Kind:            protocol.KindStartup,
+				OccurredAtMS:    1763540005000,
+				ContractVersion: 1,
+				SessionID:       sessionB,
+				Scene:           "home_feed",
+				Payload:         json.RawMessage(`{"total_duration_ms":180,"cold_start":false,"launch_type":"warm","start_anchor":"activity_restart","end_anchor":"first_content_frame","result":"success"}`),
+			},
+		},
+	}
+	if _, err := store.IngestBatch(ctx, batchWarm); err != nil {
+		t.Fatalf("ingest warm startup: %v", err)
+	}
+
+	afterWarm, err := store.QueryStartup(ctx, qf)
+	if err != nil {
+		t.Fatalf("query startup after warm: %v", err)
+	}
+	if afterWarm.SuccessCount != beforeWarm.SuccessCount {
+		t.Fatalf("warm startup polluted cold-start aggregate: before=%d after=%d", beforeWarm.SuccessCount, afterWarm.SuccessCount)
+	}
+
+	assertSessionATimeline := func(st *EmbeddedStore, label string) {
+		t.Helper()
+		tl, err := st.QuerySessionTimeline(ctx, SessionLookupFilter{SessionID: sessionA})
+		if err != nil {
+			t.Fatalf("%s: query session A timeline: %v", label, err)
+		}
+		if len(tl) != 2 {
+			t.Fatalf("%s: expected 2 events for session A, got %d: %+v", label, len(tl), tl)
+		}
+		var sawCrash, sawStartup bool
+		for _, ev := range tl {
+			if ev.SessionID != sessionA {
+				t.Fatalf("%s: unexpected session_id %q in session A timeline", label, ev.SessionID)
+			}
+			switch ev.EventID {
+			case "evt-sessA-crash":
+				sawCrash = true
+				if len(ev.Breadcrumbs) != 3 {
+					t.Fatalf("%s: expected 3 breadcrumbs on crash event, got %+v", label, ev.Breadcrumbs)
+				}
+			case "evt-sessA-startup":
+				sawStartup = true
+				if ev.Summary != "launch=cold total=510ms result=success" {
+					t.Fatalf("%s: unexpected startup summary %q", label, ev.Summary)
+				}
+			default:
+				t.Fatalf("%s: unexpected event %q in session A timeline", label, ev.EventID)
+			}
+		}
+		if !sawCrash || !sawStartup {
+			t.Fatalf("%s: missing expected events (crash=%v startup=%v)", label, sawCrash, sawStartup)
+		}
+	}
+
+	assertSessionATimeline(store, "live")
+
+	if err := store.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	reopened, err := OpenEmbedded(dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer reopened.Close()
+
+	assertSessionATimeline(reopened, "reopened")
+}

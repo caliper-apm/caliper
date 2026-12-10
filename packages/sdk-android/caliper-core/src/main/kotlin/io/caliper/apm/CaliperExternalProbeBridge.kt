@@ -90,12 +90,13 @@ object CaliperExternalProbeBridge {
         val safeTitle = normalizeTitle(title, "[$cleanSrc] $cleanExc")
 
         val framesJson = boundedFrames.joinToString(",") { encodeFrameJson(it) }
-        val crumbsJson = breadcrumbs.takeLast(32).joinToString(",") { (cat, msg) ->
-            """{"timestamp_ms":$occurredAtMs,"category":"${esc(sanitizeTag(cat, "ext"))}","message":"${esc(msg.take(200))}"}"""
+        val extraCrumbs = breadcrumbs.map { (cat, msg) ->
+            BreadcrumbRingBuffer.normalize(occurredAtMs, cat, CaliperDiagnosticRingLog.scrubPii(msg))
         }
+        val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs)
         val payload = buildString {
             append("""{"fingerprint":"${esc(safeFp)}","title":"${esc(safeTitle)}","fatal":$fatal,"exception_type":"${esc(cleanExc)}","thread_name":"${esc(threadName.take(64))}","frames":[$framesJson]""")
-            if (crumbsJson.isNotEmpty()) append(""","breadcrumbs":[$crumbsJson]""")
+            if (crumbsJson != null) append(""","breadcrumbs":$crumbsJson""")
             append('}')
         }
         return client.enqueue(
@@ -163,11 +164,19 @@ object CaliperExternalProbeBridge {
             "[$cleanSrc] Main-Thread Lag",
         )
         val framesJson = boundedFrames.joinToString(",") { encodeFrameJson(it) }
-        val crumbsPart = if (!traceReference.isNullOrBlank()) {
-            ""","breadcrumbs":[{"timestamp_ms":$occurredAtMs,"category":"external_trace","message":"${esc("$cleanSrc:$traceReference".take(200))}"}]"""
+        val extraCrumbs = if (!traceReference.isNullOrBlank()) {
+            listOf(
+                BreadcrumbRingBuffer.normalize(
+                    occurredAtMs,
+                    "external_trace",
+                    CaliperDiagnosticRingLog.scrubPii("$cleanSrc:$traceReference"),
+                )
+            )
         } else {
-            ""
+            emptyList()
         }
+        val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs)
+        val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
         val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(safeTitle)}","fatal":false,"exception_type":"ExternalLag_$cleanSrc","thread_name":"main","frames":[$framesJson]$crumbsPart}"""
         return client.enqueue(
             kind = "anr",

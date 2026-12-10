@@ -20,11 +20,11 @@ import (
 
 func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	var (
-		mu       sync.Mutex
-		ddls     []string
-		inserts  = map[string][]map[string]any{}
-		lastSQL  string
-		sawAuth  bool
+		mu      sync.Mutex
+		ddls    []string
+		inserts = map[string][]map[string]any{}
+		lastSQL string
+		sawAuth bool
 	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +81,13 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 		case strings.Contains(sqlText, "caliper_fluency_events"):
 			_, _ = w.Write([]byte(`{"data":[{"scene":"home_feed","algorithm":"android_frame_metrics_deadline","total_windows":"120","valid_windows":"118","zero_frame_windows":"2","total_frames":"7080","jank_frames":"212","severe_jank_frames":"18","stall_window_count":"5","frame_buckets":["6800","200","80","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"sample_stall_stacks":[["FeedImageDecoder.decodeSync"]],"policy_ids":["pol-prod"]}]}`))
 		case strings.Contains(sqlText, "caliper_session_timeline"):
-			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-000001","occurred_at_ms":"1763540000000","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","adapter":"native","install_hash":"0123456789abcdef","user_hash":"fedcba9876543210","kind":"startup","scene":"home_feed","summary":"cold_start=640ms result=success"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-000001","occurred_at_ms":"1763540000000","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","adapter":"native","install_hash":"0123456789abcdef","user_hash":"fedcba9876543210","session_id":"sess-abcdef12","kind":"startup","scene":"home_feed","summary":"launch=cold total=640ms result=success","breadcrumbs_json":"[{\"timestamp_ms\":1763539999000,\"category\":\"nav\",\"message\":\"opened feed\"}]"}]}`))
+		case strings.Contains(sqlText, "caliper_screen_load_events"):
+			_, _ = w.Write([]byte(`{"data":[{"screen_name":"product_detail","total_count":"40","success_count":"36","aborted_count":"3","timeout_count":"1","ttid_buckets":["0","0","0","0","20","16","0","0","0","0","0","0","0","0","0","0","0","0","0"],"ttid_sketch_bins":{},"ttfd_count":"12","ttfd_buckets":["0","0","0","0","0","0","12","0","0","0","0","0","0","0","0","0","0","0","0"],"ttfd_sketch_bins":{}}]}`))
+		case strings.Contains(sqlText, "caliper_spans"):
+			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-ch-span-1","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","adapter":"native","scene":"home_feed","session_id":"sess-abcdef12","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","parent_span_id":"","name":"feed.load","status":"ok","start_time_ms":"1763540000000","duration_ms":420,"attributes_json":"{\"cache.hit\":\"true\"}","checkpoints_json":"[{\"name\":\"first_paint\",\"offset_ms\":200}]"}]}`))
+		case strings.Contains(sqlText, "caliper_diagnostic_artifacts"):
+			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-ch-art-1","occurred_at_ms":"1763540002000","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","session_id":"sess-abcdef12","install_hash":"0123456789abcdef","artifact_type":"screenshot","trigger_event_id":"evt-ch-crash-1","trigger_kind":"crash","content_type":"image/webp","size_bytes":"51200","sha256":"` + strings.Repeat("ab", 32) + `","masked":1,"width_px":1080,"height_px":2400,"upload_status":"metadata_only"}]}`))
 		default:
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		}
@@ -106,8 +112,8 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	mu.Lock()
 	ddlCount := len(ddls)
 	mu.Unlock()
-	if ddlCount != 11 { // 1 CREATE DATABASE + 10 CREATE TABLE
-		t.Fatalf("expected 11 DDL statements, got %d", ddlCount)
+	if ddlCount != 14 { // 1 CREATE DATABASE + 13 CREATE TABLE
+		t.Fatalf("expected 14 DDL statements, got %d", ddlCount)
 	}
 
 	batch := &protocol.BatchEnvelope{
@@ -131,8 +137,9 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 				Kind:            protocol.KindStartup,
 				OccurredAtMS:    1763540000000,
 				ContractVersion: 1,
+				SessionID:       "sess-abcdef12",
 				Scene:           "home_feed",
-				Payload:         json.RawMessage(`{"total_duration_ms":640,"native_init_ms":120,"first_frame_ms":220,"cold_start":true,"start_anchor":"process_start","end_anchor":"first_content_frame","result":"success"}`),
+				Payload:         json.RawMessage(`{"total_duration_ms":640,"native_init_ms":120,"first_frame_ms":220,"cold_start":true,"launch_type":"cold","start_anchor":"process_start","end_anchor":"first_content_frame","result":"success"}`),
 			},
 			{
 				EventID:         "evt-ch-fluency-1",
@@ -142,6 +149,31 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 				Scene:           "home_feed",
 				Payload:         json.RawMessage(`{"algorithm":"android_frame_metrics_deadline","window_duration_ms":10000,"frame_count":600,"jank_frame_count":24}`),
 			},
+			{
+				EventID:         "evt-ch-screen-1",
+				Kind:            protocol.KindScreenLoad,
+				OccurredAtMS:    1763540001500,
+				ContractVersion: 1,
+				Scene:           "product_detail",
+				Payload:         json.RawMessage(`{"screen_name":"product_detail","ttid_ms":320,"ttfd_ms":900,"result":"success"}`),
+			},
+			{
+				EventID:         "evt-ch-span-1",
+				Kind:            protocol.KindSpan,
+				OccurredAtMS:    1763540001600,
+				ContractVersion: 1,
+				SessionID:       "sess-abcdef12",
+				Scene:           "home_feed",
+				Payload:         json.RawMessage(`{"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","name":"feed.load","start_time_ms":1763540000000,"duration_ms":420,"status":"ok","attributes":{"cache.hit":"true"}}`),
+			},
+			{
+				EventID:         "evt-ch-art-1",
+				Kind:            protocol.KindDiagnosticArtifact,
+				OccurredAtMS:    1763540002000,
+				ContractVersion: 1,
+				SessionID:       "sess-abcdef12",
+				Payload:         json.RawMessage(`{"artifact_type":"screenshot","trigger_event_id":"evt-ch-crash-1","trigger_kind":"crash","content_type":"image/webp","size_bytes":51200,"sha256":"` + strings.Repeat("ab", 32) + `","masked":true}`),
+			},
 		},
 	}
 
@@ -149,15 +181,29 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest: %v", err)
 	}
-	if res.Accepted != 2 || res.Rejected != 0 {
+	if res.Accepted != 5 || res.Rejected != 0 {
 		t.Fatalf("unexpected ingest result: %+v", res)
 	}
 	mu.Lock()
 	if !sawAuth {
 		t.Fatalf("expected clickhouse auth headers")
 	}
-	if len(inserts["caliper_prod.caliper_startup_events"]) != 1 || len(inserts["caliper_prod.caliper_session_timeline"]) != 2 {
+	if len(inserts["caliper_prod.caliper_startup_events"]) != 1 || len(inserts["caliper_prod.caliper_session_timeline"]) != 5 {
 		t.Fatalf("unexpected inserted tables: %+v", inserts)
+	}
+	for _, tbl := range []string{"caliper_prod.caliper_screen_load_events", "caliper_prod.caliper_spans", "caliper_prod.caliper_diagnostic_artifacts"} {
+		if len(inserts[tbl]) != 1 {
+			t.Fatalf("expected 1 row in %s, got %d", tbl, len(inserts[tbl]))
+		}
+	}
+	if inserts["caliper_prod.caliper_screen_load_events"][0]["has_ttfd"] != float64(1) {
+		t.Fatalf("expected has_ttfd=1 in screen load row: %+v", inserts["caliper_prod.caliper_screen_load_events"][0])
+	}
+	if inserts["caliper_prod.caliper_diagnostic_artifacts"][0]["masked"] != float64(1) || inserts["caliper_prod.caliper_diagnostic_artifacts"][0]["upload_status"] != "metadata_only" {
+		t.Fatalf("unexpected artifact row: %+v", inserts["caliper_prod.caliper_diagnostic_artifacts"][0])
+	}
+	if inserts["caliper_prod.caliper_session_timeline"][0]["session_id"] != "sess-abcdef12" {
+		t.Fatalf("expected session_id in inserted timeline row, got %+v", inserts["caliper_prod.caliper_session_timeline"][0])
 	}
 	mu.Unlock()
 
@@ -186,9 +232,47 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query session timeline: %v", err)
 	}
-	if len(tl) != 1 || tl[0].UserHash != "fedcba9876543210" {
+	if len(tl) != 1 || tl[0].UserHash != "fedcba9876543210" || tl[0].SessionID != "sess-abcdef12" || len(tl[0].Breadcrumbs) != 1 {
 		t.Fatalf("unexpected timeline: %+v", tl)
 	}
+
+	tlSess, err := store.QuerySessionTimeline(ctx, storage.SessionLookupFilter{SessionID: "sess-abcdef12"})
+	if err != nil {
+		t.Fatalf("query session timeline by session_id: %v", err)
+	}
+	if len(tlSess) != 1 || tlSess[0].SessionID != "sess-abcdef12" {
+		t.Fatalf("unexpected session_id timeline: %+v", tlSess)
+	}
+	mu.Lock()
+	if !strings.Contains(lastSQL, "session_id = 'sess-abcdef12'") {
+		t.Fatalf("expected session_id predicate in SQL, got: %s", lastSQL)
+	}
+	mu.Unlock()
+
+	sl, err := store.QueryScreenLoads(ctx, storage.QueryFilter{Platform: "android"})
+	if err != nil || len(sl) != 1 || sl[0].TotalCount != 40 || sl[0].SuccessCount != 36 || sl[0].TTFDCount != 12 || sl[0].TTIDHist[4] != 20 || sl[0].TTFDHist[6] != 12 {
+		t.Fatalf("unexpected screen loads: %+v (err=%v)", sl, err)
+	}
+
+	spans, err := store.QueryTraceSpans(ctx, storage.QueryFilter{AppID: "dev.caliper.demo"}, "4bf92f3577b34da6a3ce929d0e0e4736", 0)
+	if err != nil || len(spans) != 1 || spans[0].Attributes["cache.hit"] != "true" || len(spans[0].Checkpoints) != 1 || spans[0].StartTimeMS != 1763540000000 {
+		t.Fatalf("unexpected spans: %+v (err=%v)", spans, err)
+	}
+	mu.Lock()
+	if !strings.Contains(lastSQL, "trace_id = '4bf92f3577b34da6a3ce929d0e0e4736'") {
+		t.Fatalf("expected trace_id predicate in SQL, got: %s", lastSQL)
+	}
+	mu.Unlock()
+
+	arts, err := store.QueryDiagnosticArtifacts(ctx, storage.QueryFilter{AppID: "dev.caliper.demo"}, "evt-ch-crash-1", 0)
+	if err != nil || len(arts) != 1 || !arts[0].Masked || arts[0].SizeBytes != 51200 || arts[0].UploadStatus != "metadata_only" {
+		t.Fatalf("unexpected artifacts: %+v (err=%v)", arts, err)
+	}
+	mu.Lock()
+	if !strings.Contains(lastSQL, "trigger_event_id = 'evt-ch-crash-1'") {
+		t.Fatalf("expected trigger_event_id predicate in SQL, got: %s", lastSQL)
+	}
+	mu.Unlock()
 }
 
 func TestClickHouseDeviceOSFiltersAndDimensions(t *testing.T) {

@@ -101,7 +101,8 @@ public final class CaliperFOOMDetector: @unchecked Sendable {
                     fatal: true,
                     exitReason: "FOOM_HEURISTIC",
                     processImportance: "foreground",
-                    frames: []
+                    frames: [],
+                    breadcrumbs: client.attachedBreadcrumbs()
                 )),
                 scene: prev.scene,
                 occurredAtMS: prev.updatedAtMS,

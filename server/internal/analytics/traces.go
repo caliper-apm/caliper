@@ -88,3 +88,68 @@ func (e *Engine) CustomJourneys(ctx context.Context, f storage.QueryFilter) ([]C
 	}
 	return out, nil
 }
+
+// ScreenLoadReport exposes Zero-Lie TTID and optional TTFD distributions per screen.
+// TTID is computed strictly from successful loads; TTFD is never imputed when omitted.
+type ScreenLoadReport struct {
+	ScreenName      string                  `json:"screen_name"`
+	TotalCount      int64                   `json:"total_count"`
+	SuccessCount    int64                   `json:"success_count"`
+	AbortedCount    int64                   `json:"aborted_count"`
+	TimeoutCount    int64                   `json:"timeout_count"`
+	SuccessRatePct  *float64                `json:"success_rate_pct"`
+	MissingReason   string                  `json:"missing_reason,omitempty"`
+	TTIDP50         contract.QuantileResult `json:"ttid_p50_ms"`
+	TTIDP90         contract.QuantileResult `json:"ttid_p90_ms"`
+	TTIDP95         contract.QuantileResult `json:"ttid_p95_ms"`
+	TTIDP99         contract.QuantileResult `json:"ttid_p99_ms"`
+	TTIDBuckets     []HistogramBucket       `json:"ttid_buckets,omitempty"`
+	TTFDCount       int64                   `json:"ttfd_count"`
+	TTFDCoveragePct *float64                `json:"ttfd_coverage_pct"`
+	TTFDP50         contract.QuantileResult `json:"ttfd_p50_ms"`
+	TTFDP90         contract.QuantileResult `json:"ttfd_p90_ms"`
+	TTFDP95         contract.QuantileResult `json:"ttfd_p95_ms"`
+	TTFDP99         contract.QuantileResult `json:"ttfd_p99_ms"`
+}
+
+// ScreenLoads computes Zero-Lie per-screen TTID/TTFD reports.
+func (e *Engine) ScreenLoads(ctx context.Context, f storage.QueryFilter) ([]ScreenLoadReport, error) {
+	aggs, err := e.store.QueryScreenLoads(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ScreenLoadReport, 0, len(aggs))
+	for _, a := range aggs {
+		rep := ScreenLoadReport{
+			ScreenName:   a.ScreenName,
+			TotalCount:   a.TotalCount,
+			SuccessCount: a.SuccessCount,
+			AbortedCount: a.AbortedCount,
+			TimeoutCount: a.TimeoutCount,
+			TTIDP50:      contract.QuantileDurationSketch(a.TTIDSketch, a.TTIDHist, 0.50, contract.DefaultDisplayMinSamples),
+			TTIDP90:      contract.QuantileDurationSketch(a.TTIDSketch, a.TTIDHist, 0.90, contract.DefaultDisplayMinSamples),
+			TTIDP95:      contract.QuantileDurationSketch(a.TTIDSketch, a.TTIDHist, 0.95, contract.DefaultDisplayMinSamples),
+			TTIDP99:      contract.QuantileDurationSketch(a.TTIDSketch, a.TTIDHist, 0.99, contract.DefaultDisplayMinSamples),
+			TTIDBuckets:  DurationBucketsSlice(a.TTIDHist),
+			TTFDCount:    a.TTFDCount,
+			TTFDP50:      contract.QuantileDurationSketch(a.TTFDSketch, a.TTFDHist, 0.50, contract.DefaultDisplayMinSamples),
+			TTFDP90:      contract.QuantileDurationSketch(a.TTFDSketch, a.TTFDHist, 0.90, contract.DefaultDisplayMinSamples),
+			TTFDP95:      contract.QuantileDurationSketch(a.TTFDSketch, a.TTFDHist, 0.95, contract.DefaultDisplayMinSamples),
+			TTFDP99:      contract.QuantileDurationSketch(a.TTFDSketch, a.TTFDHist, 0.99, contract.DefaultDisplayMinSamples),
+		}
+		if a.TotalCount == 0 {
+			rep.MissingReason = contract.MissingNoObservations
+		} else if a.TotalCount < contract.DefaultDisplayMinSamples {
+			rep.MissingReason = contract.MissingInsufficientSamples
+		} else {
+			sr := (float64(a.SuccessCount) / float64(a.TotalCount)) * 100.0
+			rep.SuccessRatePct = &sr
+		}
+		if a.SuccessCount > 0 {
+			cov := (float64(a.TTFDCount) / float64(a.SuccessCount)) * 100.0
+			rep.TTFDCoveragePct = &cov
+		}
+		out = append(out, rep)
+	}
+	return out, nil
+}

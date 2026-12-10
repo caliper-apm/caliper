@@ -64,10 +64,12 @@ public struct NativeCrashReport: Sendable {
 private let caliperNSExceptionLock = NSLock()
 private nonisolated(unsafe) var caliperPreviousNSExceptionHandler: (@convention(c) (NSException) -> Void)?
 private nonisolated(unsafe) var caliperNSExceptionHandlerInstalled = false
+private nonisolated(unsafe) var caliperNSExceptionHook: (@Sendable (String) -> Void)?
+private nonisolated(unsafe) var caliperNSExceptionCrashDirURL: URL?
 
 private func caliperUncaughtNSExceptionHandler(_ exception: NSException) {
     let pcs = exception.callStackReturnAddresses.map { UInt(truncating: $0) }
-    _ = CaliperNativeCrashReporter.writeNSExceptionTombstone(
+    let rc = CaliperNativeCrashReporter.writeNSExceptionTombstone(
         name: exception.name.rawValue,
         reason: exception.reason,
         returnAddresses: pcs
@@ -75,7 +77,19 @@ private func caliperUncaughtNSExceptionHandler(_ exception: NSException) {
 
     caliperNSExceptionLock.lock()
     let prev = caliperPreviousNSExceptionHandler
+    let hook = caliperNSExceptionHook
+    let crashDir = caliperNSExceptionCrashDirURL
     caliperNSExceptionLock.unlock()
+
+    if rc == 0, let hook {
+        let triggerEventID = UUID().uuidString.lowercased()
+        if let crashDir {
+            let markerURL = crashDir.appendingPathComponent("last_nsexception_event_id.txt")
+            try? triggerEventID.write(to: markerURL, atomically: true, encoding: .utf8)
+        }
+        hook(triggerEventID)
+    }
+
     prev?(exception)
 }
 
@@ -100,12 +114,13 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
     public func install(
         client: CaliperClient,
         enableMachHandler: Bool = true,
-        scene: String = "unknown"
+        scene: String = "unknown",
+        onNSException: (@Sendable (String) -> Void)? = nil
     ) -> Int {
         let ingested = ingestPendingReports(into: client)
         caliper_crash_set_scene(scene)
         _ = caliper_crash_install(directoryURL.path, enableMachHandler)
-        Self.installNSExceptionHandlerIfNeeded()
+        Self.installNSExceptionHandlerIfNeeded(crashDirectoryURL: directoryURL, onNSException: onNSException)
         return ingested
     }
 
@@ -142,9 +157,14 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
         }
     }
 
-    private static func installNSExceptionHandlerIfNeeded() {
+    private static func installNSExceptionHandlerIfNeeded(
+        crashDirectoryURL: URL,
+        onNSException: (@Sendable (String) -> Void)?
+    ) {
         caliperNSExceptionLock.lock()
         defer { caliperNSExceptionLock.unlock() }
+        caliperNSExceptionCrashDirURL = crashDirectoryURL
+        caliperNSExceptionHook = onNSException
         guard !caliperNSExceptionHandlerInstalled else { return }
         caliperPreviousNSExceptionHandler = NSGetUncaughtExceptionHandler()
         NSSetUncaughtExceptionHandler(caliperUncaughtNSExceptionHandler)
@@ -154,6 +174,8 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
     private static func uninstallNSExceptionHandlerIfNeeded() {
         caliperNSExceptionLock.lock()
         defer { caliperNSExceptionLock.unlock() }
+        caliperNSExceptionHook = nil
+        caliperNSExceptionCrashDirURL = nil
         guard caliperNSExceptionHandlerInstalled else { return }
         NSSetUncaughtExceptionHandler(caliperPreviousNSExceptionHandler)
         caliperPreviousNSExceptionHandler = nil
@@ -165,6 +187,16 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
     @discardableResult
     public func ingestPendingReports(into client: CaliperClient) -> Int {
         let files = pendingTombstoneFiles()
+        let eventIDMarkerURL = directoryURL.appendingPathComponent("last_nsexception_event_id.txt")
+        var correlatedNSExceptionEventID: String? = nil
+        if let rawID = try? String(contentsOf: eventIDMarkerURL, encoding: .utf8) {
+            let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.count >= 8 && trimmed.count <= 64 {
+                correlatedNSExceptionEventID = trimmed
+            }
+            try? FileManager.default.removeItem(at: eventIDMarkerURL)
+        }
+
         var count = 0
         for fileURL in files {
             defer { try? FileManager.default.removeItem(at: fileURL) }
@@ -182,6 +214,11 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
             } else {
                 title = "Native \(report.mechanism.uppercased()) Crash: \(report.exception) (fault=\(report.faultAddress))"
             }
+            var explicitEventID: String? = nil
+            if report.mechanism == "nsexception", let cid = correlatedNSExceptionEventID {
+                explicitEventID = cid
+                correlatedNSExceptionEventID = nil
+            }
             client.enqueue(
                 kind: "crash",
                 payload: .stability(StabilityPayload(
@@ -190,11 +227,13 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
                     fatal: true,
                     exceptionType: report.exception,
                     threadName: report.mechanism == "nsexception" ? "main" : "crashed-thread",
-                    frames: report.frames
+                    frames: report.frames,
+                    breadcrumbs: client.attachedBreadcrumbs()
                 )),
                 scene: report.scene,
                 occurredAtMS: report.timestampMS,
-                bypassSampling: true
+                bypassSampling: true,
+                eventID: explicitEventID
             )
             count += 1
         }

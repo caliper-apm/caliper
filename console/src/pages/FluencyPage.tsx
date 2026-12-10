@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { EChart } from '../components/EChart.tsx';
 import { formatQuantile, formatValue, missingLabel } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
-import type { CustomJourneyReport, DailyTrendPoint, FluencySceneReport, GlobalFilters, StartupReport } from '../types.ts';
+import type { CustomJourneyReport, DailyTrendPoint, FluencySceneReport, GlobalFilters, ScreenLoadReport, StartupReport } from '../types.ts';
 
 interface Props {
   filters: GlobalFilters;
@@ -17,6 +17,7 @@ const STAGE_PALETTE = ['#165dff', '#0fc6c2', '#722ed1', '#ff7d00', '#00b42a', '#
 export function FluencyPage({ filters, refreshTick, lang }: Props) {
   const [startup, setStartup] = useState<StartupReport | null>(null);
   const [scenes, setScenes] = useState<FluencySceneReport[]>([]);
+  const [screenLoads, setScreenLoads] = useState<ScreenLoadReport[]>([]);
   const [journeys, setJourneys] = useState<CustomJourneyReport[]>([]);
   const [trends, setTrends] = useState<DailyTrendPoint[]>([]);
   const [stallDrawer, setStallDrawer] = useState<FluencySceneReport | null>(null);
@@ -26,11 +27,18 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
   useEffect(() => {
     let active = true;
     setError('');
-    Promise.all([api.startup(filters), api.fluency(filters), api.customJourneys(filters), api.timeseries(filters)])
-      .then(([st, fl, jrn, ts]) => {
+    Promise.all([
+      api.startup(filters),
+      api.fluency(filters),
+      api.screenLoads(filters),
+      api.customJourneys(filters),
+      api.timeseries(filters),
+    ])
+      .then(([st, fl, sl, jrn, ts]) => {
         if (!active) return;
         setStartup(st);
         setScenes(fl.scenes ?? []);
+        setScreenLoads(sl.screens ?? []);
         setJourneys(jrn.journeys ?? []);
         setTrends(ts.points ?? []);
       })
@@ -108,6 +116,47 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
       ],
     };
   }, [scenes, lang]);
+
+  const screenLoadChartOption: ECBasicOption = useMemo(() => ({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { top: 0, right: 10, textStyle: { fontSize: 11, color: '#86909c' } },
+    grid: { top: 32, right: 18, bottom: 26, left: 52 },
+    xAxis: {
+      type: 'category',
+      data: screenLoads.map(s => s.screen_name),
+      axisLabel: { color: '#86909c', fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value',
+      name: 'ms',
+      nameTextStyle: { color: '#86909c' },
+      axisLabel: { color: '#86909c' },
+      splitLine: { lineStyle: { color: 'rgba(134, 144, 156, 0.18)' } },
+    },
+    series: [
+      {
+        name: 'TTID P50',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: screenLoads.map(s => (s.ttid_p50_ms.value != null ? Math.round(s.ttid_p50_ms.value) : null)),
+        itemStyle: { color: '#0fc6c2', borderRadius: [3, 3, 0, 0] },
+      },
+      {
+        name: 'TTID P90',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: screenLoads.map(s => (s.ttid_p90_ms.value != null ? Math.round(s.ttid_p90_ms.value) : null)),
+        itemStyle: { color: '#165dff', borderRadius: [3, 3, 0, 0] },
+      },
+      {
+        name: 'TTFD P90',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: screenLoads.map(s => (s.ttfd_p90_ms.value != null ? Math.round(s.ttfd_p90_ms.value) : null)),
+        itemStyle: { color: '#722ed1', borderRadius: [3, 3, 0, 0] },
+      },
+    ],
+  }), [screenLoads]);
 
   const journeyHistOption: ECBasicOption = useMemo(() => {
     const buckets = (journeyDrawer?.duration_buckets ?? []).filter(b => b.count > 0 || (b.upper !== null && b.upper <= 3000));
@@ -274,6 +323,77 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
           </div>
           {scenes.length > 0 ? <EChart option={fluencyRankOption} height={240} /> : <div className="empty">—</div>}
         </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">{t(lang, 'screenLoadTitle')}</h2>
+            <p className="card-sub">
+              {lang === 'zh'
+                ? 'Zero-Lie 分页面 TTID / TTFD 统计：仅统计 success 加载 · TTFD 永不臆测补齐 · n ≥ 10 样本门禁'
+                : 'Zero-Lie per-screen TTID / TTFD: success loads only · TTFD never imputed · n ≥ 10 display gate'}
+            </p>
+          </div>
+          <span className="badge blue">{screenLoads.length} {lang === 'zh' ? '个页面' : 'screens'}</span>
+        </div>
+        {screenLoads.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <EChart option={screenLoadChartOption} height={210} />
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{lang === 'zh' ? '页面' : 'Screen'}</th>
+                    <th>{lang === 'zh' ? '加载次数' : 'Loads'}</th>
+                    <th>{lang === 'zh' ? '成功率' : 'Success %'}</th>
+                    <th>TTID P50 / P90 / P95</th>
+                    <th>{lang === 'zh' ? 'TTFD 覆盖' : 'TTFD Cov.'}</th>
+                    <th>TTFD P90</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {screenLoads.map(s => {
+                    const ttid50 = formatQuantile(s.ttid_p50_ms, 'ms');
+                    const ttid90 = formatQuantile(s.ttid_p90_ms, 'ms');
+                    const ttid95 = formatQuantile(s.ttid_p95_ms, 'ms');
+                    const ttfd90 = formatQuantile(s.ttfd_p90_ms, 'ms');
+                    return (
+                      <tr key={s.screen_name}>
+                        <td className="mono"><strong>{s.screen_name}</strong></td>
+                        <td className="mono">
+                          {s.total_count.toLocaleString('en-US')}
+                          {(s.aborted_count > 0 || s.timeout_count > 0) && (
+                            <div className="kpi-meta">{s.aborted_count} aborted · {s.timeout_count} timeout</div>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`badge ${(s.success_rate_pct ?? 100) < 92 ? 'red' : (s.success_rate_pct ?? 100) < 97 ? 'amber' : 'green'}`}>
+                            {formatValue(s.success_rate_pct, '%', s.missing_reason)}
+                          </span>
+                        </td>
+                        <td className="mono">
+                          {ttid50.main} / <strong>{ttid90.main}</strong>
+                          <div className="kpi-meta">P95 {ttid95.main}</div>
+                        </td>
+                        <td className="mono">
+                          {formatValue(s.ttfd_coverage_pct, '%')}
+                          <div className="kpi-meta">{s.ttfd_count}/{s.success_count}</div>
+                        </td>
+                        <td className="mono">
+                          <strong>{ttfd90.main}</strong>
+                          {ttfd90.sub && <div className="kpi-meta">{ttfd90.sub}</div>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <div className="empty">{lang === 'zh' ? '当前筛选范围内暂无 screen_load 页面加载样本。' : 'No screen_load observations in current scope.'}</div>
+        )}
       </div>
 
       <div className="card">

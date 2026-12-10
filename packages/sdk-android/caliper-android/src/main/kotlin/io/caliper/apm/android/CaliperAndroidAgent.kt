@@ -15,24 +15,35 @@ import android.os.Process
 import android.os.SystemClock
 import android.view.FrameMetrics
 import android.view.Window
+import io.caliper.apm.BreadcrumbRingBuffer
+import io.caliper.apm.CaliperAppLaunchTracker
 import io.caliper.apm.CaliperAutoInstrumentHooks
 import io.caliper.apm.CaliperClient
 import io.caliper.apm.CaliperConfig
 import io.caliper.apm.CaliperDiagnosticRingLog
 import io.caliper.apm.CaliperProcessCpuSampler
 import io.caliper.apm.CaliperRemoteLogAgent
+import io.caliper.apm.CaliperScreenLoadTrace
+import io.caliper.apm.CaliperSpan
+import io.caliper.apm.CaliperStartupPayload
 import io.caliper.apm.CaliperWatchdog
 import io.caliper.apm.FluencyWindowAccumulator
+import io.caliper.apm.LaunchType
 import io.caliper.apm.PolicyLease
 import java.io.File
+import java.lang.ref.WeakReference
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Framework-agnostic configuration switches for [CaliperAndroidAgent.install].
- * All options default to `true` for pure Native Android apps. Optional cross-platform adapters
- * (e.g. Flutter) may disable native Activity FrameMetrics / automatic Activity scene naming
- * when the cross-platform rendering engine owns frame timing and route scenes.
+ * Core performance collectors default to `true` for pure Native Android apps.
+ * Post-crash/ANR diagnostic artifacts (`enableCrashDiagnosticArtifacts`) strictly default to
+ * `false` (Zero-PII opt-in + remote policy lease `"diagnostic_artifact"` gate).
+ * Optional cross-platform adapters (e.g. Flutter) may disable native Activity FrameMetrics /
+ * automatic Activity scene naming when the cross-platform rendering engine owns frame timing
+ * and route scenes.
  */
 data class CaliperAndroidAgentOptions(
     val enableAutoFrameMetrics: Boolean = true,
@@ -41,6 +52,8 @@ data class CaliperAndroidAgentOptions(
     val enableWatchdog: Boolean = true,
     val enableLooperMonitor: Boolean = true,
     val enableDailyDiskAudit: Boolean = true,
+    val enableAutoScreenLoad: Boolean = true,
+    val enableCrashDiagnosticArtifacts: Boolean = false,
 )
 
 /**
@@ -63,8 +76,11 @@ object CaliperAndroidAgent {
     private var currentScene: String = "startup"
     @Volatile
     private var agentOptions: CaliperAndroidAgentOptions = CaliperAndroidAgentOptions()
+    @Volatile
+    private var topActivityRef: WeakReference<Activity>? = null
     private var watchdog: CaliperWatchdog? = null
     private var looperMonitor: CaliperLooperMonitor? = null
+    private var launchTracker: CaliperAppLaunchTracker? = null
     private var processStartElapsedMs: Long = 0L
     private var nativeInitDoneElapsedMs: Long = 0L
     @Volatile
@@ -90,7 +106,14 @@ object CaliperAndroidAgent {
             SystemClock.elapsedRealtime()
         }
         val spool = config.spoolDir ?: File(application.filesDir, "caliper-spool")
-        client = CaliperClient(config.copy(spoolDir = spool))
+        client = CaliperClient(
+            config = config.copy(spoolDir = spool),
+            monotonicClockMs = { SystemClock.elapsedRealtime() },
+        )
+        launchTracker = CaliperAppLaunchTracker(
+            client = client,
+            monotonicClockMs = { SystemClock.elapsedRealtime() },
+        )
         defaultLease?.let { client.applyLease(it) }
 
         if (options.enableLooperMonitor) {
@@ -124,6 +147,52 @@ object CaliperAndroidAgent {
 
     @JvmStatic
     fun client(): CaliperClient = client
+
+    /** Returns the active lowercase UUIDv4 `session_id`, or `null` if [install] has not been called. */
+    @JvmStatic
+    fun currentSessionId(): String? = if (installed.get()) client.currentSessionId() else null
+
+    /** Appends a normalized, PII-scrubbed breadcrumb to the bounded 200-entry ring buffer. */
+    @JvmStatic
+    fun addBreadcrumb(category: String, message: String) {
+        if (installed.get()) {
+            client.addBreadcrumb(category, message)
+        }
+    }
+
+    /**
+     * Starts a `screen_load` (TTID / optional TTFD) trace for [screenName].
+     * Set [expectFullDisplay] to `true` when you will call [reportFullyDrawn] after initial render.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun startScreenLoad(
+        screenName: String,
+        expectFullDisplay: Boolean = false,
+    ): CaliperScreenLoadTrace? {
+        if (!installed.get()) return null
+        return client.startScreenLoad(screenName = screenName, expectFullDisplay = expectFullDisplay)
+    }
+
+    /** Reports Time to Full Display (TTFD) for [screenName] (defaults to the active scene). */
+    @JvmStatic
+    @JvmOverloads
+    fun reportFullyDrawn(screenName: String? = null): Boolean {
+        if (!installed.get()) return false
+        return client.reportScreenFullyDrawn(screenName ?: currentScene)
+    }
+
+    /** Starts a generic parent/child [CaliperSpan] reusing W3C `trace_id`/`span_id` identifiers. */
+    @JvmStatic
+    @JvmOverloads
+    fun startSpan(
+        name: String,
+        parent: CaliperSpan? = null,
+        scene: String? = null,
+    ): CaliperSpan? {
+        if (!installed.get()) return null
+        return client.startSpan(name = name, parent = parent, scene = scene)
+    }
 
     /** Synchronizes active route/scene across resource sampler, telemetry client, and NDK tombstone context. */
     @JvmStatic
@@ -164,11 +233,16 @@ object CaliperAndroidAgent {
         val rt = derivedRt?.coerceIn(0.0, (total - nativeInit).coerceAtLeast(0.0))
         val firstFrame = (total - nativeInit - (rt ?: 0.0)).coerceAtLeast(0.0)
 
-        val payload = buildString {
-            append("""{"total_duration_ms":$total,"native_init_ms":$nativeInit,""")
-            if (rt != null) append(""""runtime_init_ms":$rt,""")
-            append(""""first_frame_ms":$firstFrame,"cold_start":true,"start_anchor":"process_start","end_anchor":"first_content_frame","result":"success"}""")
-        }
+        val payload = CaliperStartupPayload.buildJson(
+            totalDurationMs = total,
+            launchType = LaunchType.COLD,
+            startAnchor = "process_start",
+            endAnchor = "first_content_frame",
+            result = "success",
+            nativeInitMs = nativeInit,
+            runtimeInitMs = rt,
+            firstFrameMs = firstFrame,
+        )
         client.enqueue(kind = "startup", payloadJson = payload, scene = "startup")
         client.flushAsync()
     }
@@ -207,12 +281,28 @@ object CaliperAndroidAgent {
                 val framesJson = throwable.stackTrace.take(32).joinToString(",") { f ->
                     """{"symbol":"${esc("${f.className}.${f.methodName}")}","file":"${esc(f.fileName ?: "SourceFile")}","line":${f.lineNumber.coerceAtLeast(0)},"in_app":true}"""
                 }
-                val crumbsJson = client.breadcrumbsSnapshot().joinToString(",") { c ->
-                    """{"timestamp_ms":${c.timestampMs},"category":"${esc(c.category)}","message":"${esc(c.message)}"}"""
-                }
+                val crumbsJson = client.breadcrumbsJsonForAttachment()
+                val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
                 val title = esc("${throwable.javaClass.simpleName}: ${throwable.message ?: "uncaught exception"}").take(240)
-                val payload = """{"fingerprint":"${esc(fp)}","title":"$title","fatal":true,"exception_type":"${esc(throwable.javaClass.name)}","thread_name":"${esc(thread.name)}","frames":[$framesJson],"breadcrumbs":[$crumbsJson]}"""
-                client.enqueue(kind = "crash", payloadJson = payload, bypassSampling = true)
+                val payload = """{"fingerprint":"${esc(fp)}","title":"$title","fatal":true,"exception_type":"${esc(throwable.javaClass.name)}","thread_name":"${esc(thread.name)}","frames":[$framesJson]$crumbsPart}"""
+                val triggerEventId = UUID.randomUUID().toString()
+                client.enqueue(
+                    kind = "crash",
+                    payloadJson = payload,
+                    bypassSampling = true,
+                    eventId = triggerEventId,
+                )
+                if (agentOptions.enableCrashDiagnosticArtifacts && client.isCollectorEnabled("diagnostic_artifact")) {
+                    runCatching {
+                        CaliperAndroidArtifactCapturer.captureAndEnqueue(
+                            activity = topActivityRef?.get(),
+                            client = client,
+                            triggerEventId = triggerEventId,
+                            triggerKind = "crash",
+                            scene = currentScene,
+                        )
+                    }
+                }
                 // Persist synchronously to disk spool if network flush cannot finish before death.
                 runCatching { client.flushBlocking() }
             }
@@ -241,7 +331,9 @@ object CaliperAndroidAgent {
                         ApplicationExitInfo.REASON_ANR -> "REASON_ANR"
                         else -> "REASON_OTHER"
                     }
-                    val payload = """{"fingerprint":"android-exit-$reasonName","title":"Abnormal Process Exit ($reasonName)","fatal":true,"exit_reason":"$reasonName","process_importance":"${info.importance}","frames":[]}"""
+                    val crumbsJson = client.breadcrumbsJsonForAttachment()
+                    val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
+                    val payload = """{"fingerprint":"android-exit-$reasonName","title":"Abnormal Process Exit ($reasonName)","fatal":true,"exit_reason":"$reasonName","process_importance":"${info.importance}","frames":[]$crumbsPart}"""
                     client.enqueue(kind = "abnormal_exit", payloadJson = payload, occurredAtMs = info.timestamp, bypassSampling = true)
                 }
             }
@@ -262,6 +354,12 @@ object CaliperAndroidAgent {
         val metricsThread = HandlerThread("caliper-framemetrics", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
         val metricsHandler = Handler(metricsThread.looper)
 
+        client.setScreenLoadTimeoutScheduler { delayMs, task ->
+            metricsHandler.postDelayed(task, delayMs)
+            val cancel: () -> Unit = { metricsHandler.removeCallbacks(task) }
+            cancel
+        }
+
         if (options.enableResourceMonitor) {
             // Prime CPU baseline off the main thread and schedule low-frequency foreground PSS/CPU sampling.
             metricsHandler.post { runCatching { cpuSampler.sampleSelf(SystemClock.elapsedRealtime()) } }
@@ -281,23 +379,76 @@ object CaliperAndroidAgent {
 
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             private val listeners = HashMap<Int, ActiveFluencyWindow>()
+            private val autoScreenTraces = HashMap<Int, CaliperScreenLoadTrace>()
 
-            override fun onActivityStarted(a: Activity) {
-                activeForegroundActivities.incrementAndGet()
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                val id = System.identityHashCode(activity)
+                launchTracker?.onActivityCreated(id)
+                if (options.enableAutoScreenLoad) {
+                    autoScreenTraces[id] = client.startScreenLoad(
+                        screenName = activity.javaClass.simpleName,
+                        expectFullDisplay = false,
+                    )
+                }
             }
 
-            override fun onActivityStopped(a: Activity) {
+            override fun onActivityStarted(activity: Activity) {
+                activeForegroundActivities.incrementAndGet()
+                val transition = launchTracker?.onActivityStarted(System.identityHashCode(activity))
+                if (transition == LaunchType.WARM || transition == LaunchType.HOT) {
+                    client.addBreadcrumb("lifecycle", "foreground:${transition.wireValue}")
+                }
+            }
+
+            override fun onActivityStopped(activity: Activity) {
                 if (activeForegroundActivities.decrementAndGet() < 0) {
                     activeForegroundActivities.set(0)
+                }
+                val id = System.identityHashCode(activity)
+                val changingConfig = activity.isChangingConfigurations
+                if (!changingConfig) {
+                    autoScreenTraces.remove(id)?.abort()
+                }
+                val wentBackground = launchTracker?.onActivityStopped(id, changingConfig) == true
+                if (wentBackground) {
+                    client.addBreadcrumb("lifecycle", "background")
+                    client.flushAsync()
                 }
             }
 
             override fun onActivityResumed(activity: Activity) {
+                topActivityRef = WeakReference(activity)
+                val screenName = activity.javaClass.simpleName
                 if (options.enableAutoActivityScenes) {
-                    val scene = activity.javaClass.simpleName
-                    currentScene = scene
-                    client.setScene(scene)
-                    CaliperNativeBridge.setScene(scene)
+                    currentScene = screenName
+                    client.setScene(screenName)
+                    CaliperNativeBridge.setScene(screenName)
+                }
+                val needsWarmHotFrame = launchTracker?.hasPendingWarmHotLaunch() == true
+                val activeScreenTrace = if (options.enableAutoScreenLoad) {
+                    client.activeScreenLoad(screenName)
+                } else {
+                    null
+                }
+                if (needsWarmHotFrame || (activeScreenTrace != null && !activeScreenTrace.isFinished())) {
+                    val onFirstFrame = Runnable {
+                        if (needsWarmHotFrame) {
+                            runCatching {
+                                if (launchTracker?.onFirstFrameDrawn() == true) {
+                                    client.flushAsync()
+                                }
+                            }
+                        }
+                        if (activeScreenTrace != null) {
+                            runCatching { activeScreenTrace.markFirstFrame() }
+                        }
+                    }
+                    val decorView = activity.window?.decorView
+                    if (decorView != null) {
+                        decorView.post(onFirstFrame)
+                    } else {
+                        onFirstFrame.run()
+                    }
                 }
                 if (options.enableAutoFrameMetrics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     val algo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -328,6 +479,9 @@ object CaliperAndroidAgent {
             }
 
             override fun onActivityPaused(activity: Activity) {
+                if (topActivityRef?.get() === activity) {
+                    topActivityRef = null
+                }
                 val entry = listeners.remove(System.identityHashCode(activity)) ?: return
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     runCatching { activity.window?.removeOnFrameMetricsAvailableListener(entry.listener) }
@@ -339,9 +493,17 @@ object CaliperAndroidAgent {
                 client.flushAsync()
             }
 
-            override fun onActivityCreated(a: Activity, s: Bundle?) {}
             override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(a: Activity) {}
+
+            override fun onActivityDestroyed(activity: Activity) {
+                if (topActivityRef?.get() === activity) {
+                    topActivityRef = null
+                }
+                val id = System.identityHashCode(activity)
+                val changingConfig = activity.isChangingConfigurations
+                launchTracker?.onActivityDestroyed(id, changingConfig)
+                autoScreenTraces.remove(id)?.abort()
+            }
         })
     }
 
@@ -354,15 +516,51 @@ object CaliperAndroidAgent {
             pollIntervalMs = 1000L,
             onHangDetected = { durMs, frames ->
                 val framesJson = frames.joinToString(",") { f -> """{"symbol":"${esc(f)}","in_app":true}""" }
-                val crumbs = ArrayList<String>()
-                looperMonitor?.tracker?.currentInFlight(SystemClock.elapsedRealtime())?.let { inf ->
-                    crumbs.add("""{"timestamp_ms":${inf.startedAtMs},"category":"looper_inflight","message":"${esc("${inf.target} (${inf.callback}:${inf.what}) blocked ${inf.elapsedMs}ms")}"}""")
+                val nowWall = System.currentTimeMillis()
+                val nowMono = SystemClock.elapsedRealtime()
+                val extraCrumbs = ArrayList<BreadcrumbRingBuffer.Crumb>()
+                looperMonitor?.tracker?.currentInFlight(nowMono)?.let { inf ->
+                    val wallTs = (nowWall - (nowMono - inf.startedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
+                    extraCrumbs.add(
+                        BreadcrumbRingBuffer.Crumb(
+                            timestampMs = wallTs,
+                            category = "looper_inflight",
+                            message = "${inf.target} (${inf.callback}:${inf.what}) blocked ${inf.elapsedMs}ms",
+                        )
+                    )
                 }
                 looperMonitor?.tracker?.snapshotHistory()?.takeLast(6)?.forEach { rec ->
-                    crumbs.add("""{"timestamp_ms":${rec.endedAtMs},"category":"looper_history","message":"${esc("${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms")}"}""")
+                    val wallTs = (nowWall - (nowMono - rec.endedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
+                    extraCrumbs.add(
+                        BreadcrumbRingBuffer.Crumb(
+                            timestampMs = wallTs,
+                            category = "looper_history",
+                            message = "${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms",
+                        )
+                    )
                 }
-                val payload = """{"fingerprint":"android-anr-${frames.firstOrNull()?.hashCode() ?: 0}","title":"Main Thread Stall (${durMs}ms)","fatal":false,"exception_type":"ANR","thread_name":"main","frames":[$framesJson],"breadcrumbs":[${crumbs.joinToString(",")}]}"""
-                client.enqueue(kind = "anr", payloadJson = payload, bypassSampling = true)
+                val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs)
+                val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
+                val payload = """{"fingerprint":"android-anr-${frames.firstOrNull()?.hashCode() ?: 0}","title":"Main Thread Stall (${durMs}ms)","fatal":false,"exception_type":"ANR","thread_name":"main","frames":[$framesJson]$crumbsPart}"""
+                val triggerEventId = UUID.randomUUID().toString()
+                client.enqueue(
+                    kind = "anr",
+                    payloadJson = payload,
+                    bypassSampling = true,
+                    eventId = triggerEventId,
+                )
+                if (agentOptions.enableCrashDiagnosticArtifacts && client.isCollectorEnabled("diagnostic_artifact")) {
+                    runCatching {
+                        CaliperAndroidArtifactCapturer.captureAndEnqueue(
+                            activity = topActivityRef?.get(),
+                            client = client,
+                            triggerEventId = triggerEventId,
+                            triggerKind = "anr",
+                            scene = currentScene,
+                        )
+                    }
+                }
+                client.flushAsync()
             },
         ).also { it.start() }
     }

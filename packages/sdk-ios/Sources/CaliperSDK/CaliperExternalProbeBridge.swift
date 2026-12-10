@@ -30,7 +30,13 @@ public enum CaliperExternalProbeBridge {
         let rawFP = fingerprint ?? "ext-\(cleanSource)-\(cleanExc)-\(top?.module ?? "app")-\(top?.address ?? top?.symbol ?? "0x0")"
         let safeFP = normalizeFingerprint(rawFP, fallback: "ext-\(cleanSource)-crash")
         let safeTitle = normalizeTitle(title, fallback: "[\(cleanSource)] \(cleanExc)")
-        let boundedCrumbs = breadcrumbs.map { Array($0.suffix(32)) }
+        let boundedCrumbs: [Breadcrumb]?
+        if let explicit = breadcrumbs, !explicit.isEmpty {
+            let trimmed = CaliperSessionContext.attachBreadcrumbs(explicit)
+            boundedCrumbs = trimmed.isEmpty ? nil : trimmed
+        } else {
+            boundedCrumbs = client.attachedBreadcrumbs()
+        }
 
         return client.enqueue(
             kind: "crash",
@@ -74,14 +80,15 @@ public enum CaliperExternalProbeBridge {
             title ?? "[\(cleanSource)] Main-Thread Lag (\(safeDur)ms)",
             fallback: "[\(cleanSource)] Main-Thread Lag"
         )
-        var crumbs: [Breadcrumb] = []
+        var crumbs = client.currentBreadcrumbs()
         if let ref = traceReference, !ref.isEmpty {
             crumbs.append(Breadcrumb(
                 timestampMS: occurredAtMS,
                 category: "external_trace",
-                message: String("\(cleanSource):\(ref)".prefix(200))
+                message: CaliperSessionContext.truncateUTF8("\(cleanSource):\(ref)", maxBytes: 200)
             ))
         }
+        let attachedCrumbs = CaliperSessionContext.attachBreadcrumbs(crumbs)
 
         return client.enqueue(
             kind: "anr",
@@ -92,7 +99,7 @@ public enum CaliperExternalProbeBridge {
                 exceptionType: "ExternalLag_\(cleanSource)",
                 threadName: "main",
                 frames: boundedFrames,
-                breadcrumbs: crumbs.isEmpty ? nil : crumbs
+                breadcrumbs: attachedCrumbs.isEmpty ? nil : attachedCrumbs
             )),
             scene: scene,
             occurredAtMS: occurredAtMS,

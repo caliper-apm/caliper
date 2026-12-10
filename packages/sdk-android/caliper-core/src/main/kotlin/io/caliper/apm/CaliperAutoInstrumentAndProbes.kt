@@ -246,7 +246,9 @@ object CaliperWebViewProbe {
         if (type == "js_error") {
             val msg = extractJsonStr(rawJson, "message").ifEmpty { "WebView JS Error" }.take(200)
             val fp = "webview-jserr-${normUrl.hashCode()}-${msg.hashCode()}"
-            val payload = """{"fingerprint":"${esc(fp)}","title":"WebView JS Error: ${esc(msg)}","fatal":false,"exception_type":"WebViewJSError","thread_name":"webview-js","frames":[{"module":"webview","symbol":"${esc(normUrl)}","in_app":true}]}"""
+            val crumbsJson = client.breadcrumbsJsonForAttachment()
+            val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
+            val payload = """{"fingerprint":"${esc(fp)}","title":"WebView JS Error: ${esc(msg)}","fatal":false,"exception_type":"WebViewJSError","thread_name":"webview-js","frames":[{"module":"webview","symbol":"${esc(normUrl)}","in_app":true}]$crumbsPart}"""
             return client.enqueue(kind = "crash", payloadJson = payload, scene = normUrl, bypassSampling = true)
         }
         if (type == "nav") {

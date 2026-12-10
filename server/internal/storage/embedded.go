@@ -55,6 +55,8 @@ type issueBucket struct {
 	ReleaseCounts     map[string]int64
 	SampleUserHash    string
 	SampleInstallHash string
+	SampleSessionID   string
+	SampleEventID     string
 	Days              map[string]int64
 	Frames            []protocol.StackFrame
 	Breadcrumbs       []protocol.Breadcrumb
@@ -98,10 +100,12 @@ type EmbeddedStore struct {
 	alertIncidents   map[string]AlertIncident
 	remoteLogTasks   map[string]RemoteLogTask
 	remoteLogBytes   map[string][]byte
+	artifactBytes    map[string][]byte
 	issueStates      map[string]IssueState
 	auditLogs        []AuditLogEntry
 	installTimelines map[string][]SessionTimelineEvent
 	userTimelines    map[string][]SessionTimelineEvent
+	sessionTimelines map[string][]SessionTimelineEvent
 	cpuProfiles      []CPUProfileRecord
 	heapSnapshots    []HeapSnapshotRecord
 	networkSamples   []NetworkTransportSample
@@ -110,6 +114,9 @@ type EmbeddedStore struct {
 	resources        map[rollupKey]*ResourceAggregate
 	networks         map[rollupKey]*NetworkAggregate
 	customScenes     map[rollupKey]*CustomSceneAggregate
+	screenLoads      map[rollupKey]*ScreenLoadAggregate
+	spans            []SpanRecord
+	artifacts        []DiagnosticArtifactRecord
 	issues           map[string]*issueBucket // key: app|platform|env|fingerprint
 }
 
@@ -158,6 +165,7 @@ const (
 	maxTrackedTimelineHashes   = 10000
 	maxStoredDiagnostics       = 500
 	maxNetworkSamples          = 4000
+	maxSpanRecords             = 10000
 	defaultMaxSeenEvents       = 250_000
 	defaultAutoCompactWALBytes = 64 * 1024 * 1024 // 64 MiB
 )
@@ -178,14 +186,17 @@ func OpenEmbedded(dataDir string) (*EmbeddedStore, error) {
 		alertIncidents:   make(map[string]AlertIncident),
 		remoteLogTasks:   make(map[string]RemoteLogTask),
 		remoteLogBytes:   make(map[string][]byte),
+		artifactBytes:    make(map[string][]byte),
 		issueStates:      make(map[string]IssueState),
 		installTimelines: make(map[string][]SessionTimelineEvent),
 		userTimelines:    make(map[string][]SessionTimelineEvent),
+		sessionTimelines: make(map[string][]SessionTimelineEvent),
 		startups:         make(map[rollupKey]*StartupAggregate),
 		fluencies:        make(map[rollupKey]*FluencyAggregate),
 		resources:        make(map[rollupKey]*ResourceAggregate),
 		networks:         make(map[rollupKey]*NetworkAggregate),
 		customScenes:     make(map[rollupKey]*CustomSceneAggregate),
+		screenLoads:      make(map[rollupKey]*ScreenLoadAggregate),
 		issues:           make(map[string]*issueBucket),
 	}
 
@@ -435,20 +446,29 @@ func (s *EmbeddedStore) Compact() error {
 }
 
 type embeddedSnapshot struct {
-	Version          int                                 `json:"version"`
-	TotalEvents      int64                               `json:"total_events"`
-	SeenRing         []string                            `json:"seen_ring,omitempty"`
-	InstallTimelines map[string][]SessionTimelineEvent   `json:"install_timelines,omitempty"`
-	UserTimelines    map[string][]SessionTimelineEvent   `json:"user_timelines,omitempty"`
-	CPUProfiles      []CPUProfileRecord                  `json:"cpu_profiles,omitempty"`
-	HeapSnapshots    []HeapSnapshotRecord                `json:"heap_snapshots,omitempty"`
-	NetworkSamples   []NetworkTransportSample            `json:"network_samples,omitempty"`
-	Startups         []startupSnapshotEntry              `json:"startups,omitempty"`
-	Fluencies        []fluencySnapshotEntry              `json:"fluencies,omitempty"`
-	Resources        []resourceSnapshotEntry             `json:"resources,omitempty"`
-	Networks         []networkSnapshotEntry              `json:"networks,omitempty"`
-	CustomScenes     []customSceneSnapshotEntry          `json:"custom_scenes,omitempty"`
-	Issues           map[string]*issueBucket             `json:"issues,omitempty"`
+	Version          int                               `json:"version"`
+	TotalEvents      int64                             `json:"total_events"`
+	SeenRing         []string                          `json:"seen_ring,omitempty"`
+	InstallTimelines map[string][]SessionTimelineEvent `json:"install_timelines,omitempty"`
+	UserTimelines    map[string][]SessionTimelineEvent `json:"user_timelines,omitempty"`
+	SessionTimelines map[string][]SessionTimelineEvent `json:"session_timelines,omitempty"`
+	CPUProfiles      []CPUProfileRecord                `json:"cpu_profiles,omitempty"`
+	HeapSnapshots    []HeapSnapshotRecord              `json:"heap_snapshots,omitempty"`
+	NetworkSamples   []NetworkTransportSample          `json:"network_samples,omitempty"`
+	Startups         []startupSnapshotEntry            `json:"startups,omitempty"`
+	Fluencies        []fluencySnapshotEntry            `json:"fluencies,omitempty"`
+	Resources        []resourceSnapshotEntry           `json:"resources,omitempty"`
+	Networks         []networkSnapshotEntry            `json:"networks,omitempty"`
+	CustomScenes     []customSceneSnapshotEntry        `json:"custom_scenes,omitempty"`
+	ScreenLoads      []screenLoadSnapshotEntry         `json:"screen_loads,omitempty"`
+	Spans            []SpanRecord                      `json:"spans,omitempty"`
+	Artifacts        []DiagnosticArtifactRecord        `json:"artifacts,omitempty"`
+	Issues           map[string]*issueBucket           `json:"issues,omitempty"`
+}
+
+type screenLoadSnapshotEntry struct {
+	Key   rollupKey            `json:"k"`
+	Value *ScreenLoadAggregate `json:"v"`
 }
 
 type startupSnapshotEntry struct {
@@ -504,6 +524,7 @@ func (s *EmbeddedStore) compactLocked() error {
 		SeenRing:         s.orderedSeenLocked(),
 		InstallTimelines: s.installTimelines,
 		UserTimelines:    s.userTimelines,
+		SessionTimelines: s.sessionTimelines,
 		CPUProfiles:      s.cpuProfiles,
 		HeapSnapshots:    s.heapSnapshots,
 		NetworkSamples:   s.networkSamples,
@@ -512,6 +533,9 @@ func (s *EmbeddedStore) compactLocked() error {
 		Resources:        make([]resourceSnapshotEntry, 0, len(s.resources)),
 		Networks:         make([]networkSnapshotEntry, 0, len(s.networks)),
 		CustomScenes:     make([]customSceneSnapshotEntry, 0, len(s.customScenes)),
+		ScreenLoads:      make([]screenLoadSnapshotEntry, 0, len(s.screenLoads)),
+		Spans:            s.spans,
+		Artifacts:        s.artifacts,
 		Issues:           s.issues,
 	}
 	for k, v := range s.startups {
@@ -528,6 +552,9 @@ func (s *EmbeddedStore) compactLocked() error {
 	}
 	for k, v := range s.customScenes {
 		snap.CustomScenes = append(snap.CustomScenes, customSceneSnapshotEntry{Key: k, Value: v})
+	}
+	for k, v := range s.screenLoads {
+		snap.ScreenLoads = append(snap.ScreenLoads, screenLoadSnapshotEntry{Key: k, Value: v})
 	}
 
 	tmpPath := filepath.Join(s.dataDir, "rollup.snapshot.json.gz.tmp")
@@ -609,6 +636,9 @@ func (s *EmbeddedStore) loadSnapshotLocked() error {
 	if snap.UserTimelines != nil {
 		s.userTimelines = snap.UserTimelines
 	}
+	if snap.SessionTimelines != nil {
+		s.sessionTimelines = snap.SessionTimelines
+	}
 	s.cpuProfiles = snap.CPUProfiles
 	s.heapSnapshots = snap.HeapSnapshots
 	s.networkSamples = snap.NetworkSamples
@@ -667,6 +697,16 @@ func (s *EmbeddedStore) loadSnapshotLocked() error {
 			s.customScenes[entry.Key] = entry.Value
 		}
 	}
+	for _, entry := range snap.ScreenLoads {
+		if entry.Value != nil {
+			if entry.Value.PolicyIDs == nil {
+				entry.Value.PolicyIDs = map[string]struct{}{}
+			}
+			s.screenLoads[entry.Key] = entry.Value
+		}
+	}
+	s.spans = snap.Spans
+	s.artifacts = snap.Artifacts
 	if snap.Issues != nil {
 		for k, b := range snap.Issues {
 			if b == nil {
@@ -762,6 +802,7 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 
 	switch p := parsed.(type) {
 	case protocol.StartupPayload:
+		// Zero-Lie: warm/hot launches (launch_type) are never mixed into cold-start distributions.
 		if !p.ColdStart {
 			return
 		}
@@ -1084,6 +1125,15 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		if len(p.Breadcrumbs) > 0 && len(ib.Breadcrumbs) == 0 {
 			ib.Breadcrumbs = append([]protocol.Breadcrumb(nil), p.Breadcrumbs...)
 		}
+		// Prefer the most recent session-linked occurrence as the drill-down sample so the
+		// Console can open its audited session timeline with matching breadcrumbs.
+		if e.SessionID != "" {
+			ib.SampleSessionID = e.SessionID
+			ib.SampleEventID = e.EventID
+			if len(p.Breadcrumbs) > 0 {
+				ib.Breadcrumbs = append([]protocol.Breadcrumb(nil), p.Breadcrumbs...)
+			}
+		}
 
 	case protocol.CPUProfilePayload:
 		rec := CPUProfileRecord{
@@ -1127,6 +1177,94 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		s.heapSnapshots = append(s.heapSnapshots, rec)
 		if len(s.heapSnapshots) > maxStoredDiagnostics {
 			s.heapSnapshots = s.heapSnapshots[len(s.heapSnapshots)-maxStoredDiagnostics:]
+		}
+
+	case protocol.ScreenLoadPayload:
+		sk := baseKey
+		sk.Scene = p.ScreenName
+		agg := s.screenLoads[sk]
+		if agg == nil {
+			agg = &ScreenLoadAggregate{ScreenName: p.ScreenName, PolicyIDs: map[string]struct{}{}}
+			s.screenLoads[sk] = agg
+		}
+		agg.TotalCount++
+		switch p.Result {
+		case "success":
+			agg.SuccessCount++
+			// Zero-Lie: TTID samples come only from successful loads; TTFD is never imputed.
+			if p.TTIDMS != nil {
+				agg.TTIDHist[contract.DurationBucketIndex(*p.TTIDMS)]++
+				contract.AddToDDSketch(&agg.TTIDSketch, *p.TTIDMS)
+			}
+			if p.TTFDMS != nil {
+				agg.TTFDCount++
+				agg.TTFDHist[contract.DurationBucketIndex(*p.TTFDMS)]++
+				contract.AddToDDSketch(&agg.TTFDSketch, *p.TTFDMS)
+			}
+		case "aborted":
+			agg.AbortedCount++
+		case "timeout":
+			agg.TimeoutCount++
+		}
+		if e.PolicyID != "" {
+			agg.PolicyIDs[e.PolicyID] = struct{}{}
+		}
+
+	case protocol.SpanPayload:
+		rec := SpanRecord{
+			EventID:      e.EventID,
+			AppID:        r.AppID,
+			Platform:     r.Platform,
+			Env:          r.Env,
+			AppVersion:   r.AppVersion,
+			BuildNumber:  r.BuildNumber,
+			Adapter:      adapter,
+			Scene:        scene,
+			SessionID:    e.SessionID,
+			TraceID:      p.TraceID,
+			SpanID:       p.SpanID,
+			ParentSpanID: p.ParentSpanID,
+			Name:         p.Name,
+			Status:       p.Status,
+			StartTimeMS:  p.StartTimeMS,
+			DurationMS:   p.DurationMS,
+			Checkpoints:  append([]protocol.SpanCheckpoint(nil), p.Checkpoints...),
+		}
+		if len(p.Attributes) > 0 {
+			rec.Attributes = make(map[string]string, len(p.Attributes))
+			for k, v := range p.Attributes {
+				rec.Attributes[k] = v
+			}
+		}
+		s.spans = append(s.spans, rec)
+		if len(s.spans) > maxSpanRecords {
+			s.spans = s.spans[len(s.spans)-maxSpanRecords:]
+		}
+
+	case protocol.DiagnosticArtifactPayload:
+		s.artifacts = append(s.artifacts, DiagnosticArtifactRecord{
+			EventID:        e.EventID,
+			OccurredAtMS:   e.OccurredAtMS,
+			AppID:          r.AppID,
+			Platform:       r.Platform,
+			Env:            r.Env,
+			AppVersion:     r.AppVersion,
+			BuildNumber:    r.BuildNumber,
+			SessionID:      e.SessionID,
+			InstallHash:    r.InstallHash,
+			ArtifactType:   p.ArtifactType,
+			TriggerEventID: p.TriggerEventID,
+			TriggerKind:    p.TriggerKind,
+			ContentType:    p.ContentType,
+			SizeBytes:      p.SizeBytes,
+			SHA256:         p.SHA256,
+			Masked:         p.Masked,
+			WidthPx:        p.WidthPx,
+			HeightPx:       p.HeightPx,
+			UploadStatus:   "metadata_only",
+		})
+		if len(s.artifacts) > maxStoredDiagnostics {
+			s.artifacts = s.artifacts[len(s.artifacts)-maxStoredDiagnostics:]
 		}
 	}
 }
@@ -1596,6 +1734,8 @@ func (s *EmbeddedStore) toIssueSummaryLocked(ib *issueBucket) IssueSummary {
 		ReleaseBreakdown:  cloneCounts(ib.ReleaseCounts),
 		SampleUserHash:    ib.SampleUserHash,
 		SampleInstallHash: ib.SampleInstallHash,
+		SampleSessionID:   ib.SampleSessionID,
+		SampleEventID:     ib.SampleEventID,
 		Status:            "open",
 		SampleFrames:      ib.Frames,
 		SampleCrumbs:      ib.Breadcrumbs,
@@ -2027,7 +2167,11 @@ func (s *EmbeddedStore) Stats(_ context.Context) Stats {
 func SummarizeEvent(kind string, parsed any) string {
 	switch p := parsed.(type) {
 	case protocol.StartupPayload:
-		return fmt.Sprintf("cold_start=%.0fms result=%s", p.TotalDurationMS, p.Result)
+		lt := p.EffectiveLaunchType()
+		if lt == "" {
+			lt = "non_cold_unknown"
+		}
+		return fmt.Sprintf("launch=%s total=%.0fms result=%s", lt, p.TotalDurationMS, p.Result)
 	case protocol.StabilityPayload:
 		return fmt.Sprintf("%s fatal=%v title=%s", kind, p.Fatal, p.Title)
 	case protocol.FluencyWindowPayload:
@@ -2046,9 +2190,246 @@ func SummarizeEvent(kind string, parsed any) string {
 		return fmt.Sprintf("cpu_profile runtime=%s samples=%d duration=%dms", p.Runtime, p.TotalSamples, p.DurationMS)
 	case protocol.HeapSnapshotPayload:
 		return fmt.Sprintf("heap_snapshot trigger=%s retained=%.1fMiB dominators=%d", p.TriggerReason, p.TotalRetainedKiB/1024.0, len(p.Dominators))
+	case protocol.ScreenLoadPayload:
+		return fmt.Sprintf("screen=%s ttid=%s ttfd=%s result=%s", p.ScreenName, fmtOptionalMS(p.TTIDMS), fmtOptionalMS(p.TTFDMS), p.Result)
+	case protocol.SpanPayload:
+		return fmt.Sprintf("span=%s duration=%.0fms status=%s", p.Name, p.DurationMS, p.Status)
+	case protocol.DiagnosticArtifactPayload:
+		return fmt.Sprintf("artifact=%s trigger=%s size=%dB masked=%v", p.ArtifactType, p.TriggerKind, p.SizeBytes, p.Masked)
 	default:
 		return kind
 	}
+}
+
+func fmtOptionalMS(v *float64) string {
+	if v == nil {
+		return "absent"
+	}
+	return fmt.Sprintf("%.0fms", *v)
+}
+
+// QueryScreenLoads merges per-screen TTID/TTFD aggregates across all rollup keys matching f.
+func (s *EmbeddedStore) QueryScreenLoads(_ context.Context, f QueryFilter) ([]ScreenLoadAggregate, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	grouped := map[string]*ScreenLoadAggregate{}
+	for k, agg := range s.screenLoads {
+		sub := f
+		sub.Scene = ""
+		if !matchesFilter(k, sub) {
+			continue
+		}
+		if f.Scene != "" && agg.ScreenName != f.Scene {
+			continue
+		}
+		dst := grouped[agg.ScreenName]
+		if dst == nil {
+			dst = &ScreenLoadAggregate{ScreenName: agg.ScreenName, PolicyIDs: map[string]struct{}{}}
+			grouped[agg.ScreenName] = dst
+		}
+		dst.TotalCount += agg.TotalCount
+		dst.SuccessCount += agg.SuccessCount
+		dst.AbortedCount += agg.AbortedCount
+		dst.TimeoutCount += agg.TimeoutCount
+		dst.TTIDHist.Add(agg.TTIDHist)
+		contract.MergeDDSketch(&dst.TTIDSketch, agg.TTIDSketch)
+		dst.TTFDCount += agg.TTFDCount
+		dst.TTFDHist.Add(agg.TTFDHist)
+		contract.MergeDDSketch(&dst.TTFDSketch, agg.TTFDSketch)
+		for pid := range agg.PolicyIDs {
+			dst.PolicyIDs[pid] = struct{}{}
+		}
+	}
+	out := make([]ScreenLoadAggregate, 0, len(grouped))
+	for _, v := range grouped {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TotalCount != out[j].TotalCount {
+			return out[i].TotalCount > out[j].TotalCount
+		}
+		return out[i].ScreenName < out[j].ScreenName
+	})
+	return out, nil
+}
+
+// QueryRecentTraces summarizes recent generic span traces, newest first.
+func (s *EmbeddedStore) QueryRecentTraces(_ context.Context, f QueryFilter, limit int) ([]TraceSummary, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	type traceAcc struct {
+		summary  TraceSummary
+		minStart int64
+		maxEnd   float64
+		hasRoot  bool
+	}
+	byTrace := make(map[string]*traceAcc)
+	for _, sp := range s.spans {
+		if f.AppID != "" && sp.AppID != f.AppID {
+			continue
+		}
+		if f.Platform != "" && sp.Platform != f.Platform {
+			continue
+		}
+		if f.Env != "" && sp.Env != f.Env {
+			continue
+		}
+		if f.AppVersion != "" && sp.AppVersion != f.AppVersion {
+			continue
+		}
+		if f.Adapter != "" && sp.Adapter != f.Adapter {
+			continue
+		}
+		if f.Scene != "" && sp.Scene != f.Scene {
+			continue
+		}
+		acc := byTrace[sp.TraceID]
+		endMS := float64(sp.StartTimeMS) + sp.DurationMS
+		if acc == nil {
+			acc = &traceAcc{
+				summary: TraceSummary{
+					TraceID:     sp.TraceID,
+					RootName:    sp.Name,
+					AppID:       sp.AppID,
+					Platform:    sp.Platform,
+					Env:         sp.Env,
+					AppVersion:  sp.AppVersion,
+					Adapter:     sp.Adapter,
+					Scene:       sp.Scene,
+					SessionID:   sp.SessionID,
+					StartTimeMS: sp.StartTimeMS,
+				},
+				minStart: sp.StartTimeMS,
+				maxEnd:   endMS,
+				hasRoot:  sp.ParentSpanID == "",
+			}
+			byTrace[sp.TraceID] = acc
+		} else {
+			if sp.StartTimeMS < acc.minStart {
+				acc.minStart = sp.StartTimeMS
+				acc.summary.StartTimeMS = sp.StartTimeMS
+				if !acc.hasRoot {
+					acc.summary.RootName = sp.Name
+				}
+			}
+			if endMS > acc.maxEnd {
+				acc.maxEnd = endMS
+			}
+			if sp.ParentSpanID == "" && !acc.hasRoot {
+				acc.hasRoot = true
+				acc.summary.RootName = sp.Name
+				if sp.Scene != "" {
+					acc.summary.Scene = sp.Scene
+				}
+			}
+			if acc.summary.SessionID == "" && sp.SessionID != "" {
+				acc.summary.SessionID = sp.SessionID
+			}
+		}
+		acc.summary.SpanCount++
+		if sp.Status == "error" {
+			acc.summary.ErrorCount++
+		}
+		acc.summary.TotalDurationMS = acc.maxEnd - float64(acc.minStart)
+		if acc.summary.TotalDurationMS < 0 {
+			acc.summary.TotalDurationMS = 0
+		}
+	}
+	out := make([]TraceSummary, 0, len(byTrace))
+	for _, acc := range byTrace {
+		out = append(out, acc.summary)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartTimeMS != out[j].StartTimeMS {
+			return out[i].StartTimeMS > out[j].StartTimeMS
+		}
+		return out[i].TraceID < out[j].TraceID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// QueryTraceSpans returns all bounded spans recorded for one W3C trace, ordered by start time.
+func (s *EmbeddedStore) QueryTraceSpans(_ context.Context, f QueryFilter, traceID string, limit int) ([]SpanRecord, error) {
+	if traceID == "" {
+		return nil, errors.New("trace_id is required")
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]SpanRecord, 0)
+	for _, sp := range s.spans {
+		if sp.TraceID != traceID {
+			continue
+		}
+		if f.AppID != "" && sp.AppID != f.AppID {
+			continue
+		}
+		if f.Platform != "" && sp.Platform != f.Platform {
+			continue
+		}
+		if f.Env != "" && sp.Env != f.Env {
+			continue
+		}
+		out = append(out, sp)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartTimeMS != out[j].StartTimeMS {
+			return out[i].StartTimeMS < out[j].StartTimeMS
+		}
+		return out[i].SpanID < out[j].SpanID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// QueryDiagnosticArtifacts returns masked artifact metadata, newest first, optionally scoped to one trigger event.
+func (s *EmbeddedStore) QueryDiagnosticArtifacts(_ context.Context, f QueryFilter, triggerEventID string, limit int) ([]DiagnosticArtifactRecord, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]DiagnosticArtifactRecord, 0)
+	for i := len(s.artifacts) - 1; i >= 0; i-- {
+		a := s.artifacts[i]
+		if triggerEventID != "" && a.TriggerEventID != triggerEventID {
+			continue
+		}
+		if f.AppID != "" && a.AppID != f.AppID {
+			continue
+		}
+		if f.Platform != "" && a.Platform != f.Platform {
+			continue
+		}
+		if f.Env != "" && a.Env != f.Env {
+			continue
+		}
+		out = append(out, a)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (s *EmbeddedStore) indexTimelineLocked(r protocol.Resource, e protocol.Event, adapter, scene string, parsed any) {
@@ -2063,13 +2444,20 @@ func (s *EmbeddedStore) indexTimelineLocked(r protocol.Resource, e protocol.Even
 		Adapter:      adapter,
 		InstallHash:  r.InstallHash,
 		UserHash:     r.UserHash,
+		SessionID:    e.SessionID,
 		Kind:         e.Kind,
 		Scene:        scene,
 		Summary:      SummarizeEvent(e.Kind, parsed),
 	}
+	if sp, ok := parsed.(protocol.StabilityPayload); ok && len(sp.Breadcrumbs) > 0 {
+		item.Breadcrumbs = append([]protocol.Breadcrumb(nil), sp.Breadcrumbs...)
+	}
 	appendBoundedTimeline(s.installTimelines, r.Platform+"|"+r.InstallHash, item)
 	if r.UserHash != "" {
 		appendBoundedTimeline(s.userTimelines, r.Platform+"|"+r.UserHash, item)
+	}
+	if e.SessionID != "" {
+		appendBoundedTimeline(s.sessionTimelines, r.Platform+"|"+e.SessionID, item)
 	}
 }
 
@@ -2089,8 +2477,8 @@ func appendBoundedTimeline(index map[string][]SessionTimelineEvent, key string, 
 }
 
 func (s *EmbeddedStore) QuerySessionTimeline(_ context.Context, f SessionLookupFilter) ([]SessionTimelineEvent, error) {
-	if f.InstallHash == "" && f.UserHash == "" {
-		return nil, errors.New("install_hash or user_hash is required")
+	if f.SessionID == "" && f.InstallHash == "" && f.UserHash == "" {
+		return nil, errors.New("session_id, install_hash or user_hash is required")
 	}
 	limit := f.Limit
 	if limit <= 0 || limit > maxTimelineEventsPerHash {
@@ -2107,9 +2495,12 @@ func (s *EmbeddedStore) QuerySessionTimeline(_ context.Context, f SessionLookupF
 
 	var source []SessionTimelineEvent
 	for _, plat := range platforms {
-		if f.UserHash != "" {
+		switch {
+		case f.SessionID != "":
+			source = append(source, s.sessionTimelines[plat+"|"+f.SessionID]...)
+		case f.UserHash != "":
 			source = append(source, s.userTimelines[plat+"|"+f.UserHash]...)
-		} else {
+		default:
 			source = append(source, s.installTimelines[plat+"|"+f.InstallHash]...)
 		}
 	}
@@ -2120,6 +2511,9 @@ func (s *EmbeddedStore) QuerySessionTimeline(_ context.Context, f SessionLookupF
 			continue
 		}
 		if f.Platform != "" && ev.Platform != f.Platform {
+			continue
+		}
+		if f.SessionID != "" && ev.SessionID != f.SessionID {
 			continue
 		}
 		if f.InstallHash != "" && ev.InstallHash != f.InstallHash {
@@ -2140,6 +2534,112 @@ func (s *EmbeddedStore) QuerySessionTimeline(_ context.Context, f SessionLookupF
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// GetDiagnosticArtifact returns one artifact metadata record by event_id.
+func (s *EmbeddedStore) GetDiagnosticArtifact(_ context.Context, eventID string) (*DiagnosticArtifactRecord, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := len(s.artifacts) - 1; i >= 0; i-- {
+		if s.artifacts[i].EventID == eventID {
+			cp := s.artifacts[i]
+			return &cp, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// MarkDiagnosticArtifactUploaded transitions a metadata_only artifact to uploaded.
+func (s *EmbeddedStore) MarkDiagnosticArtifactUploaded(_ context.Context, eventID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.artifacts) - 1; i >= 0; i-- {
+		if s.artifacts[i].EventID == eventID {
+			s.artifacts[i].UploadStatus = "uploaded"
+			return nil
+		}
+	}
+	return errors.New("diagnostic artifact metadata not found")
+}
+
+func safeArtifactKey(eventID string) (string, error) {
+	if len(eventID) < 8 || len(eventID) > 64 {
+		return "", errors.New("invalid artifact event_id length")
+	}
+	for _, r := range eventID {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+			return "", errors.New("invalid artifact event_id characters")
+		}
+	}
+	if strings.Contains(eventID, "..") {
+		return "", errors.New("invalid artifact event_id path")
+	}
+	return "artifacts/" + eventID + ".bin", nil
+}
+
+// SaveDiagnosticArtifactBlob stores masked screenshot/layout-snapshot bytes via ObjectStore or local/memory storage.
+func (s *EmbeddedStore) SaveDiagnosticArtifactBlob(ctx context.Context, eventID, contentType string, content []byte) (string, error) {
+	objKey, err := safeArtifactKey(eventID)
+	if err != nil {
+		return "", err
+	}
+	s.mu.RLock()
+	objStore := s.objectStore
+	dataDir := s.dataDir
+	s.mu.RUnlock()
+
+	if objStore != nil {
+		if err := objStore.PutObject(ctx, objKey, content, contentType); err != nil {
+			return "", fmt.Errorf("object store put artifact: %w", err)
+		}
+		return "obj://" + objKey, nil
+	}
+	if dataDir != "" {
+		dir := filepath.Join(dataDir, "artifacts")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", fmt.Errorf("mkdir artifacts: %w", err)
+		}
+		path := filepath.Join(dir, eventID+".bin")
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			return "", fmt.Errorf("write artifact: %w", err)
+		}
+		return path, nil
+	}
+	s.mu.Lock()
+	s.artifactBytes[eventID] = append([]byte(nil), content...)
+	s.mu.Unlock()
+	return "mem://" + objKey, nil
+}
+
+// GetDiagnosticArtifactBlob retrieves masked screenshot/layout-snapshot bytes from ObjectStore or local/memory storage.
+func (s *EmbeddedStore) GetDiagnosticArtifactBlob(ctx context.Context, eventID string) ([]byte, bool, error) {
+	objKey, err := safeArtifactKey(eventID)
+	if err != nil {
+		return nil, false, err
+	}
+	s.mu.RLock()
+	objStore := s.objectStore
+	dataDir := s.dataDir
+	memData, memOK := s.artifactBytes[eventID]
+	s.mu.RUnlock()
+
+	if objStore != nil {
+		return objStore.GetObject(ctx, objKey)
+	}
+	if dataDir != "" {
+		raw, err := os.ReadFile(filepath.Join(dataDir, "artifacts", eventID+".bin"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		return raw, true, nil
+	}
+	if !memOK {
+		return nil, false, nil
+	}
+	return append([]byte(nil), memData...), true, nil
 }
 
 func (s *EmbeddedStore) loadAuditLogsLocked() error {

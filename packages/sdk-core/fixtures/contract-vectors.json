@@ -90,5 +90,367 @@
       "timestamps_ms": [1000, 2000, 3000, 86401000],
       "expected_admitted": [true, true, false, true]
     }
-  ]
+  ],
+  "session_context": {
+    "description": "v1.12 M2 session context contract: lowercase UUIDv4 session_id rotation, launch_type classification, bounded breadcrumb normalization/attachment (exact Go encoding/json byte budget), and span attribute sanitization. Generated and cross-checked against Go encoding/json.",
+    "breadcrumb_attach_budget_bytes": 32768,
+    "breadcrumb_attach_cases": [
+      {
+        "name": "small_trail_fits_entirely",
+        "count": 10,
+        "category": "nav",
+        "message_repeat_unit": "a",
+        "message_repeat_count": 20,
+        "expected_kept": 10,
+        "expected_json_bytes": 811,
+        "expected_first_timestamp_ms": 1763540000001
+      },
+      {
+        "name": "200_plain_256_byte_messages_trimmed_to_budget",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "a",
+        "message_repeat_count": 256,
+        "expected_kept": 103,
+        "expected_json_bytes": 32652,
+        "expected_first_timestamp_ms": 1763540000098
+      },
+      {
+        "name": "html_chars_escape_to_six_bytes_in_go_json",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "<",
+        "message_repeat_count": 256,
+        "expected_kept": 20,
+        "expected_json_bytes": 31941,
+        "expected_first_timestamp_ms": 1763540000181
+      },
+      {
+        "name": "quotes_and_backslashes_escape_to_two_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\"\\",
+        "message_repeat_count": 128,
+        "expected_kept": 57,
+        "expected_json_bytes": 32662,
+        "expected_first_timestamp_ms": 1763540000144
+      },
+      {
+        "name": "newlines_escape_to_two_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\n",
+        "message_repeat_count": 256,
+        "expected_kept": 57,
+        "expected_json_bytes": 32662,
+        "expected_first_timestamp_ms": 1763540000144
+      },
+      {
+        "name": "control_chars_escape_to_six_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\u0001",
+        "message_repeat_count": 256,
+        "expected_kept": 20,
+        "expected_json_bytes": 31941,
+        "expected_first_timestamp_ms": 1763540000181
+      },
+      {
+        "name": "backspace_formfeed_escape_to_two_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\b\f",
+        "message_repeat_count": 128,
+        "expected_kept": 57,
+        "expected_json_bytes": 32662,
+        "expected_first_timestamp_ms": 1763540000144
+      },
+      {
+        "name": "multibyte_runes_not_escaped",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "日",
+        "message_repeat_count": 85,
+        "expected_kept": 103,
+        "expected_json_bytes": 32549,
+        "expected_first_timestamp_ms": 1763540000098
+      }
+    ],
+    "breadcrumb_capacity": {
+      "appends": 205,
+      "capacity": 200,
+      "expected_first_timestamp_ms": 6,
+      "expected_kept": 200,
+      "note": "timestamps 1..205; oldest dropped first"
+    },
+    "breadcrumb_normalization_cases": [
+      {
+        "expected": {
+          "timestamp_ms": 1000,
+          "category": "navigation",
+          "message": "home -> cart"
+        },
+        "expected_category_len": 10,
+        "expected_message_len": 12,
+        "input": {
+          "timestamp_ms": 1000,
+          "category": "navigation",
+          "message": "home -> cart"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1001,
+          "category": "custom",
+          "message": "empty category falls back to custom"
+        },
+        "expected_category_len": 6,
+        "expected_message_len": 35,
+        "input": {
+          "timestamp_ms": 1001,
+          "category": "",
+          "message": "empty category falls back to custom"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1002,
+          "category": "cccccccccccccccccccccccccccccccc",
+          "message": "category truncated to 32 bytes"
+        },
+        "expected_category_len": 32,
+        "expected_message_len": 30,
+        "input": {
+          "timestamp_ms": 1002,
+          "category": "cccccccccccccccccccccccccccccccccccccccc",
+          "message": "category truncated to 32 bytes"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1003,
+          "category": "log",
+          "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        },
+        "expected_category_len": 3,
+        "expected_message_len": 256,
+        "input": {
+          "timestamp_ms": 1003,
+          "category": "log",
+          "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1004,
+          "category": "log",
+          "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        },
+        "expected_category_len": 3,
+        "expected_message_len": 256,
+        "input": {
+          "timestamp_ms": 1004,
+          "category": "log",
+          "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1005,
+          "category": "日本語カテゴリー名前",
+          "message": "multi-byte category truncation"
+        },
+        "expected_category_len": 30,
+        "expected_message_len": 30,
+        "input": {
+          "timestamp_ms": 1005,
+          "category": "日本語カテゴリー名前が長すぎる",
+          "message": "multi-byte category truncation"
+        }
+      }
+    ],
+    "launch_type_cases": [
+      {
+        "expected": "cold",
+        "expected_cold_start": true,
+        "first_foreground_in_process": true,
+        "ui_retained": false
+      },
+      {
+        "expected": "cold",
+        "expected_cold_start": true,
+        "first_foreground_in_process": true,
+        "ui_retained": true
+      },
+      {
+        "expected": "warm",
+        "expected_cold_start": false,
+        "first_foreground_in_process": false,
+        "ui_retained": false
+      },
+      {
+        "expected": "hot",
+        "expected_cold_start": false,
+        "first_foreground_in_process": false,
+        "ui_retained": true
+      }
+    ],
+    "session_inactivity_timeout_ms": 1800000,
+    "session_rotation_cases": [
+      {
+        "expected_session_index": [
+          0
+        ],
+        "name": "process_start_creates_session",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0,
+          0
+        ],
+        "name": "short_background_keeps_session",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "background",
+            "t_ms": 10000
+          },
+          {
+            "event": "foreground",
+            "t_ms": 1809999
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0,
+          1
+        ],
+        "name": "background_at_timeout_rotates",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "background",
+            "t_ms": 10000
+          },
+          {
+            "event": "foreground",
+            "t_ms": 1810000
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0
+        ],
+        "name": "foreground_without_background_keeps_session",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "foreground",
+            "t_ms": 99999999
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0,
+          1
+        ],
+        "name": "new_process_always_rotates",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "background",
+            "t_ms": 1000
+          },
+          {
+            "event": "process_start",
+            "t_ms": 2000
+          }
+        ]
+      }
+    ],
+    "span_attribute_sanitize_cases": [
+      {
+        "expected": {
+          "cache.hit": "true",
+          "http.status_code": "200",
+          "k00": "v",
+          "k01": "v",
+          "k02": "v",
+          "k03": "v",
+          "k04": "v",
+          "k05": "v",
+          "k06": "v",
+          "k07": "v",
+          "k08": "v",
+          "k09": "v",
+          "k10": "v",
+          "k11": "v",
+          "k12": "v",
+          "k13": "v"
+        },
+        "input": {
+          "": "dropped",
+          "Bad Key": "dropped",
+          "cache.hit": "true",
+          "http.status_code": "200",
+          "k00": "v",
+          "k01": "v",
+          "k02": "v",
+          "k03": "v",
+          "k04": "v",
+          "k05": "v",
+          "k06": "v",
+          "k07": "v",
+          "k08": "v",
+          "k09": "v",
+          "k10": "v",
+          "k11": "v",
+          "k12": "v",
+          "k13": "v",
+          "k14": "v",
+          "long": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "x-y": "dropped"
+        },
+        "name": "drop_invalid_keys_truncate_values_keep_first_16_sorted"
+      },
+      {
+        "expected": {
+          "emoji": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "note": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "ok": "short"
+        },
+        "input": {
+          "emoji": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "note": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "ok": "short"
+        },
+        "name": "truncate_values_to_128_bytes_on_utf8_boundary"
+      }
+    ]
+  }
 }

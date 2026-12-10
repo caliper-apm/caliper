@@ -34,15 +34,20 @@ type PushStats struct {
 	Errors   int64 `json:"errors"`
 }
 
-// TracePushExporter batches mobile W3C traceparent network_transport samples off the ingest
-// hot path and pushes standard OTLP/HTTP JSON payloads (POST /v1/traces) asynchronously.
+type pushItem struct {
+	net  *storage.NetworkTransportSample
+	span *storage.SpanRecord
+}
+
+// TracePushExporter batches mobile W3C traceparent network_transport samples and generic
+// parent/child spans off the ingest hot path and pushes standard OTLP/HTTP JSON payloads asynchronously.
 type TracePushExporter struct {
 	endpoint      string
 	headers       map[string]string
 	batchSize     int
 	flushInterval time.Duration
 	client        *http.Client
-	ch            chan storage.NetworkTransportSample
+	ch            chan pushItem
 	done          chan struct{}
 	stopOnce      sync.Once
 	closed        atomic.Bool
@@ -113,7 +118,7 @@ func NewTracePushExporter(cfg PushConfig) *TracePushExporter {
 		batchSize:     batchSize,
 		flushInterval: flushInterval,
 		client:        &http.Client{Timeout: timeout},
-		ch:            make(chan storage.NetworkTransportSample, queueCap),
+		ch:            make(chan pushItem, queueCap),
 		done:          make(chan struct{}),
 	}
 	e.wg.Add(1)
@@ -121,7 +126,7 @@ func NewTracePushExporter(cfg PushConfig) *TracePushExporter {
 	return e
 }
 
-// EnqueueBatch extracts valid W3C traceparent network_transport samples from batch
+// EnqueueBatch extracts valid W3C network_transport samples and generic parent/child spans from batch
 // and enqueues them non-blockingly. Never blocks or fails mobile ingestion.
 func (e *TracePushExporter) EnqueueBatch(batch *protocol.BatchEnvelope) {
 	if e == nil || batch == nil || e.closed.Load() {
@@ -129,52 +134,88 @@ func (e *TracePushExporter) EnqueueBatch(batch *protocol.BatchEnvelope) {
 	}
 	for i := range batch.Events {
 		ev := &batch.Events[i]
-		if ev.Kind != protocol.KindNetworkStage {
-			continue
-		}
-		var p protocol.NetworkTransportPayload
-		if err := json.Unmarshal(ev.Payload, &p); err != nil {
-			continue
-		}
-		traceID := normalizeW3CHex(p.TraceID, 32)
-		if traceID == "" {
-			continue
-		}
-		sample := storage.NetworkTransportSample{
-			EventID:          ev.EventID,
-			OccurredAtMS:     ev.OccurredAtMS,
-			AppID:            batch.Resource.AppID,
-			Platform:         batch.Resource.Platform,
-			Env:              batch.Resource.Env,
-			AppVersion:       batch.Resource.AppVersion,
-			BuildNumber:      batch.Resource.BuildNumber,
-			Adapter:          batch.Resource.Adapter,
-			Scene:            ev.Scene,
-			DeviceModel:      batch.Resource.DeviceModel,
-			OSVersion:        batch.Resource.OSVersion,
-			InstallHash:      batch.Resource.InstallHash,
-			UserHash:         batch.Resource.UserHash,
-			Operation:        p.Operation,
-			Method:           p.Method,
-			StatusCode:       p.StatusCode,
-			Result:           p.Result,
-			DNSMS:            p.DNSMS,
-			TCPMS:            p.TCPMS,
-			TLSMS:            p.TLSMS,
-			TTFBMS:           p.TTFBMS,
-			BodyMS:           p.BodyMS,
-			TotalMS:          p.TotalMS,
-			ConnectionReused: p.ConnectionReused,
-			Protocol:         p.Protocol,
-			NetworkType:      p.NetworkType,
-			TraceID:          traceID,
-			SpanID:           normalizeW3CHex(p.SpanID, 16),
-		}
-		select {
-		case e.ch <- sample:
-			e.enqueued.Add(1)
-		default:
-			e.dropped.Add(1)
+		switch ev.Kind {
+		case protocol.KindNetworkStage:
+			var p protocol.NetworkTransportPayload
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				continue
+			}
+			traceID := normalizeW3CHex(p.TraceID, 32)
+			if traceID == "" {
+				continue
+			}
+			sample := storage.NetworkTransportSample{
+				EventID:          ev.EventID,
+				OccurredAtMS:     ev.OccurredAtMS,
+				AppID:            batch.Resource.AppID,
+				Platform:         batch.Resource.Platform,
+				Env:              batch.Resource.Env,
+				AppVersion:       batch.Resource.AppVersion,
+				BuildNumber:      batch.Resource.BuildNumber,
+				Adapter:          batch.Resource.Adapter,
+				Scene:            ev.Scene,
+				DeviceModel:      batch.Resource.DeviceModel,
+				OSVersion:        batch.Resource.OSVersion,
+				InstallHash:      batch.Resource.InstallHash,
+				UserHash:         batch.Resource.UserHash,
+				Operation:        p.Operation,
+				Method:           p.Method,
+				StatusCode:       p.StatusCode,
+				Result:           p.Result,
+				DNSMS:            p.DNSMS,
+				TCPMS:            p.TCPMS,
+				TLSMS:            p.TLSMS,
+				TTFBMS:           p.TTFBMS,
+				BodyMS:           p.BodyMS,
+				TotalMS:          p.TotalMS,
+				ConnectionReused: p.ConnectionReused,
+				Protocol:         p.Protocol,
+				NetworkType:      p.NetworkType,
+				TraceID:          traceID,
+				SpanID:           normalizeW3CHex(p.SpanID, 16),
+			}
+			select {
+			case e.ch <- pushItem{net: &sample}:
+				e.enqueued.Add(1)
+			default:
+				e.dropped.Add(1)
+			}
+		case protocol.KindSpan:
+			var p protocol.SpanPayload
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				continue
+			}
+			traceID := normalizeW3CHex(p.TraceID, 32)
+			spanID := normalizeW3CHex(p.SpanID, 16)
+			if traceID == "" || spanID == "" {
+				continue
+			}
+			rec := storage.SpanRecord{
+				EventID:      ev.EventID,
+				AppID:        batch.Resource.AppID,
+				Platform:     batch.Resource.Platform,
+				Env:          batch.Resource.Env,
+				AppVersion:   batch.Resource.AppVersion,
+				BuildNumber:  batch.Resource.BuildNumber,
+				Adapter:      batch.Resource.Adapter,
+				Scene:        ev.Scene,
+				SessionID:    ev.SessionID,
+				TraceID:      traceID,
+				SpanID:       spanID,
+				ParentSpanID: normalizeW3CHex(p.ParentSpanID, 16),
+				Name:         p.Name,
+				Status:       p.Status,
+				StartTimeMS:  p.StartTimeMS,
+				DurationMS:   p.DurationMS,
+				Attributes:   p.Attributes,
+				Checkpoints:  p.Checkpoints,
+			}
+			select {
+			case e.ch <- pushItem{span: &rec}:
+				e.enqueued.Add(1)
+			default:
+				e.dropped.Add(1)
+			}
 		}
 	}
 }
@@ -220,7 +261,7 @@ func (e *TracePushExporter) run() {
 	ticker := time.NewTicker(e.flushInterval)
 	defer ticker.Stop()
 
-	buf := make([]storage.NetworkTransportSample, 0, e.batchSize)
+	buf := make([]pushItem, 0, e.batchSize)
 	flush := func() {
 		if len(buf) == 0 {
 			return
@@ -256,8 +297,21 @@ func (e *TracePushExporter) run() {
 	}
 }
 
-func (e *TracePushExporter) sendBatch(samples []storage.NetworkTransportSample) {
-	payload := ExportNetworkSamplesAsOTLPTraces("", samples)
+func (e *TracePushExporter) sendBatch(items []pushItem) {
+	var netSamples []storage.NetworkTransportSample
+	var genericSpans []storage.SpanRecord
+	for _, it := range items {
+		if it.net != nil {
+			netSamples = append(netSamples, *it.net)
+		}
+		if it.span != nil {
+			genericSpans = append(genericSpans, *it.span)
+		}
+	}
+	payload := MergeOTLPTraces(
+		ExportNetworkSamplesAsOTLPTraces("", netSamples),
+		ExportSpansAsOTLPTraces("", genericSpans),
+	)
 	if len(payload.ResourceSpans) == 0 {
 		return
 	}
@@ -286,5 +340,5 @@ func (e *TracePushExporter) sendBatch(samples []storage.NetworkTransportSample) 
 		e.errCount.Add(1)
 		return
 	}
-	e.exported.Add(int64(len(samples)))
+	e.exported.Add(int64(len(items)))
 }

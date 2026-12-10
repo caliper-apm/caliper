@@ -13,6 +13,7 @@ import CaliperSDK
 public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
     public static let channelName = "dev.caliper.apm/flutter"
     public static let sdkVersion = "1.11.0"
+    private static let maxArtifactBytes = 2 * 1024 * 1024
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
@@ -50,6 +51,10 @@ public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
 
         case "enqueueEvent":
             handleEnqueueEvent(args: args)
+            result(nil)
+
+        case "recordDiagnosticArtifact":
+            handleRecordDiagnosticArtifact(args: args)
             result(nil)
 
         case "flush":
@@ -113,7 +118,7 @@ public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
             issuedAtMS: Int64(Date().timeIntervalSince1970 * 1000),
             leaseTTLMS: 3_600_000,
             maxEvents24h: 2000,
-            enabledCollectors: ["startup", "fluency", "resources", "network", "stability"]
+            enabledCollectors: ["startup", "fluency", "resources", "network", "stability", "screen_load", "span"]
         ))
     }
 
@@ -127,6 +132,8 @@ public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
         let rawScene = (args["scene"] as? String) ?? ""
         let scene: String? = rawScene.isEmpty ? nil : rawScene
         let windowID = args["windowId"] as? String
+        let rawEventID = (args["eventId"] as? String) ?? ""
+        let eventID: String? = rawEventID.isEmpty ? nil : rawEventID
         let bypassArg = (args["bypassSampling"] as? Bool) ?? false
         let bypass = bypassArg || kind == "crash" || kind == "anr" || kind == "abnormal_exit"
         let decoder = JSONDecoder()
@@ -134,40 +141,88 @@ public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
         switch kind {
         case "fluency_window":
             if let p = try? decoder.decode(FluencyWindowPayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .fluency(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .fluency(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         case "network_summary":
             if let p = try? decoder.decode(NetworkSummaryPayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .networkSummary(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .networkSummary(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         case "network_transport":
             if let p = try? decoder.decode(NetworkTransportPayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .networkTransport(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .networkTransport(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         case "crash", "anr", "abnormal_exit":
             if let p = try? decoder.decode(StabilityPayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .stability(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .stability(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
                 Task { _ = try? await client.flush() }
             }
         case "custom_scene":
             if let p = try? decoder.decode(CustomScenePayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .customScene(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .customScene(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         case "resource_window":
             if let p = try? decoder.decode(ResourceWindowPayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .resource(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .resource(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         case "cpu_profile":
             if let p = try? decoder.decode(CPUProfilePayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .cpuProfile(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .cpuProfile(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         case "heap_snapshot":
             if let p = try? decoder.decode(HeapSnapshotPayload.self, from: data) {
-                client.enqueue(kind: kind, payload: .heapSnapshot(p), scene: scene, windowID: windowID, bypassSampling: bypass)
+                client.enqueue(kind: kind, payload: .heapSnapshot(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
+            }
+        case "screen_load":
+            if let p = try? decoder.decode(ScreenLoadPayload.self, from: data) {
+                client.enqueue(kind: kind, payload: .screenLoad(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
+            }
+        case "span":
+            if let p = try? decoder.decode(SpanPayload.self, from: data) {
+                client.enqueue(kind: kind, payload: .span(p), scene: scene, windowID: windowID, bypassSampling: bypass, eventID: eventID)
             }
         default:
             break
         }
+    }
+
+    /// Records an opt-in Zero-PII masked crash artifact (`layout_snapshot` or wireframe `screenshot`)
+    /// into Native `CaliperClient`. Strictly gated by remote policy `diagnostic_artifact` (default OFF).
+    private func handleRecordDiagnosticArtifact(args: [String: Any]) {
+        guard let client = CaliperIOSAgent.client(),
+              client.isCollectorEnabled("diagnostic_artifact") else {
+            return
+        }
+        guard let artifactType = args["artifactType"] as? String, !artifactType.isEmpty,
+              let triggerEventId = args["triggerEventId"] as? String, !triggerEventId.isEmpty,
+              let contentType = args["contentType"] as? String, !contentType.isEmpty else {
+            return
+        }
+        let triggerKind = (args["triggerKind"] as? String) ?? "crash"
+        let data: Data?
+        if let typed = args["bytes"] as? FlutterStandardTypedData {
+            data = typed.data
+        } else {
+            data = args["bytes"] as? Data
+        }
+        guard let bytes = data, !bytes.isEmpty, bytes.count <= Self.maxArtifactBytes else {
+            return
+        }
+        let widthPx = (args["widthPx"] as? NSNumber)?.intValue
+        let heightPx = (args["heightPx"] as? NSNumber)?.intValue
+        let rawScene = (args["scene"] as? String) ?? ""
+        let scene: String? = rawScene.isEmpty ? nil : rawScene
+
+        client.recordMaskedArtifact(
+            artifactType: artifactType,
+            triggerEventID: triggerEventId,
+            triggerKind: triggerKind,
+            contentType: contentType,
+            data: bytes,
+            widthPx: widthPx,
+            heightPx: heightPx,
+            scene: scene,
+            requirePolicyEnabled: true
+        )
     }
 
     private func loadOrCreateInstallIdentity() -> (String, String) {

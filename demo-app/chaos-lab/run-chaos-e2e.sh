@@ -108,9 +108,9 @@ curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/chaos/config" \
   -H "Content-Type: application/json" \
   -d '{"latency_ms":20,"error_rate":1.0,"ttft_delay_ms":10,"token_gap_ms":5}' >/dev/null
 
-echo "[5/6] Firing live Chaos Lab faults against mock-api and ingesting into caliper..."
+echo "[5/6] Firing live Chaos Lab faults & v1.12 telemetry against mock-api and caliper..."
 python3 - "$CALIPER_PORT" "$MOCK_PORT" "$API_KEY" <<'PY'
-import gzip, json, sys, time, urllib.request, urllib.error
+import gzip, hashlib, json, struct, sys, time, urllib.error, urllib.request, zlib
 
 caliper_url = f"http://127.0.0.1:{sys.argv[1]}"
 mock_url = f"http://127.0.0.1:{sys.argv[2]}"
@@ -147,27 +147,117 @@ def post_batch(resource, events):
     with urllib.request.urlopen(req, timeout=10) as resp:
         assert resp.status == 202
 
-# Android Native + RN Chaos events
+def make_masked_png(width=32, height=48):
+    def chunk(ctype, data):
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            if y >= height - 6:
+                rows.extend((245, 63, 63, 255))
+            elif 4 <= x < width - 4 and 8 <= y < 24:
+                rows.extend((78, 89, 105, 255))
+            else:
+                rows.extend((23, 28, 38, 255))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+
+layout_doc = {
+    "schema": "caliper.layout_snapshot.v1",
+    "masked": True,
+    "pii_mode": "zero_text_zero_image",
+    "screen": "home_feed",
+    "viewport": {"width": 1080, "height": 2400},
+    "root": {
+        "class": "android.widget.FrameLayout", "id": "root_container", "bounds": [0, 0, 1080, 2400],
+        "children": [
+            {"class": "android.widget.TextView", "id": "feed_title", "bounds": [32, 80, 420, 140], "masked": True},
+            {"class": "android.widget.ImageView", "id": "hero_tile", "bounds": [32, 180, 1048, 820], "masked": True},
+        ],
+    },
+}
+layout_bytes = json.dumps(layout_doc, separators=(",", ":")).encode("utf-8")
+layout_sha = hashlib.sha256(layout_bytes).hexdigest()
+shot_bytes = make_masked_png(32, 48)
+shot_sha = hashlib.sha256(shot_bytes).hexdigest()
+
+chaos_session_id = "c4a05e2e-1112-4112-8112-000000000001"
+chaos_trace_id = "aa11bb22cc33dd44ee55ff6677889900"
+chaos_root_span_id = "1122334455667788"
+chaos_child_span_id = "8877665544332211"
+
+# Android Native + RN Chaos events + v1.12 session timeline, multi-launch, screen_load, spans & masked artifacts
 android_res = {
     "app_id": "dev.caliper.demo", "platform": "android", "env": "prod",
     "app_version": "1.1.0", "build_number": "110", "git_sha": "1100002abcdef",
-    "adapter": "react-native", "sdk_name": "caliper-android", "sdk_version": "0.1.0",
+    "adapter": "react-native", "sdk_name": "caliper-android", "sdk_version": "1.12.0",
     "install_hash": "0123456789abcdef",
 }
 android_events = [
     {
+        "event_id": "chaos-v112-cold-00", "kind": "startup", "occurred_at_ms": now - 4000, "contract_version": 1,
+        "session_id": chaos_session_id, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {
+            "total_duration_ms": 620.0, "native_init_ms": 210.0, "first_frame_ms": 180.0,
+            "cold_start": True, "launch_type": "cold", "start_anchor": "process_start",
+            "end_anchor": "first_content_frame", "result": "success",
+        },
+    },
+    {
+        "event_id": "chaos-v112-span-root", "kind": "span", "occurred_at_ms": now - 2200, "contract_version": 1,
+        "session_id": chaos_session_id, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {
+            "trace_id": chaos_trace_id, "span_id": chaos_root_span_id, "name": "home_feed.cold_hydrate",
+            "start_time_ms": now - 2800, "duration_ms": 600.0, "status": "error",
+            "attributes": {"release": "1.1.0", "cache.warm": "false"},
+            "checkpoints": [{"name": "ttid_frame", "offset_ms": 220.0}, {"name": "data_bound", "offset_ms": 480.0}],
+        },
+    },
+    {
+        "event_id": "chaos-v112-span-child", "kind": "span", "occurred_at_ms": now - 2300, "contract_version": 1,
+        "session_id": chaos_session_id, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {
+            "trace_id": chaos_trace_id, "span_id": chaos_child_span_id, "parent_span_id": chaos_root_span_id,
+            "name": "image_decoder.prefetch", "start_time_ms": now - 2650, "duration_ms": 350.0, "status": "error",
+            "attributes": {"bitmap.count": "18"},
+        },
+    },
+    {
         "event_id": "chaos-android-r8-crash", "kind": "crash", "occurred_at_ms": now, "contract_version": 1,
-        "scene": "home_feed",
+        "session_id": chaos_session_id, "scene": "home_feed",
         "payload": {
             "fingerprint": "fp-android-r8-decode-oom", "title": "OutOfMemoryError in a.b.c.a", "fatal": True,
             "frames": [
                 {"module": "AtlasDemo", "symbol": "a.b.c.a", "line": 12, "in_app": True},
                 {"module": "AtlasDemo", "symbol": "a.b.d.a", "line": 32, "in_app": True},
             ],
+            "breadcrumbs": [
+                {"timestamp_ms": now - 3500, "category": "lifecycle", "message": "cold_launch_complete"},
+                {"timestamp_ms": now - 1500, "category": "navigation", "message": "scene:home_feed"},
+                {"timestamp_ms": now - 200, "category": "memory", "message": "trim_level=RUNNING_CRITICAL"},
+            ],
         },
     },
     {
-        "event_id": "chaos-rn-js-crash", "kind": "crash", "occurred_at_ms": now + 1, "contract_version": 1,
+        "event_id": "chaos-art-layout-01", "kind": "diagnostic_artifact", "occurred_at_ms": now + 1, "contract_version": 1,
+        "session_id": chaos_session_id, "scene": "home_feed",
+        "payload": {
+            "artifact_type": "layout_snapshot", "trigger_event_id": "chaos-android-r8-crash", "trigger_kind": "crash",
+            "content_type": "application/json", "size_bytes": len(layout_bytes), "sha256": layout_sha, "masked": True,
+        },
+    },
+    {
+        "event_id": "chaos-art-shot-01", "kind": "diagnostic_artifact", "occurred_at_ms": now + 2, "contract_version": 1,
+        "session_id": chaos_session_id, "scene": "home_feed",
+        "payload": {
+            "artifact_type": "screenshot", "trigger_event_id": "chaos-android-r8-crash", "trigger_kind": "crash",
+            "content_type": "image/png", "size_bytes": len(shot_bytes), "sha256": shot_sha, "masked": True,
+            "width_px": 32, "height_px": 48,
+        },
+    },
+    {
+        "event_id": "chaos-rn-js-crash", "kind": "crash", "occurred_at_ms": now + 3, "contract_version": 1,
         "scene": "streaming_reader",
         "payload": {
             "fingerprint": "fp-rn-minified-stream-err", "title": "TypeError in minified bundle", "fatal": True,
@@ -178,7 +268,7 @@ android_events = [
         },
     },
     {
-        "event_id": "chaos-net-summary-1", "kind": "network_summary", "occurred_at_ms": now + 2, "contract_version": 1,
+        "event_id": "chaos-net-summary-1", "kind": "network_summary", "occurred_at_ms": now + 4, "contract_version": 1,
         "scene": "home_feed", "policy_id": "default_v1",
         "payload": {
             "window_duration_ms": 30000, "call_count": 12,
@@ -187,6 +277,53 @@ android_events = [
         },
     },
 ]
+# Add 9 more cold starts (total 10 cold) + 5 warm + 5 hot to verify strict launch_type isolation.
+for i in range(1, 10):
+    android_events.append({
+        "event_id": f"chaos-v112-cold-{i:02d}", "kind": "startup", "occurred_at_ms": now - 5000 - i * 10,
+        "contract_version": 1, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {
+            "total_duration_ms": 600.0 + i * 5.0, "cold_start": True, "launch_type": "cold",
+            "start_anchor": "process_start", "end_anchor": "first_content_frame", "result": "success",
+        },
+    })
+for i in range(5):
+    android_events.append({
+        "event_id": f"chaos-v112-warm-{i:02d}", "kind": "startup", "occurred_at_ms": now - 6000 - i * 10,
+        "contract_version": 1, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {
+            "total_duration_ms": 140.0, "cold_start": False, "launch_type": "warm",
+            "start_anchor": "activity_created", "end_anchor": "first_content_frame", "result": "success",
+        },
+    })
+    android_events.append({
+        "event_id": f"chaos-v112-hot-{i:02d}", "kind": "startup", "occurred_at_ms": now - 7000 - i * 10,
+        "contract_version": 1, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {
+            "total_duration_ms": 35.0, "cold_start": False, "launch_type": "hot",
+            "start_anchor": "activity_resumed", "end_anchor": "first_content_frame", "result": "success",
+        },
+    })
+# Add 12 screen_load events: 10 success (only 6 with TTFD -> gated < 10) + 2 aborted.
+for i in range(10):
+    sl_payload = {"screen_name": "home_feed", "ttid_ms": 300.0 + i * 10.0, "result": "success"}
+    if i < 6:
+        sl_payload["ttfd_ms"] = 800.0 + i * 20.0
+    android_events.append({
+        "event_id": f"chaos-v112-sl-ok-{i:02d}", "kind": "screen_load", "occurred_at_ms": now - 3000 + i * 15,
+        "contract_version": 1, "session_id": chaos_session_id if i == 0 else None,
+        "scene": "home_feed", "policy_id": "default_v1", "payload": sl_payload,
+    })
+for i in range(2):
+    android_events.append({
+        "event_id": f"chaos-v112-sl-ab-{i:02d}", "kind": "screen_load", "occurred_at_ms": now - 2500 + i * 15,
+        "contract_version": 1, "scene": "home_feed", "policy_id": "default_v1",
+        "payload": {"screen_name": "home_feed", "result": "aborted"},
+    })
+for ev in android_events:
+    if ev.get("session_id") is None and "session_id" in ev:
+        del ev["session_id"]
+
 for i in range(12):
     android_events.append({
         "event_id": f"chaos-fluency-{i}", "kind": "fluency_window", "occurred_at_ms": now + 10 + i, "contract_version": 1,
@@ -199,11 +336,39 @@ for i in range(12):
     })
 post_batch(android_res, android_events)
 
+# Verify SHA-256 mismatch is rejected (400) before uploading exact masked binaries.
+bad_req = urllib.request.Request(
+    caliper_url + "/v1/diagnostics/artifacts/chaos-art-layout-01/upload",
+    data=gzip.compress(b'{"tampered":true}'),
+    headers={"Content-Type": "application/json", "Content-Encoding": "gzip", "X-Caliper-Key": api_key},
+    method="POST",
+)
+try:
+    urllib.request.urlopen(bad_req, timeout=5)
+    raise AssertionError("expected HTTP 400 on sha256 mismatch")
+except urllib.error.HTTPError as e:
+    assert e.code == 400, f"expected 400 on sha256 mismatch, got {e.code}"
+
+for ev_id, ctype, raw_bytes in [
+    ("chaos-art-layout-01", "application/json", layout_bytes),
+    ("chaos-art-shot-01", "image/png", shot_bytes),
+]:
+    up_req = urllib.request.Request(
+        f"{caliper_url}/v1/diagnostics/artifacts/{ev_id}/upload",
+        data=gzip.compress(raw_bytes),
+        headers={"Content-Type": ctype, "Content-Encoding": "gzip", "X-Caliper-Key": api_key},
+        method="POST",
+    )
+    with urllib.request.urlopen(up_req, timeout=10) as resp:
+        assert resp.status == 200
+        body = json.loads(resp.read())
+        assert body["upload_status"] == "uploaded" and body["masked"] is True, body
+
 # iOS Native Chaos crash
 ios_res = {
     "app_id": "dev.caliper.demo", "platform": "ios", "env": "prod",
     "app_version": "1.1.0", "build_number": "110", "git_sha": "1100002abcdef",
-    "adapter": "native", "sdk_name": "caliper-ios", "sdk_version": "0.1.0",
+    "adapter": "native", "sdk_name": "caliper-ios", "sdk_version": "1.12.0",
     "install_hash": "fedcba9876543210",
 }
 post_batch(ios_res, [{
@@ -222,7 +387,7 @@ post_batch(ios_res, [{
 flutter_res = {
     "app_id": "dev.caliper.demo", "platform": "android", "env": "prod",
     "app_version": "1.1.0", "build_number": "110", "git_sha": "1100002abcdef",
-    "adapter": "flutter", "sdk_name": "caliper-flutter", "sdk_version": "1.11.0",
+    "adapter": "flutter", "sdk_name": "caliper-flutter", "sdk_version": "1.12.0",
     "install_hash": "abcdef0123456789",
 }
 post_batch(flutter_res, [
@@ -231,7 +396,7 @@ post_batch(flutter_res, [
         "scene": "startup", "policy_id": "default_v1",
         "payload": {
             "total_duration_ms": 580.0, "native_init_ms": 110.0, "runtime_init_ms": 260.0, "first_frame_ms": 210.0,
-            "cold_start": True, "start_anchor": "process_start", "end_anchor": "first_content_frame", "result": "success",
+            "cold_start": True, "launch_type": "cold", "start_anchor": "process_start", "end_anchor": "first_content_frame", "result": "success",
         },
     },
     {
@@ -267,24 +432,36 @@ post_batch(flutter_res, [
 ])
 PY
 
-echo "[6/6] Evaluating alerts & asserting auto-symbolication + real Webhook delivery..."
+echo "[6/6] Evaluating alerts & asserting symbolication, webhooks, and v1.12 timeline/spans/artifacts..."
 curl -fsS -X POST "http://127.0.0.1:$CALIPER_PORT/v1/alerts/evaluate" -H "X-Caliper-Key: $API_KEY" > "$TMP_DIR/alerts.json"
 
-python3 - "$CALIPER_PORT" "$TMP_DIR/alerts.json" "$TMP_DIR/webhooks.jsonl" "$START_MS" <<'PY'
+python3 - "$CALIPER_PORT" "$TMP_DIR/alerts.json" "$TMP_DIR/webhooks.jsonl" "$START_MS" "$API_KEY" <<'PY'
 import json, sys, time, urllib.request
 
 base = f"http://127.0.0.1:{sys.argv[1]}"
+api_key = sys.argv[5]
 
-def get_json(path):
-    with urllib.request.urlopen(base + path, timeout=5) as r:
+def get_json(path, auth=False):
+    headers = {"X-Caliper-Key": api_key} if auth else {}
+    req = urllib.request.Request(base + path, headers=headers)
+    with urllib.request.urlopen(req, timeout=5) as r:
         assert r.status == 200
         return json.loads(r.read())
 
-# 1. Android R8 auto-symbolication
+def get_raw(path, auth=True):
+    headers = {"X-Caliper-Key": api_key} if auth else {}
+    req = urllib.request.Request(base + path, headers=headers)
+    with urllib.request.urlopen(req, timeout=5) as r:
+        assert r.status == 200
+        return r.read(), dict(r.headers.items())
+
+# 1. Android R8 auto-symbolication + M3 sample_session_id / sample_event_id link
 a = get_json("/v1/stability/issues/fp-android-r8-decode-oom?app_id=dev.caliper.demo&platform=android")
 assert a["symbol_status"] == "symbolicated", a
 assert a["sample_frames"][0]["file"] == "FeedImageDecoder.kt" and a["sample_frames"][0]["line"] == 92, a
 assert a["sample_frames"][1]["file"] == "HomeFeedController.kt" and a["sample_frames"][1]["line"] == 62, a
+assert a.get("sample_session_id") == "c4a05e2e-1112-4112-8112-000000000001", a
+assert a.get("sample_event_id") == "chaos-android-r8-crash", a
 print("  PASS Android R8 symbolication:", a["sample_frames"][0]["symbol"], f"({a['sample_frames'][0]['file']}:{a['sample_frames'][0]['line']})")
 
 # 2. RN Hermes SourceMap v3 auto-symbolication
@@ -325,7 +502,61 @@ lines = [json.loads(line) for line in open(sys.argv[3]).read().strip().splitline
 assert len(lines) == 2, lines
 assert any(d.get("msg_type") == "interactive" for d in lines), "missing Feishu card"
 assert any("blocks" in d for d in lines), "missing Slack Block Kit"
+print("  PASS Real Webhooks delivered (Feishu + Slack): 2/2 HTTP 200")
+
+# 7. v1.12 Audited Session Timeline & Breadcrumbs
+tl = get_json("/v1/sessions/c4a05e2e-1112-4112-8112-000000000001/timeline?platform=android&reason=CHAOS-E2E-TIMELINE", auth=True)
+tl_kinds = {ev["kind"] for ev in tl["events"]}
+assert {"startup", "screen_load", "span", "crash", "diagnostic_artifact"}.issubset(tl_kinds), tl_kinds
+crash_ev = next(ev for ev in tl["events"] if ev["event_id"] == "chaos-android-r8-crash")
+assert len(crash_ev.get("breadcrumbs", [])) == 3, crash_ev
+print(f"  PASS v1.12 Session Timeline: {len(tl['events'])} events, kinds={sorted(tl_kinds)}, crash breadcrumbs=3")
+
+# 8. v1.12 Launch-Type Isolation (cold-only aggregation; warm/hot never pollute cold stats)
+st = get_json("/v1/analytics/startup?app_id=dev.caliper.demo&platform=android&app_version=1.1.0&adapter=react-native")
+assert st["success_count"] == 10, st
+assert st["total_p50_ms"]["value"] is not None and st["total_p50_ms"]["value"] >= 580.0, st
+print(f"  PASS v1.12 Launch-type isolation: cold success_count={st['success_count']}, P50={st['total_p50_ms']['value']:.1f}ms (warm/hot excluded)")
+
+# 9. v1.12 Screen Load TTID/TTFD Zero-Lie Analytics (TTID computed from 10 successes; TTFD gated at 6 < 10)
+sl = get_json("/v1/analytics/screen-loads?app_id=dev.caliper.demo&platform=android&app_version=1.1.0")
+hf = next(s for s in sl["screens"] if s["screen_name"] == "home_feed")
+assert hf["total_count"] == 12 and hf["success_count"] == 10 and hf["aborted_count"] == 2, hf
+assert hf["ttid_p90_ms"]["value"] is not None, hf
+assert abs(hf["ttfd_coverage_pct"] - 60.0) < 1e-6, hf
+assert hf["ttfd_p90_ms"]["value"] is None and hf["ttfd_p90_ms"]["missing_reason"] == "insufficient_samples", hf
+print(f"  PASS v1.12 Screen Load Zero-Lie: TTID P90={hf['ttid_p90_ms']['value']:.1f}ms, TTFD cov=60% gated (n=6 < 10)")
+
+# 10. v1.12 Generic Span Waterfall & OTLP Trace Export
+traces = get_json("/v1/analytics/traces?app_id=dev.caliper.demo&platform=android&app_version=1.1.0")["traces"]
+tr = next(t for t in traces if t["trace_id"] == "aa11bb22cc33dd44ee55ff6677889900")
+assert tr["span_count"] == 2 and tr["error_count"] == 2, tr
+sp_res = get_json("/v1/analytics/traces/aa11bb22cc33dd44ee55ff6677889900?app_id=dev.caliper.demo&platform=android")
+assert len(sp_res["spans"]) == 2, sp_res
+otlp = get_json("/v1/otlp/export/traces?app_id=dev.caliper.demo&platform=android&trace_id=aa11bb22cc33dd44ee55ff6677889900")
+otlp_spans = [s for rs in otlp.get("resourceSpans", []) for ss in rs.get("scopeSpans", []) for s in ss.get("spans", [])]
+assert len(otlp_spans) == 2, otlp
+root_otlp = next(s for s in otlp_spans if s["name"] == "home_feed.cold_hydrate")
+assert [e["name"] for e in root_otlp.get("events", [])] == ["ttid_frame", "data_bound"], root_otlp
+print("  PASS v1.12 Span Waterfall & OTLP Trace Export: 2 spans + 2 checkpoint events")
+
+# 11. v1.12 Default-OFF Policy + Masked Artifact Serve + Audit Trail
+pol = get_json("/v1/policy?app_id=dev.caliper.demo&platform=android&env=prod")
+assert "diagnostic_artifact" not in pol.get("enabled_collectors", []), pol
+arts = get_json("/v1/diagnostics/artifacts?app_id=dev.caliper.demo&platform=android&trigger_event_id=chaos-android-r8-crash")["artifacts"]
+assert len(arts) == 2 and all(x["masked"] and x["upload_status"] == "uploaded" for x in arts), arts
+lay_raw, lay_hdrs = get_raw("/v1/diagnostics/artifacts/chaos-art-layout-01/content?reason=CHAOS-ARTIFACT-VIEW", auth=True)
+assert json.loads(lay_raw)["schema"] == "caliper.layout_snapshot.v1" and json.loads(lay_raw)["masked"] is True
+assert "sandbox" in lay_hdrs.get("Content-Security-Policy", "") and lay_hdrs.get("X-Content-Type-Options") == "nosniff", lay_hdrs
+shot_raw, shot_hdrs = get_raw("/v1/diagnostics/artifacts/chaos-art-shot-01/content?reason=CHAOS-ARTIFACT-VIEW", auth=True)
+assert shot_raw.startswith(b"\x89PNG\r\n\x1a\n"), "invalid PNG bytes served"
+assert "sandbox" in shot_hdrs.get("Content-Security-Policy", "") and shot_hdrs.get("X-Content-Type-Options") == "nosniff", shot_hdrs
+aud = get_json("/v1/audit/logs?limit=20", auth=True)["audit_logs"]
+aud_actions = {entry["action"] for entry in aud}
+assert {"session_lookup", "artifact_view"}.issubset(aud_actions), aud_actions
+print("  PASS v1.12 Default-OFF Policy + Masked Artifacts (JSON + PNG) + Immutable Audit Trail")
+
 elapsed_s = (int(time.time() * 1000) - int(sys.argv[4])) / 1000.0
-assert elapsed_s < 15.0, f"exceeded 15s Week 3 gate: {elapsed_s:.2f}s"
-print(f"  PASS Real Webhooks delivered (Feishu + Slack): 2/2 HTTP 200 in {elapsed_s:.2f}s total E2E!")
+assert elapsed_s < 15.0, f"exceeded 15s E2E gate: {elapsed_s:.2f}s"
+print(f"  ALL 11 CHAOS E2E ASSERTIONS PASSED in {elapsed_s:.2f}s!")
 PY

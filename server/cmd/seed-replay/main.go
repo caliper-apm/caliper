@@ -3,9 +3,14 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"log"
 	"math"
@@ -339,6 +344,45 @@ func main() {
 		}
 	}
 
+	// Emit coherent session stories (M1a/M1b/M3/M4) per platform for release 1.1.0 so every
+	// seeded stability issue has a real audited session_id timeline with startup, screen_load,
+	// spans, network, fluency/resource windows, breadcrumbs, and uploaded masked artifacts.
+	for _, platform := range []string{"android", "ios"} {
+		pool := devicePoolFor(platform)
+		profiles := profilesFor(platform)
+		regProf := profiles[1] // 1.1.0 regression build
+		storyBaseTS := nowUTC.Add(-25 * time.Minute).UnixMilli()
+		storyBatches, uploads := buildRichFaultSessionBatches(platform, regProf, pool[1], storyBaseTS)
+		for _, batch := range storyBatches {
+			batch.SentAtMS = nowUTC.UnixMilli()
+			if err := postGzip(client, *target+"/v1/ingest", *apiKey, batch); err != nil {
+				log.Fatalf("session story ingest failed: %v", err)
+			}
+			sentEvents += len(batch.Events)
+			batchesSent++
+		}
+		for _, up := range uploads {
+			if err := uploadArtifactBlob(client, *target, *apiKey, up.eventID, up.contentType, up.body); err != nil {
+				log.Fatalf("artifact blob upload failed (%s): %v", up.eventID, err)
+			}
+		}
+
+		// Emit realistic screen_load (TTID/TTFD) & multi-span trace batches (M5) across releases.
+		for pIdx, prof := range profiles {
+			m5TS := epochStart.AddDate(0, 0, len(canaryMix14d)-3+pIdx).Add(9 * time.Hour).UnixMilli()
+			if m5TS > nowUTC.UnixMilli() {
+				m5TS = nowUTC.Add(-45 * time.Minute).UnixMilli()
+			}
+			m5Batch := buildScreenLoadAndSpanBatch(rng, platform, prof, pool[0], m5TS)
+			m5Batch.SentAtMS = nowUTC.UnixMilli()
+			if err := postGzip(client, *target+"/v1/ingest", *apiKey, m5Batch); err != nil {
+				log.Fatalf("m5 screen_load/span ingest failed: %v", err)
+			}
+			sentEvents += len(m5Batch.Events)
+			batchesSent++
+		}
+	}
+
 	elapsed := time.Since(start)
 	log.Printf("Replayed %d realistic canary events (%s..%s) in %d gzipped batches in %v (%.0f events/sec)",
 		sentEvents, epochStart.Format("2006-01-02"), todayUTC.Format("2006-01-02"),
@@ -432,6 +476,7 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 			RuntimeInitMS:   runtimeInit,
 			FirstFrameMS:    &firstFrame,
 			ColdStart:       true,
+			LaunchType:      "cold",
 			StartAnchor:     anchor,
 			EndAnchor:       "first_content_frame",
 			Result:          "success",
@@ -894,5 +939,485 @@ func buildDiagnosticEvents(platform string, prof releaseProfile, tsMS int64) []p
 			Scene:           "home_feed",
 			Payload:         heapPayload,
 		},
+	}
+}
+
+func floatPtr(v float64) *float64 { return &v }
+
+type artifactUploadSpec struct {
+	eventID     string
+	contentType string
+	body        []byte
+}
+
+func sha256HexBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func uploadArtifactBlob(client *http.Client, target, apiKey, eventID, contentType string, raw []byte) error {
+	req, err := http.NewRequest(http.MethodPost, target+"/v1/diagnostics/artifacts/"+eventID+"/upload", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", contentType)
+	if apiKey != "" {
+		req.Header.Set("X-Caliper-Key", apiKey)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(msg))
+	}
+	return nil
+}
+
+// buildMaskedWireframePNG synthesizes a compact, Zero-PII redacted mobile screen wireframe PNG
+// with solid masked content blocks so Console M4 previews render real objectstore-backed images.
+func buildMaskedWireframePNG(w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	bg := color.RGBA{18, 23, 33, 255}
+	topBar := color.RGBA{30, 39, 56, 255}
+	card := color.RGBA{36, 46, 66, 255}
+	maskedImg := color.RGBA{58, 72, 102, 255}
+	maskedText := color.RGBA{84, 98, 124, 255}
+	accent := color.RGBA{22, 93, 255, 255}
+	redBanner := color.RGBA{245, 63, 63, 255}
+
+	fillRect := func(x0, y0, x1, y1 int, c color.RGBA) {
+		for y := y0; y < y1 && y < h; y++ {
+			for x := x0; x < x1 && x < w; x++ {
+				if x >= 0 && y >= 0 {
+					img.SetRGBA(x, y, c)
+				}
+			}
+		}
+	}
+	fillRect(0, 0, w, h, bg)
+	fillRect(0, 0, w, 34, topBar)
+	fillRect(14, 11, 78, 22, maskedText)
+	fillRect(w-56, 10, w-14, 24, accent)
+	// Redacted feed cards
+	for row := 0; row < 3; row++ {
+		top := 48 + row*112
+		fillRect(14, top, w-14, top+98, card)
+		fillRect(24, top+10, 104, top+88, maskedImg)    // masked image box
+		fillRect(116, top+16, w-28, top+28, maskedText) // masked title line
+		fillRect(116, top+38, w-52, top+48, maskedText) // masked subtitle line
+		fillRect(116, top+60, w-74, top+70, maskedText) // masked metadata line
+	}
+	// Highlighted fault card outline at bottom
+	fillRect(14, h-46, w-14, h-16, redBanner)
+	fillRect(26, h-35, w-60, h-26, color.RGBA{255, 236, 232, 255})
+
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func buildMaskedLayoutSnapshotJSON(platform, screen string) []byte {
+	rootClass := "android.widget.FrameLayout"
+	listClass := "androidx.recyclerview.widget.RecyclerView"
+	imgClass := "android.widget.ImageView"
+	txtClass := "android.widget.TextView"
+	if platform == "ios" {
+		rootClass = "UIWindow"
+		listClass = "UICollectionView"
+		imgClass = "UIImageView"
+		txtClass = "UILabel"
+	}
+	doc := map[string]any{
+		"schema":   "caliper.layout_snapshot.v1",
+		"masked":   true,
+		"pii_mode": "zero_text_zero_image",
+		"screen":   screen,
+		"viewport": map[string]int{"width": 1080, "height": 2400},
+		"root": map[string]any{
+			"class": rootClass, "id": "root_container", "bounds": []int{0, 0, 1080, 2400},
+			"children": []map[string]any{
+				{"class": txtClass, "id": "top_nav_title", "bounds": []int{48, 88, 420, 148}, "masked": true},
+				{
+					"class": listClass, "id": screen + "_list", "bounds": []int{0, 180, 1080, 2260},
+					"children": []map[string]any{
+						{"class": imgClass, "id": "hero_media_tile_0", "bounds": []int{32, 200, 1048, 840}, "masked": true},
+						{"class": txtClass, "id": "card_caption_0", "bounds": []int{32, 864, 880, 920}, "masked": true},
+						{"class": imgClass, "id": "hero_media_tile_1", "bounds": []int{32, 960, 1048, 1600}, "masked": true},
+					},
+				},
+			},
+		},
+	}
+	raw, _ := json.Marshal(doc)
+	return raw
+}
+
+func buildRichFaultSessionBatches(platform string, prof releaseProfile, tier deviceTier, baseTS int64) ([]protocol.BatchEnvelope, []artifactUploadSpec) {
+	platCode := "a"
+	anchor := "application_on_create"
+	fluencyAlgo := "android_frame_metrics_deadline"
+	memKind := "android_pss_kib"
+	crashFrames := []protocol.StackFrame{
+		{Module: "AtlasDemo", Symbol: "a.b.c.a", File: "SourceFile", Line: 92, InApp: true},
+		{Module: "AtlasDemo", Symbol: "com.caliper.demo.feed.FeedAdapter.onBindViewHolder", File: "FeedAdapter.kt", Line: 148, InApp: true},
+	}
+	crashTitle := "OutOfMemoryError in FeedImageDecoder.decodeSync"
+	crashExc := "OutOfMemoryError"
+	if platform == "ios" {
+		platCode = "b"
+		anchor = "process_main"
+		fluencyAlgo = "ios_display_link"
+		memKind = "ios_phys_footprint_kib"
+		crashFrames = []protocol.StackFrame{
+			{Module: "AtlasDemo", Symbol: "0x10004220", Address: "0x10004220", InApp: true},
+			{Module: "AtlasDemo", Symbol: "0x10008010", Address: "0x10008010", InApp: true},
+		}
+		crashTitle = "EXC_BAD_ACCESS in ImageDecoder.decodeFrame"
+		crashExc = "EXC_BAD_ACCESS"
+	}
+
+	makeRes := func(installHex, userHex, adapter string) protocol.Resource {
+		return protocol.Resource{
+			AppID:       "dev.caliper.demo",
+			Platform:    platform,
+			Env:         "prod",
+			AppVersion:  prof.version,
+			BuildNumber: prof.build,
+			GitSHA:      prof.gitSHA,
+			SymbolID:    fmt.Sprintf("sym-%s-%s-%s", platform, prof.version, prof.build),
+			Adapter:     adapter,
+			SDKName:     "caliper-" + platform,
+			SDKVersion:  "1.12.0",
+			InstallHash: installHex,
+			UserHash:    userHex,
+			DeviceModel: tier.model,
+			OSVersion:   tier.osVersion,
+		}
+	}
+
+	// Story 1: Fatal Crash session (cold start -> screen_load -> spans -> slow gallery API -> memory surge -> crash + masked screenshot & layout snapshot)
+	s1 := fmt.Sprintf("1111111%s-1111-4111-8111-000000000001", platCode)
+	t1 := baseTS
+	trace1 := fmt.Sprintf("4bf92f3577b34da6a3ce929d0e0e47%s1", platCode)
+	rootSpan1 := fmt.Sprintf("00f067aa0ba902%s1", platCode)
+	childSpan1 := fmt.Sprintf("00f067aa0ba902%s2", platCode)
+	crashEvtID := fmt.Sprintf("story-crash-%s-0001", platform)
+
+	s1Startup, _ := json.Marshal(protocol.StartupPayload{
+		TotalDurationMS: 860, NativeInitMS: floatPtr(250), FirstFrameMS: floatPtr(215),
+		ColdStart: true, LaunchType: "cold", StartAnchor: anchor, EndAnchor: "first_content_frame", Result: "success",
+	})
+	s1Screen, _ := json.Marshal(protocol.ScreenLoadPayload{
+		ScreenName: "home_feed", TTIDMS: floatPtr(310), TTFDMS: floatPtr(890), Result: "success",
+	})
+	s1RootSpan, _ := json.Marshal(protocol.SpanPayload{
+		TraceID: trace1, SpanID: rootSpan1, Name: "home_feed.hydrate",
+		StartTimeMS: t1 + 1200, DurationMS: 740, Status: "ok",
+		Attributes:  map[string]string{"cache.hit": "false", "feed.page": "1"},
+		Checkpoints: []protocol.SpanCheckpoint{{Name: "first_card", OffsetMS: 290}, {Name: "images_queued", OffsetMS: 610}},
+	})
+	s1ChildSpan, _ := json.Marshal(protocol.SpanPayload{
+		TraceID: trace1, SpanID: childSpan1, ParentSpanID: rootSpan1, Name: "image_decoder.prefetch",
+		StartTimeMS: t1 + 1500, DurationMS: 420, Status: "error",
+		Attributes: map[string]string{"bitmap.count": "18"},
+	})
+	s1Net, _ := json.Marshal(protocol.NetworkTransportPayload{
+		Operation: "/api/v1/gallery", Method: "GET", StatusCode: 200, Result: "success",
+		DNSMS: floatPtr(18), TCPMS: floatPtr(34), TLSMS: floatPtr(48), TTFBMS: floatPtr(312), BodyMS: floatPtr(246),
+		TotalMS: 658, Protocol: "h2", NetworkType: "wifi", TraceID: trace1, SpanID: childSpan1,
+	})
+	s1Res, _ := json.Marshal(protocol.ResourceWindowPayload{
+		WindowDurationMS: 10000, CPUPct: 42.6, MemoryKind: memKind, MemoryPeakKiB: 318 * 1024, MemoryAvgKiB: 286 * 1024, SampleCount: 5,
+	})
+	s1Crash, _ := json.Marshal(protocol.StabilityPayload{
+		Fingerprint:   "fp-decoder-crash-" + platform,
+		Title:         crashTitle,
+		Fatal:         true,
+		ExceptionType: crashExc,
+		ThreadName:    "main",
+		Frames:        crashFrames,
+		Breadcrumbs: []protocol.Breadcrumb{
+			{TimestampMS: t1 + 900, Category: "lifecycle", Message: "cold launch finished (860ms)"},
+			{TimestampMS: t1 + 1250, Category: "navigation", Message: "enter home_feed"},
+			{TimestampMS: t1 + 2100, Category: "network", Message: "GET /api/v1/gallery 200 (658ms)"},
+			{TimestampMS: t1 + 5200, Category: "ui", Message: "fling scroll media_gallery (18 high-res items)"},
+			{TimestampMS: t1 + 7800, Category: "memory", Message: "trim level=RUNNING_CRITICAL peak=318MiB"},
+		},
+	})
+	shotPNG := buildMaskedWireframePNG(240, 440)
+	layout1JSON := buildMaskedLayoutSnapshotJSON(platform, "media_gallery")
+	layout2JSON := buildMaskedLayoutSnapshotJSON(platform, "streaming_reader")
+	shot1EvtID := fmt.Sprintf("story-s1-shot-%s", platform)
+	lay1EvtID := fmt.Sprintf("story-s1-lay-%s", platform)
+	lay2EvtID := fmt.Sprintf("story-s2-lay-%s", platform)
+
+	s1Shot, _ := json.Marshal(protocol.DiagnosticArtifactPayload{
+		ArtifactType: "screenshot", TriggerEventID: crashEvtID, TriggerKind: protocol.KindCrash,
+		ContentType: "image/png", SizeBytes: int64(len(shotPNG)), SHA256: sha256HexBytes(shotPNG),
+		Masked: true, WidthPx: 240, HeightPx: 440,
+	})
+	s1Layout, _ := json.Marshal(protocol.DiagnosticArtifactPayload{
+		ArtifactType: "layout_snapshot", TriggerEventID: crashEvtID, TriggerKind: protocol.KindCrash,
+		ContentType: "application/json", SizeBytes: int64(len(layout1JSON)), SHA256: sha256HexBytes(layout1JSON),
+		Masked: true,
+	})
+
+	// Story 2: ANR / Watchdog session (warm launch -> screen_load -> fluency jank -> JS longtask -> ANR + masked layout snapshot)
+	s2 := fmt.Sprintf("2222222%s-2222-4222-8222-000000000002", platCode)
+	t2 := baseTS + 60_000
+	anrEvtID := fmt.Sprintf("story-anr-%s-0002", platform)
+	s2Startup, _ := json.Marshal(protocol.StartupPayload{
+		TotalDurationMS: 220, ColdStart: false, LaunchType: "warm",
+		StartAnchor: "activity_restart", EndAnchor: "first_content_frame", Result: "success",
+	})
+	s2Screen, _ := json.Marshal(protocol.ScreenLoadPayload{
+		ScreenName: "streaming_reader", TTIDMS: floatPtr(410), TTFDMS: floatPtr(1450), Result: "success",
+	})
+	s2Fluency, _ := json.Marshal(protocol.FluencyWindowPayload{
+		Algorithm: fluencyAlgo, WindowDurationMS: 10000, FrameCount: 420, JankFrameCount: 46, SevereJankFrameCount: 12,
+		RefreshRateHz: 60, StallStack: []string{"StreamingReader.parseTokenChunk", "JSONDecoder.decodeSync"},
+	})
+	s2LongTask, _ := json.Marshal(protocol.JSLongTaskPayload{
+		WindowDurationMS: 10000, LongTaskCount: 7, TotalBlockingMS: 3240, MaxTaskMS: 1480,
+	})
+	s2ANR, _ := json.Marshal(protocol.StabilityPayload{
+		Fingerprint:   "fp-main-thread-anr-" + platform,
+		Title:         "Main Thread Blocked > 5000ms (StreamingReader JSON parse)",
+		Fatal:         false,
+		ExceptionType: "ANR",
+		ThreadName:    "main",
+		Frames: []protocol.StackFrame{
+			{Module: "HermesBundle", Symbol: "index.bundle:1:12", InApp: true},
+			{Module: "ReactNative", Symbol: "JSIExecutor.callFunctionReturnFlushedQueue", File: "JSIExecutor.cpp", Line: 214, InApp: false},
+		},
+		Breadcrumbs: []protocol.Breadcrumb{
+			{TimestampMS: t2 + 400, Category: "lifecycle", Message: "warm resume (220ms)"},
+			{TimestampMS: t2 + 1600, Category: "navigation", Message: "open streaming_reader"},
+			{TimestampMS: t2 + 5400, Category: "js_longtask", Message: "renderTokenChunk blocked 1480ms"},
+			{TimestampMS: t2 + 9500, Category: "watchdog", Message: "main thread unresponsive > 5000ms"},
+		},
+	})
+	s2Layout, _ := json.Marshal(protocol.DiagnosticArtifactPayload{
+		ArtifactType: "layout_snapshot", TriggerEventID: anrEvtID, TriggerKind: protocol.KindANR,
+		ContentType: "application/json", SizeBytes: int64(len(layout2JSON)), SHA256: sha256HexBytes(layout2JSON),
+		Masked: true,
+	})
+
+	// Story 3: Abnormal Exit (OOM / LMK) session
+	s3 := fmt.Sprintf("3333333%s-3333-4333-8333-000000000003", platCode)
+	t3 := baseTS + 120_000
+	s3Startup, _ := json.Marshal(protocol.StartupPayload{
+		TotalDurationMS: 790, NativeInitMS: floatPtr(220), FirstFrameMS: floatPtr(195),
+		ColdStart: true, LaunchType: "cold", StartAnchor: anchor, EndAnchor: "first_content_frame", Result: "success",
+	})
+	s3Screen, _ := json.Marshal(protocol.ScreenLoadPayload{
+		ScreenName: "media_gallery", TTIDMS: floatPtr(380), Result: "success",
+	})
+	s3Res, _ := json.Marshal(protocol.ResourceWindowPayload{
+		WindowDurationMS: 10000, CPUPct: 51.2, MemoryKind: memKind, MemoryPeakKiB: 362 * 1024, MemoryAvgKiB: 331 * 1024, SampleCount: 6,
+	})
+	s3Exit, _ := json.Marshal(protocol.StabilityPayload{
+		Fingerprint:       "fp-abnormal-lmk-" + platform,
+		Title:             "Abnormal Background/Foreground OOM Termination (LMK)",
+		Fatal:             true,
+		ExitReason:        "REASON_LOW_MEMORY",
+		ProcessImportance: "IMPORTANCE_FOREGROUND",
+		Breadcrumbs: []protocol.Breadcrumb{
+			{TimestampMS: t3 + 1200, Category: "navigation", Message: "open media_gallery"},
+			{TimestampMS: t3 + 6800, Category: "resource", Message: "memory peak crossed 362 MiB"},
+			{TimestampMS: t3 + 9800, Category: "system", Message: "os_memory_pressure=critical"},
+		},
+	})
+
+	return []protocol.BatchEnvelope{
+		{
+			SchemaVersion: 1,
+			Resource:      makeRes("111122223333444"+platCode, tier.demoUser, "native"),
+			Events: []protocol.Event{
+				{EventID: fmt.Sprintf("story-s1-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t1, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Startup},
+				{EventID: fmt.Sprintf("story-s1-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t1 + 1100, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Screen},
+				{EventID: fmt.Sprintf("story-s1-sp1-%s", platform), Kind: protocol.KindSpan, OccurredAtMS: t1 + 1940, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1RootSpan},
+				{EventID: fmt.Sprintf("story-s1-sp2-%s", platform), Kind: protocol.KindSpan, OccurredAtMS: t1 + 1920, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1ChildSpan},
+				{EventID: fmt.Sprintf("story-s1-net-%s", platform), Kind: protocol.KindNetworkStage, OccurredAtMS: t1 + 2100, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Net},
+				{EventID: fmt.Sprintf("story-s1-res-%s", platform), Kind: protocol.KindResourceWindow, OccurredAtMS: t1 + 7800, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Res},
+				{EventID: crashEvtID, Kind: protocol.KindCrash, OccurredAtMS: t1 + 8100, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Crash},
+				{EventID: shot1EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t1 + 8250, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Shot},
+				{EventID: lay1EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t1 + 8280, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Layout},
+			},
+		},
+		{
+			SchemaVersion: 1,
+			Resource:      makeRes("222233334444555"+platCode, tier.demoUser, "react-native"),
+			Events: []protocol.Event{
+				{EventID: fmt.Sprintf("story-s2-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t2, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Startup},
+				{EventID: fmt.Sprintf("story-s2-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t2 + 1500, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Screen},
+				{EventID: fmt.Sprintf("story-s2-fl-%s", platform), Kind: protocol.KindFluencyWindow, OccurredAtMS: t2 + 5200, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Fluency},
+				{EventID: fmt.Sprintf("story-s2-js-%s", platform), Kind: protocol.KindJSLongTask, OccurredAtMS: t2 + 5600, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2LongTask},
+				{EventID: anrEvtID, Kind: protocol.KindANR, OccurredAtMS: t2 + 9900, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2ANR},
+				{EventID: lay2EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t2 + 10050, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Layout},
+			},
+		},
+		{
+			SchemaVersion: 1,
+			Resource:      makeRes("333344445555666"+platCode, tier.demoUser, "native"),
+			Events: []protocol.Event{
+				{EventID: fmt.Sprintf("story-s3-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t3, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Startup},
+				{EventID: fmt.Sprintf("story-s3-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t3 + 1200, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Screen},
+				{EventID: fmt.Sprintf("story-s3-res-%s", platform), Kind: protocol.KindResourceWindow, OccurredAtMS: t3 + 6800, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Res},
+				{EventID: fmt.Sprintf("story-exit-%s-0003", platform), Kind: protocol.KindAbnormalExit, OccurredAtMS: t3 + 10200, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Exit},
+			},
+		},
+	}, []artifactUploadSpec{
+		{eventID: shot1EvtID, contentType: "image/png", body: shotPNG},
+		{eventID: lay1EvtID, contentType: "application/json", body: layout1JSON},
+		{eventID: lay2EvtID, contentType: "application/json", body: layout2JSON},
+	}
+}
+
+func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releaseProfile, tier deviceTier, baseTS int64) protocol.BatchEnvelope {
+	scale := 1.0
+	if prof.version == "1.1.0" {
+		scale = 1.42
+	} else if prof.version == "1.2.0" {
+		scale = 0.92
+	}
+	screenSpecs := []struct {
+		name     string
+		ttidMed  float64
+		ttfdMult float64
+		ttfdRate float64
+	}{
+		{"home_feed", 265 * scale, 2.3, 0.85},
+		{"streaming_reader", 340 * scale, 2.6, 0.72},
+		{"media_gallery", 410 * scale, 2.8, 0.55},
+	}
+	events := make([]protocol.Event, 0, 120)
+	for sIdx, sc := range screenSpecs {
+		for i := 0; i < 24; i++ {
+			ts := baseTS + int64((sIdx*30+i)*2500)
+			if i == 23 {
+				raw, _ := json.Marshal(protocol.ScreenLoadPayload{ScreenName: sc.name, Result: "aborted"})
+				events = append(events, protocol.Event{
+					EventID: fmt.Sprintf("sl-%s-%s-%d-%02d", platform, prof.version, sIdx, i),
+					Kind: protocol.KindScreenLoad, OccurredAtMS: ts, ContractVersion: 1,
+					Scene: sc.name, PolicyID: "default_v1", Payload: raw,
+				})
+				continue
+			}
+			ttid := logNormal(rng, sc.ttidMed, 0.25, 90, 4500)
+			var ttfd *float64
+			if rng.Float64() < sc.ttfdRate {
+				v := ttid + logNormal(rng, sc.ttidMed*(sc.ttfdMult-1.0), 0.28, 60, 6000)
+				ttfd = &v
+			}
+			raw, _ := json.Marshal(protocol.ScreenLoadPayload{
+				ScreenName: sc.name, TTIDMS: &ttid, TTFDMS: ttfd, Result: "success",
+			})
+			events = append(events, protocol.Event{
+				EventID: fmt.Sprintf("sl-%s-%s-%d-%02d", platform, prof.version, sIdx, i),
+				Kind: protocol.KindScreenLoad, OccurredAtMS: ts, ContractVersion: 1,
+				Scene: sc.name, PolicyID: "default_v1", Payload: raw,
+			})
+		}
+	}
+
+	// Emit 2 realistic multi-span waterfall traces per release.
+	traceTemplates := []struct {
+		scene string
+		root  string
+		child []struct {
+			name   string
+			offMS  int64
+			durMS  float64
+			status string
+		}
+	}{
+		{
+			scene: "home_feed", root: "home_feed.cold_hydrate",
+			child: []struct {
+				name   string
+				offMS  int64
+				durMS  float64
+				status string
+			}{
+				{"auth.session_token", 12, 64 * scale, "ok"},
+				{"api.fetch_feed_page", 80, 290 * scale, "ok"},
+				{"image_decoder.warm_cache", 385, 195 * scale, func() string {
+					if prof.version == "1.1.0" {
+						return "error"
+					}
+					return "ok"
+				}()},
+			},
+		},
+		{
+			scene: "streaming_reader", root: "reader.open_article",
+			child: []struct {
+				name   string
+				offMS  int64
+				durMS  float64
+				status string
+			}{
+				{"sqlite.load_cached_blocks", 8, 52 * scale, "ok"},
+				{"markdown.parse_ast", 64, 210 * scale, "ok"},
+				{"layout.measure_paragraphs", 280, 145 * scale, "ok"},
+			},
+		},
+	}
+	for tIdx, tpl := range traceTemplates {
+		traceID := randomHex(rng, 16)
+		rootSpanID := randomHex(rng, 8)
+		startMS := baseTS + int64(200_000+tIdx*15_000)
+		rootDur := 620 * scale
+		rootStatus := "ok"
+		if prof.version == "1.1.0" && tIdx == 0 {
+			rootStatus = "error"
+		}
+		rootPayload, _ := json.Marshal(protocol.SpanPayload{
+			TraceID: traceID, SpanID: rootSpanID, Name: tpl.root,
+			StartTimeMS: startMS, DurationMS: rootDur, Status: rootStatus,
+			Attributes: map[string]string{"release": prof.version, "cache.warm": "true"},
+			Checkpoints: []protocol.SpanCheckpoint{
+				{Name: "ttid_frame", OffsetMS: 240 * scale},
+				{Name: "data_bound", OffsetMS: 490 * scale},
+			},
+		})
+		events = append(events, protocol.Event{
+			EventID: fmt.Sprintf("sp-%s-%s-%d-root", platform, prof.version, tIdx),
+			Kind: protocol.KindSpan, OccurredAtMS: startMS + int64(rootDur), ContractVersion: 1,
+			Scene: tpl.scene, PolicyID: "default_v1", Payload: rootPayload,
+		})
+		for cIdx, ch := range tpl.child {
+			childSpanID := randomHex(rng, 8)
+			if childSpanID == rootSpanID {
+				childSpanID = "abcdef0123456789"
+			}
+			chPayload, _ := json.Marshal(protocol.SpanPayload{
+				TraceID: traceID, SpanID: childSpanID, ParentSpanID: rootSpanID, Name: ch.name,
+				StartTimeMS: startMS + ch.offMS, DurationMS: ch.durMS, Status: ch.status,
+				Attributes: map[string]string{"stage.index": fmt.Sprintf("%d", cIdx+1)},
+			})
+			events = append(events, protocol.Event{
+				EventID: fmt.Sprintf("sp-%s-%s-%d-c%d", platform, prof.version, tIdx, cIdx),
+				Kind: protocol.KindSpan, OccurredAtMS: startMS + ch.offMS + int64(ch.durMS), ContractVersion: 1,
+				Scene: tpl.scene, PolicyID: "default_v1", Payload: chPayload,
+			})
+		}
+	}
+
+	return protocol.BatchEnvelope{
+		SchemaVersion: 1,
+		Resource: protocol.Resource{
+			AppID: "dev.caliper.demo", Platform: platform, Env: "prod",
+			AppVersion: prof.version, BuildNumber: prof.build, GitSHA: prof.gitSHA,
+			SymbolID: fmt.Sprintf("sym-%s-%s-%s", platform, prof.version, prof.build),
+			Adapter: "native", SDKName: "caliper-" + platform, SDKVersion: "1.12.0",
+			InstallHash: fmt.Sprintf("%016x", rng.Uint64()),
+			DeviceModel: tier.model, OSVersion: tier.osVersion,
+		},
+		Events: events,
 	}
 }

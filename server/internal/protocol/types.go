@@ -11,33 +11,58 @@ import (
 )
 
 const (
-	CurrentSchemaVersion = 1
-	MaxBatchEvents       = 200
-	MaxPayloadBytes      = 2 * 1024 * 1024 // 2 MiB uncompressed cap per request
+	CurrentSchemaVersion     = 1
+	MaxBatchEvents           = 200
+	MaxPayloadBytes          = 2 * 1024 * 1024 // 2 MiB uncompressed cap per request
+	MaxBreadcrumbs           = 200
+	MaxBreadcrumbCategoryLen = 32
+	MaxBreadcrumbMessageLen  = 256
+	MaxBreadcrumbsBytes      = 32 * 1024
 )
 
 // Supported event kinds matching spec/protocol/envelope.schema.json.
 const (
-	KindStartup         = "startup"
-	KindCrash           = "crash"
-	KindANR             = "anr"
-	KindAbnormalExit    = "abnormal_exit"
-	KindFluencyWindow   = "fluency_window"
-	KindResourceWindow  = "resource_window"
-	KindJSLongTask      = "js_longtask_window"
-	KindNetworkSummary  = "network_summary"
-	KindNetworkStage    = "network_transport"
-	KindCustomScene     = "custom_scene"
-	KindCPUProfile      = "cpu_profile"
-	KindHeapSnapshot    = "heap_snapshot"
+	KindStartup        = "startup"
+	KindCrash          = "crash"
+	KindANR            = "anr"
+	KindAbnormalExit   = "abnormal_exit"
+	KindFluencyWindow  = "fluency_window"
+	KindResourceWindow = "resource_window"
+	KindJSLongTask     = "js_longtask_window"
+	KindNetworkSummary = "network_summary"
+	KindNetworkStage   = "network_transport"
+	KindCustomScene    = "custom_scene"
+	KindCPUProfile     = "cpu_profile"
+	KindHeapSnapshot   = "heap_snapshot"
+
+	KindScreenLoad         = "screen_load"
+	KindSpan               = "span"
+	KindDiagnosticArtifact = "diagnostic_artifact"
+)
+
+// Bounds for generic spans and diagnostic artifact metadata.
+const (
+	MaxSpanAttributes          = 16
+	MaxSpanCheckpoints         = 16
+	MaxSpanAttrValueLen        = 128
+	MaxDiagnosticArtifactBytes = 2 * 1024 * 1024
+	MaxArtifactDimensionPx     = 8192
 )
 
 var (
-	reHexHash = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
-	reInstall = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
-	reTraceID = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	reSpanID  = regexp.MustCompile(`^[a-f0-9]{16}$`)
+	reHexHash   = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
+	reInstall   = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
+	reSessionID = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+	reTraceID   = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	reSpanID    = regexp.MustCompile(`^[a-f0-9]{16}$`)
+	reSpanAttr  = regexp.MustCompile(`^[a-z0-9_.]{1,32}$`)
+	reSHA256    = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
+
+// ValidSessionID reports whether s is a valid 8-64 character alphanumeric/hyphen session identifier.
+func ValidSessionID(s string) bool {
+	return reSessionID.MatchString(s)
+}
 
 const (
 	zeroTraceID = "00000000000000000000000000000000"
@@ -78,6 +103,7 @@ type Event struct {
 	ContractVersion int             `json:"contract_version"`
 	Scene           string          `json:"scene,omitempty"`
 	WindowID        string          `json:"window_id,omitempty"`
+	SessionID       string          `json:"session_id,omitempty"`
 	PolicyID        string          `json:"policy_id,omitempty"`
 	SampleRatePPM   int             `json:"sample_rate_ppm,omitempty"`
 	Payload         json.RawMessage `json:"payload"`
@@ -90,9 +116,22 @@ type StartupPayload struct {
 	RuntimeInitMS   *float64 `json:"runtime_init_ms,omitempty"`
 	FirstFrameMS    *float64 `json:"first_frame_ms,omitempty"`
 	ColdStart       bool     `json:"cold_start"`
+	LaunchType      string   `json:"launch_type,omitempty"` // "cold" | "warm" | "hot"
 	StartAnchor     string   `json:"start_anchor"`
 	EndAnchor       string   `json:"end_anchor"`
 	Result          string   `json:"result"` // "success" | "aborted" | "timeout"
+}
+
+// EffectiveLaunchType returns launch_type if explicitly set, "cold" for legacy
+// cold_start=true payloads, or "" for legacy non-cold payloads with unknown type.
+func (p StartupPayload) EffectiveLaunchType() string {
+	if p.LaunchType != "" {
+		return p.LaunchType
+	}
+	if p.ColdStart {
+		return "cold"
+	}
+	return ""
 }
 
 // StackFrame represents one raw or symbolicated frame.
@@ -252,6 +291,48 @@ type HeapSnapshotPayload struct {
 	Dominators        []HeapDominator `json:"dominators"`
 }
 
+// ScreenLoadPayload tracks Time to Initial Display (TTID) and optional Time to Full Display (TTFD)
+// for one screen. TTID is required on success; TTFD is never imputed.
+type ScreenLoadPayload struct {
+	ScreenName string   `json:"screen_name"`
+	TTIDMS     *float64 `json:"ttid_ms,omitempty"`
+	TTFDMS     *float64 `json:"ttfd_ms,omitempty"`
+	Result     string   `json:"result"` // "success" | "aborted" | "timeout"
+}
+
+// SpanCheckpoint marks a named point in time relative to a span's start.
+type SpanCheckpoint struct {
+	Name     string  `json:"name"`
+	OffsetMS float64 `json:"offset_ms"`
+}
+
+// SpanPayload is one bounded generic parent/child span reusing W3C trace/span identifiers.
+type SpanPayload struct {
+	TraceID      string            `json:"trace_id"`
+	SpanID       string            `json:"span_id"`
+	ParentSpanID string            `json:"parent_span_id,omitempty"`
+	Name         string            `json:"name"`
+	StartTimeMS  int64             `json:"start_time_ms"`
+	DurationMS   float64           `json:"duration_ms"`
+	Status       string            `json:"status"` // "ok" | "error" | "cancelled"
+	Attributes   map[string]string `json:"attributes,omitempty"`
+	Checkpoints  []SpanCheckpoint  `json:"checkpoints,omitempty"`
+}
+
+// DiagnosticArtifactPayload carries metadata for a masked crash screenshot or layout snapshot.
+// Unmasked captures are always rejected (Zero-PII default). Binary upload lands separately.
+type DiagnosticArtifactPayload struct {
+	ArtifactType   string `json:"artifact_type"` // "screenshot" | "layout_snapshot"
+	TriggerEventID string `json:"trigger_event_id"`
+	TriggerKind    string `json:"trigger_kind"` // "crash" | "anr" | "abnormal_exit"
+	ContentType    string `json:"content_type"`
+	SizeBytes      int64  `json:"size_bytes"`
+	SHA256         string `json:"sha256"`
+	Masked         bool   `json:"masked"`
+	WidthPx        int    `json:"width_px,omitempty"`
+	HeightPx       int    `json:"height_px,omitempty"`
+}
+
 // Validate checks top-level envelope and resource identity constraints.
 func (b *BatchEnvelope) Validate() error {
 	if b.SchemaVersion != CurrentSchemaVersion {
@@ -318,6 +399,9 @@ func ValidateEvent(e *Event) (any, error) {
 	if e.SampleRatePPM < 0 || e.SampleRatePPM > contract.MaxSamplingRatePPM {
 		return nil, errors.New("sample_rate_ppm out of [0, 1000000]")
 	}
+	if e.SessionID != "" && !ValidSessionID(e.SessionID) {
+		return nil, errors.New("session_id must be 8-64 chars of [A-Za-z0-9-]")
+	}
 	if len(e.Payload) == 0 {
 		return nil, errors.New("payload is required")
 	}
@@ -327,6 +411,19 @@ func ValidateEvent(e *Event) (any, error) {
 		var p StartupPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return nil, fmt.Errorf("decode startup: %w", err)
+		}
+		switch p.LaunchType {
+		case "":
+		case "cold":
+			if !p.ColdStart {
+				return nil, errors.New("startup launch_type=cold requires cold_start=true")
+			}
+		case "warm", "hot":
+			if p.ColdStart {
+				return nil, fmt.Errorf("startup launch_type=%s requires cold_start=false", p.LaunchType)
+			}
+		default:
+			return nil, fmt.Errorf("invalid startup launch_type %q", p.LaunchType)
 		}
 		if p.StartAnchor == "" || p.EndAnchor == "" {
 			return nil, errors.New("startup anchors are required")
@@ -353,8 +450,31 @@ func ValidateEvent(e *Event) (any, error) {
 		if p.Title == "" || len(p.Title) > 256 {
 			return nil, errors.New("stability title is required")
 		}
-		if len(p.Frames) > 128 || len(p.Breadcrumbs) > 32 {
-			return nil, errors.New("frames or breadcrumbs exceed bounds")
+		if len(p.Frames) > 128 {
+			return nil, errors.New("frames exceed maximum of 128")
+		}
+		if len(p.Breadcrumbs) > MaxBreadcrumbs {
+			return nil, fmt.Errorf("breadcrumbs exceed maximum of %d", MaxBreadcrumbs)
+		}
+		if len(p.Breadcrumbs) > 0 {
+			for _, b := range p.Breadcrumbs {
+				if b.TimestampMS <= 0 {
+					return nil, errors.New("breadcrumb timestamp_ms must be positive")
+				}
+				if len(b.Category) < 1 || len(b.Category) > MaxBreadcrumbCategoryLen {
+					return nil, fmt.Errorf("breadcrumb category must be 1-%d chars", MaxBreadcrumbCategoryLen)
+				}
+				if len(b.Message) > MaxBreadcrumbMessageLen {
+					return nil, fmt.Errorf("breadcrumb message exceeds maximum of %d chars", MaxBreadcrumbMessageLen)
+				}
+			}
+			rawCrumbs, err := json.Marshal(p.Breadcrumbs)
+			if err != nil {
+				return nil, fmt.Errorf("encode breadcrumbs: %w", err)
+			}
+			if len(rawCrumbs) > MaxBreadcrumbsBytes {
+				return nil, fmt.Errorf("breadcrumbs serialized size exceeds maximum of %d bytes", MaxBreadcrumbsBytes)
+			}
 		}
 		return p, nil
 
@@ -562,9 +682,161 @@ func ValidateEvent(e *Event) (any, error) {
 		}
 		return p, nil
 
+	case KindScreenLoad:
+		var p ScreenLoadPayload
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("decode screen_load: %w", err)
+		}
+		if err := validateScreenLoad(p); err != nil {
+			return nil, err
+		}
+		return p, nil
+
+	case KindSpan:
+		var p SpanPayload
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("decode span: %w", err)
+		}
+		if err := validateSpan(p); err != nil {
+			return nil, err
+		}
+		return p, nil
+
+	case KindDiagnosticArtifact:
+		var p DiagnosticArtifactPayload
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("decode diagnostic_artifact: %w", err)
+		}
+		if err := validateDiagnosticArtifact(p); err != nil {
+			return nil, err
+		}
+		return p, nil
+
 	default:
 		return nil, fmt.Errorf("unsupported event kind %q", e.Kind)
 	}
+}
+
+func validDurationPtr(v *float64) bool {
+	return v == nil || (isFiniteNonNeg(*v) && *v <= 600_000)
+}
+
+func validateScreenLoad(p ScreenLoadPayload) error {
+	if p.ScreenName == "" || len(p.ScreenName) > 64 {
+		return errors.New("screen_load screen_name must be 1-64 chars")
+	}
+	switch p.Result {
+	case "success", "aborted", "timeout":
+	default:
+		return fmt.Errorf("invalid screen_load result %q", p.Result)
+	}
+	if !validDurationPtr(p.TTIDMS) || !validDurationPtr(p.TTFDMS) {
+		return errors.New("screen_load ttid_ms/ttfd_ms out of [0, 600000]")
+	}
+	if p.Result == "success" && p.TTIDMS == nil {
+		return errors.New("screen_load ttid_ms is required when result is success")
+	}
+	if p.TTFDMS != nil {
+		if p.TTIDMS == nil {
+			return errors.New("screen_load ttfd_ms requires ttid_ms")
+		}
+		if *p.TTFDMS < *p.TTIDMS {
+			return errors.New("screen_load ttfd_ms must be >= ttid_ms")
+		}
+	}
+	return nil
+}
+
+func validateSpan(p SpanPayload) error {
+	if !reTraceID.MatchString(p.TraceID) || p.TraceID == zeroTraceID {
+		return errors.New("span trace_id must be 32 non-zero lowercase hex characters")
+	}
+	if !reSpanID.MatchString(p.SpanID) || p.SpanID == zeroSpanID {
+		return errors.New("span span_id must be 16 non-zero lowercase hex characters")
+	}
+	if p.ParentSpanID != "" {
+		if !reSpanID.MatchString(p.ParentSpanID) || p.ParentSpanID == zeroSpanID {
+			return errors.New("span parent_span_id must be 16 non-zero lowercase hex characters")
+		}
+		if p.ParentSpanID == p.SpanID {
+			return errors.New("span parent_span_id must differ from span_id")
+		}
+	}
+	if p.Name == "" || len(p.Name) > 64 {
+		return errors.New("span name must be 1-64 chars")
+	}
+	if p.StartTimeMS <= 0 {
+		return errors.New("span start_time_ms must be positive")
+	}
+	if !isFiniteNonNeg(p.DurationMS) || p.DurationMS > 600_000 {
+		return errors.New("span duration_ms out of [0, 600000]")
+	}
+	switch p.Status {
+	case "ok", "error", "cancelled":
+	default:
+		return fmt.Errorf("invalid span status %q", p.Status)
+	}
+	if len(p.Attributes) > MaxSpanAttributes {
+		return fmt.Errorf("span attributes exceed maximum of %d", MaxSpanAttributes)
+	}
+	for k, v := range p.Attributes {
+		if !reSpanAttr.MatchString(k) {
+			return fmt.Errorf("span attribute key %q must match ^[a-z0-9_.]{1,32}$", k)
+		}
+		if len(v) > MaxSpanAttrValueLen {
+			return fmt.Errorf("span attribute value exceeds maximum of %d chars", MaxSpanAttrValueLen)
+		}
+	}
+	if len(p.Checkpoints) > MaxSpanCheckpoints {
+		return fmt.Errorf("span checkpoints exceed maximum of %d", MaxSpanCheckpoints)
+	}
+	for _, c := range p.Checkpoints {
+		if c.Name == "" || len(c.Name) > 48 {
+			return errors.New("span checkpoint name must be 1-48 chars")
+		}
+		if !isFiniteNonNeg(c.OffsetMS) || c.OffsetMS > p.DurationMS {
+			return errors.New("span checkpoint offset_ms must be within [0, duration_ms]")
+		}
+	}
+	return nil
+}
+
+func validateDiagnosticArtifact(p DiagnosticArtifactPayload) error {
+	switch p.ArtifactType {
+	case "screenshot":
+		switch p.ContentType {
+		case "image/webp", "image/png", "image/jpeg":
+		default:
+			return fmt.Errorf("diagnostic_artifact screenshot content_type %q must be image/webp, image/png, or image/jpeg", p.ContentType)
+		}
+	case "layout_snapshot":
+		if p.ContentType != "application/json" {
+			return fmt.Errorf("diagnostic_artifact layout_snapshot content_type %q must be application/json", p.ContentType)
+		}
+	default:
+		return fmt.Errorf("invalid diagnostic_artifact artifact_type %q", p.ArtifactType)
+	}
+	if len(p.TriggerEventID) < 8 || len(p.TriggerEventID) > 64 {
+		return errors.New("diagnostic_artifact trigger_event_id must be 8-64 chars")
+	}
+	switch p.TriggerKind {
+	case KindCrash, KindANR, KindAbnormalExit:
+	default:
+		return fmt.Errorf("invalid diagnostic_artifact trigger_kind %q", p.TriggerKind)
+	}
+	if p.SizeBytes < 1 || p.SizeBytes > MaxDiagnosticArtifactBytes {
+		return fmt.Errorf("diagnostic_artifact size_bytes must be in [1, %d]", MaxDiagnosticArtifactBytes)
+	}
+	if !reSHA256.MatchString(p.SHA256) {
+		return errors.New("diagnostic_artifact sha256 must be 64 lowercase hex characters")
+	}
+	if !p.Masked {
+		return errors.New("diagnostic_artifact masked must be true (unmasked captures are rejected by Zero-PII policy)")
+	}
+	if p.WidthPx < 0 || p.WidthPx > MaxArtifactDimensionPx || p.HeightPx < 0 || p.HeightPx > MaxArtifactDimensionPx {
+		return fmt.Errorf("diagnostic_artifact width_px/height_px must be in [0, %d]", MaxArtifactDimensionPx)
+	}
+	return nil
 }
 
 func isFiniteNonNeg(v float64) bool {

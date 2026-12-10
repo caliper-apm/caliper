@@ -822,6 +822,37 @@ FROM caliper_remote_log_tasks WHERE task_id = $1`
 	return task, data, true, nil
 }
 
+func safeArtifactObjectKey(eventID string) (string, error) {
+	if len(eventID) < 8 || len(eventID) > 64 || strings.Contains(eventID, "..") {
+		return "", errors.New("invalid artifact event_id")
+	}
+	for _, r := range eventID {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+			return "", errors.New("invalid artifact event_id characters")
+		}
+	}
+	return "artifacts/" + eventID + ".bin", nil
+}
+
+func (s *Store) SaveDiagnosticArtifactBlob(ctx context.Context, eventID, contentType string, content []byte) (string, error) {
+	objKey, err := safeArtifactObjectKey(eventID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.objectStore().PutObject(ctx, objKey, content, contentType); err != nil {
+		return "", fmt.Errorf("object store put artifact: %w", err)
+	}
+	return "obj://" + objKey, nil
+}
+
+func (s *Store) GetDiagnosticArtifactBlob(ctx context.Context, eventID string) ([]byte, bool, error) {
+	objKey, err := safeArtifactObjectKey(eventID)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.objectStore().GetObject(ctx, objKey)
+}
+
 func (s *Store) scanRemoteLogTasks(ctx context.Context, query string, args ...any) ([]storage.RemoteLogTask, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

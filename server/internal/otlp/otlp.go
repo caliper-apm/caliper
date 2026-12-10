@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ type SpanStatus struct {
 type Span struct {
 	TraceID           string      `json:"traceId"`
 	SpanID            string      `json:"spanId"`
+	ParentSpanID      string      `json:"parentSpanId,omitempty"`
 	Name              string      `json:"name"`
 	Kind              int         `json:"kind,omitempty"` // 1=INTERNAL, 2=SERVER, 3=CLIENT
 	StartTimeUnixNano string      `json:"startTimeUnixNano"`
@@ -444,6 +446,108 @@ func ExportNetworkSamplesAsOTLPTraces(appID string, samples []storage.NetworkTra
 		})
 	}
 	return ExportTraceServiceRequest{ResourceSpans: rs}
+}
+
+// ExportSpansAsOTLPTraces renders generic Caliper parent/child SpanRecords as standard
+// OTLP/HTTP JSON spans (including parentSpanId, sanitized attributes, and checkpoints as span events).
+func ExportSpansAsOTLPTraces(appID string, spans []storage.SpanRecord) ExportTraceServiceRequest {
+	type resKey struct {
+		appID      string
+		platform   string
+		appVersion string
+	}
+	grouped := make(map[resKey][]Span)
+	order := make([]resKey, 0)
+	for _, s := range spans {
+		if s.TraceID == "" || s.SpanID == "" {
+			continue
+		}
+		rk := resKey{
+			appID:      nonEmpty(s.AppID, nonEmpty(appID, "caliper.mobile")),
+			platform:   nonEmpty(s.Platform, "mobile"),
+			appVersion: nonEmpty(s.AppVersion, "unknown"),
+		}
+		if _, ok := grouped[rk]; !ok {
+			order = append(order, rk)
+		}
+		startNS := s.StartTimeMS * 1_000_000
+		endNS := startNS + int64(s.DurationMS*1_000_000)
+		if endNS < startNS {
+			endNS = startNS
+		}
+		strVal := func(v string) AnyValue { cp := v; return AnyValue{StringValue: &cp} }
+		attrs := make([]KeyValue, 0, len(s.Attributes)+3)
+		if s.Scene != "" {
+			attrs = append(attrs, KeyValue{Key: "caliper.scene", Value: strVal(s.Scene)})
+		}
+		if s.SessionID != "" {
+			attrs = append(attrs, KeyValue{Key: "caliper.session_id", Value: strVal(s.SessionID)})
+		}
+		if s.Adapter != "" {
+			attrs = append(attrs, KeyValue{Key: "caliper.adapter", Value: strVal(s.Adapter)})
+		}
+		if len(s.Attributes) > 0 {
+			keys := make([]string, 0, len(s.Attributes))
+			for k := range s.Attributes {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				attrs = append(attrs, KeyValue{Key: k, Value: strVal(s.Attributes[k])})
+			}
+		}
+		events := make([]SpanEvent, 0, len(s.Checkpoints))
+		for _, cp := range s.Checkpoints {
+			evNS := startNS + int64(cp.OffsetMS*1_000_000)
+			events = append(events, SpanEvent{
+				TimeUnixNano: strconv.FormatInt(evNS, 10),
+				Name:         cp.Name,
+			})
+		}
+		statusCode := 1 // OK
+		if s.Status == "error" || s.Status == "cancelled" {
+			statusCode = 2 // ERROR
+		}
+		grouped[rk] = append(grouped[rk], Span{
+			TraceID:           s.TraceID,
+			SpanID:            s.SpanID,
+			ParentSpanID:      s.ParentSpanID,
+			Name:              s.Name,
+			Kind:              1, // SPAN_KIND_INTERNAL
+			StartTimeUnixNano: strconv.FormatInt(startNS, 10),
+			EndTimeUnixNano:   strconv.FormatInt(endNS, 10),
+			Attributes:        attrs,
+			Events:            events,
+			Status:            &SpanStatus{Code: statusCode},
+		})
+	}
+
+	rs := make([]ResourceSpans, 0, len(order))
+	for _, rk := range order {
+		svc := rk.appID
+		osName := rk.platform
+		ver := rk.appVersion
+		rs = append(rs, ResourceSpans{
+			Resource: Resource{
+				Attributes: []KeyValue{
+					{Key: "service.name", Value: AnyValue{StringValue: &svc}},
+					{Key: "os.name", Value: AnyValue{StringValue: &osName}},
+					{Key: "service.version", Value: AnyValue{StringValue: &ver}},
+				},
+			},
+			ScopeSpans: []ScopeSpans{{Spans: grouped[rk]}},
+		})
+	}
+	return ExportTraceServiceRequest{ResourceSpans: rs}
+}
+
+// MergeOTLPTraces combines multiple ExportTraceServiceRequest payloads cleanly.
+func MergeOTLPTraces(reqs ...ExportTraceServiceRequest) ExportTraceServiceRequest {
+	out := make([]ResourceSpans, 0)
+	for _, req := range reqs {
+		out = append(out, req.ResourceSpans...)
+	}
+	return ExportTraceServiceRequest{ResourceSpans: out}
 }
 
 func normalizeW3CHex(raw string, wantLen int) string {

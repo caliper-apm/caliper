@@ -23,6 +23,7 @@ public struct CaliperIOSAgentOptions: Sendable {
     public var watchdogThresholdMS: Int
     public var watchdogPollIntervalMS: Int
     public var stateDirectoryURL: URL?
+    public var enableCrashDiagnosticArtifacts: Bool
 
     public init(
         enableNativeCrash: Bool = true,
@@ -38,7 +39,8 @@ public struct CaliperIOSAgentOptions: Sendable {
         diskQuotaBudgetMiB: Double = 500.0,
         watchdogThresholdMS: Int = 3000,
         watchdogPollIntervalMS: Int = 1000,
-        stateDirectoryURL: URL? = nil
+        stateDirectoryURL: URL? = nil,
+        enableCrashDiagnosticArtifacts: Bool = false
     ) {
         self.enableNativeCrash = enableNativeCrash
         self.enableFOOMDetector = enableFOOMDetector
@@ -54,6 +56,7 @@ public struct CaliperIOSAgentOptions: Sendable {
         self.watchdogThresholdMS = watchdogThresholdMS
         self.watchdogPollIntervalMS = watchdogPollIntervalMS
         self.stateDirectoryURL = stateDirectoryURL
+        self.enableCrashDiagnosticArtifacts = enableCrashDiagnosticArtifacts
     }
 }
 
@@ -91,6 +94,10 @@ public final class CaliperIOSAgent: @unchecked Sendable {
     private var _fluencyAccumulator = FluencyWindowAccumulator()
     private var _fluencyWindowStartMS: Double = 0
     private var _fluencyWindowScene: String = "startup"
+    private var _fluencyMonitorEnabled: Bool = false
+    private var _launchTracker = CaliperLaunchTracker()
+    private var _uiRetainedWhileBackgrounded: Bool = true
+    private var _enableCrashDiagnosticArtifacts: Bool = false
     #if canImport(UIKit) && os(iOS)
     private var _displayLinkSampler: CaliperDisplayLinkSampler?
     #endif
@@ -118,6 +125,76 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared.lock.lock()
         defer { shared.lock.unlock() }
         return shared._lastFOOMClass
+    }
+
+    /// Returns the active lowercase UUIDv4 session identifier, or `nil` if the agent is not installed.
+    public static func currentSessionID() -> String? {
+        client()?.currentSessionID()
+    }
+
+    /// Appends a PII-scrubbed, normalized breadcrumb to the active client's bounded 200-item ring buffer.
+    public static func addBreadcrumb(category: String, message: String) {
+        client()?.addBreadcrumb(category: category, message: message)
+    }
+
+    /// Starts a `screen_load` measurement (`start -> first frame -> optional reportFullyDrawn`, 30 s timeout).
+    @discardableResult
+    public static func startScreenLoad(
+        _ screenName: String,
+        waitForFullDisplay: Bool = false
+    ) -> CaliperScreenLoadHandle? {
+        client()?.startScreenLoad(screenName, waitForFullDisplay: waitForFullDisplay)
+    }
+
+    /// Marks the first rendered frame (TTID) for `screenName` (or the most recently started screen load).
+    @discardableResult
+    public static func markScreenFirstFrame(_ screenName: String? = nil) -> ScreenLoadPayload? {
+        client()?.markScreenFirstFrame(screenName)
+    }
+
+    /// Reports full display completion (TTFD) for `screenName` (never imputed automatically).
+    @discardableResult
+    public static func reportFullyDrawn(_ screenName: String? = nil) -> ScreenLoadPayload? {
+        client()?.reportFullyDrawn(screenName)
+    }
+
+    /// Aborts an in-flight `screen_load` before first frame (or finalizes TTID-only if first frame already drew).
+    @discardableResult
+    public static func abortScreenLoad(_ screenName: String? = nil) -> ScreenLoadPayload? {
+        client()?.abortScreenLoad(screenName)
+    }
+
+    /// Starts a bounded generic parent/child span that enqueues `kind = "span"` upon `end(status:)`.
+    public static func startSpan(
+        name: String,
+        parent: CaliperSpan? = nil,
+        attributes: [String: String] = [:],
+        scene: String? = nil
+    ) -> CaliperSpan? {
+        client()?.startSpan(name: name, parent: parent, attributes: attributes, scene: scene)
+    }
+
+    /// Lifecycle hook invoked automatically on iOS `didEnterBackgroundNotification` (also callable manually/in tests).
+    public static func markDidEnterBackground(atMonoMS: Int64? = nil, flush: Bool = false) {
+        shared.handleDidEnterBackgroundInternal(atMonoMS: atMonoMS, flush: flush)
+    }
+
+    /// Marks that the UI scene was discarded while backgrounded so the next foreground classifies as `warm`.
+    public static func markSceneDisconnected() {
+        shared.lock.lock()
+        shared._uiRetainedWhileBackgrounded = false
+        shared.lock.unlock()
+    }
+
+    /// Lifecycle hook invoked automatically on iOS `willEnterForegroundNotification` (rotates session if inactive >= 30 m
+    /// and arms warm/hot startup timing).
+    public static func markWillEnterForeground(uiRetained: Bool? = nil, atMonoMS: Int64? = nil) {
+        shared.handleWillEnterForegroundInternal(uiRetained: uiRetained, atMonoMS: atMonoMS)
+    }
+
+    /// Completes any pending warm/hot foreground resume and emits a non-cold `startup` event.
+    public static func markForegroundFrameRendered(atMonoMS: Int64? = nil) {
+        shared.handleForegroundFrameRenderedInternal(atMonoMS: atMonoMS)
     }
 
     public static func setScene(_ scene: String) {
@@ -178,6 +255,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             rt = nil
         }
         let firstFrame = max(0.0, total - nativeInit - (rt ?? 0.0))
+        shared._launchTracker.markInitialForegroundCompleted()
 
         client.enqueue(
             kind: "startup",
@@ -187,6 +265,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 runtimeInitMS: rt,
                 firstFrameMS: firstFrame,
                 coldStart: true,
+                launchType: CaliperLaunchType.cold.rawValue,
                 startAnchor: "process_main",
                 endAnchor: "first_content_frame",
                 result: "success"
@@ -204,6 +283,32 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._ringLog.append(level: level, tag: tag, message: message)
     }
 
+    /// Opt-in post-crash/ANR capture helper recording a Zero-PII masked layout snapshot
+    /// (`caliper.layout_snapshot.v1`) and masked wireframe PNG (`image/png`) for a trigger event.
+    ///
+    /// Fail-closed: returns `(nil, nil)` unless installed with `enableCrashDiagnosticArtifacts == true`
+    /// AND (when `requirePolicyEnabled == true`) the active remote policy enables `"diagnostic_artifact"`.
+    @discardableResult
+    public static func captureMaskedArtifactForTrigger(
+        triggerEventID: String,
+        triggerKind: String,
+        rootNode: CaliperLayoutNode? = nil,
+        viewportWidth: Int = 390,
+        viewportHeight: Int = 844,
+        scene: String? = nil,
+        requirePolicyEnabled: Bool = true
+    ) -> (layoutEventID: String?, screenshotEventID: String?) {
+        shared.captureMaskedArtifactForTriggerInternal(
+            triggerEventID: triggerEventID,
+            triggerKind: triggerKind,
+            rootNode: rootNode,
+            viewportWidth: viewportWidth,
+            viewportHeight: viewportHeight,
+            scene: scene,
+            requirePolicyEnabled: requirePolicyEnabled
+        )
+    }
+
     /// Cleanly tears down handlers and observers (primarily for unit tests).
     public static func resetForTesting() {
         shared.lock.lock()
@@ -219,6 +324,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         #endif
         shared._watchdog?.stop()
         shared._crashReporter?.uninstall()
+        let oldClient = shared._client
         shared._watchdog = nil
         shared._crashReporter = nil
         shared._foomDetector = nil
@@ -236,12 +342,91 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._fluencyAccumulator = FluencyWindowAccumulator()
         shared._fluencyWindowStartMS = 0
         shared._fluencyWindowScene = "startup"
+        shared._fluencyMonitorEnabled = false
+        shared._launchTracker.reset()
+        shared._uiRetainedWhileBackgrounded = true
+        shared._enableCrashDiagnosticArtifacts = false
         shared.lock.unlock()
+        oldClient?.cancelPendingScreenLoads()
         #if canImport(UIKit) && os(iOS)
         if let dl {
             DispatchQueue.main.async { dl.stop() }
         }
         #endif
+    }
+
+    private func handleDidEnterBackgroundInternal(atMonoMS: Int64?, flush: Bool) {
+        flushFluencyWindowInternal(nextScene: nil)
+
+        lock.lock()
+        guard installed, let client = _client else {
+            lock.unlock()
+            return
+        }
+        _inForeground = false
+        _uiRetainedWhileBackgrounded = true
+        let scene = _currentScene
+        let foom = _foomDetector
+        #if canImport(UIKit) && os(iOS)
+        let sampler = _displayLinkSampler
+        #endif
+        lock.unlock()
+
+        #if canImport(UIKit) && os(iOS)
+        sampler?.stop()
+        #endif
+
+        if let abortedPayload = _launchTracker.onBackground(atMS: atMonoMS) {
+            client.enqueue(kind: "startup", payload: .startup(abortedPayload), scene: scene)
+        }
+        client.onBackground(atMS: atMonoMS)
+        client.addBreadcrumb(category: "lifecycle", message: "app:background")
+        foom?.markBackground()
+        if flush {
+            Task { _ = try? await client.flush() }
+        }
+    }
+
+    private func handleWillEnterForegroundInternal(uiRetained: Bool?, atMonoMS: Int64?) {
+        lock.lock()
+        guard installed, let client = _client else {
+            lock.unlock()
+            return
+        }
+        _inForeground = true
+        if _fluencyMonitorEnabled {
+            _fluencyWindowStartMS = Date().timeIntervalSince1970 * 1000.0
+        }
+        let retained = uiRetained ?? _uiRetainedWhileBackgrounded
+        _uiRetainedWhileBackgrounded = true
+        let foom = _foomDetector
+        #if canImport(UIKit) && os(iOS)
+        let sampler = _displayLinkSampler
+        #endif
+        lock.unlock()
+
+        // Rotate session before recording foreground breadcrumbs or warm/hot startup events.
+        client.onForeground(atMS: atMonoMS)
+        client.addBreadcrumb(category: "lifecycle", message: "app:foreground")
+        _ = _launchTracker.onWillEnterForeground(uiRetained: retained, atMS: atMonoMS)
+        #if canImport(UIKit) && os(iOS)
+        sampler?.start()
+        #endif
+        foom?.markForeground()
+    }
+
+    private func handleForegroundFrameRenderedInternal(atMonoMS: Int64?) {
+        lock.lock()
+        guard installed, let client = _client else {
+            lock.unlock()
+            return
+        }
+        let scene = _currentScene
+        lock.unlock()
+
+        if let payload = _launchTracker.completeForegroundLaunch(atMS: atMonoMS) {
+            client.enqueue(kind: "startup", payload: .startup(payload), scene: scene)
+        }
     }
 
     private func flushFluencyWindowInternal(nextScene: String?) {
@@ -347,12 +532,32 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         )
         let client = CaliperClient(config: effectiveConfig)
         _client = client
+        _enableCrashDiagnosticArtifacts = options.enableCrashDiagnosticArtifacts
 
         // 1. Native C/Mach + Signal Crash Reporter (always runs before FOOM check!)
         var priorCrashCount = 0
         if options.enableNativeCrash {
             let reporter = CaliperNativeCrashReporter(directoryURL: stateDir.appendingPathComponent("crashes"))
-            priorCrashCount = reporter.install(client: client, enableMachHandler: true, scene: "startup")
+            priorCrashCount = reporter.install(
+                client: client,
+                enableMachHandler: true,
+                scene: "startup",
+                onNSException: { [weak self] triggerEventID in
+                    guard let self else { return }
+                    let captured = self.captureMaskedArtifactForTriggerInternal(
+                        triggerEventID: triggerEventID,
+                        triggerKind: "crash",
+                        rootNode: nil,
+                        viewportWidth: 390,
+                        viewportHeight: 844,
+                        scene: nil,
+                        requirePolicyEnabled: true
+                    )
+                    if captured.layoutEventID != nil || captured.screenshotEventID != nil {
+                        client.spoolPendingEventsForCrash()
+                    }
+                }
+            )
             _crashReporter = reporter
         }
 
@@ -375,7 +580,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             let wd = CaliperMainThreadWatchdog(
                 thresholdMS: options.watchdogThresholdMS,
                 pollIntervalMS: options.watchdogPollIntervalMS,
-                onHangFrames: { durMS, frames in
+                onHangFrames: { [weak self] durMS, frames in
                     let top = frames.first(where: { $0.inApp == true }) ?? frames.first
                     let fp: String
                     if let top {
@@ -383,6 +588,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                     } else {
                         fp = "ios-watchdog-\(durMS / 500 * 500)"
                     }
+                    let triggerEventID = UUID().uuidString.lowercased()
                     client.enqueue(
                         kind: "anr",
                         payload: .stability(StabilityPayload(
@@ -391,10 +597,36 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                             fatal: false,
                             exceptionType: "WatchdogHang",
                             threadName: "main",
-                            frames: Array(frames.prefix(32))
+                            frames: Array(frames.prefix(32)),
+                            breadcrumbs: client.attachedBreadcrumbs()
                         )),
-                        bypassSampling: true
+                        bypassSampling: true,
+                        eventID: triggerEventID
                     )
+                    guard let self else { return }
+                    self.lock.lock()
+                    let shouldCapture = self.installed && self._enableCrashDiagnosticArtifacts
+                    let activeScene = self._currentScene
+                    self.lock.unlock()
+                    if shouldCapture && client.isCollectorEnabled("diagnostic_artifact") {
+                        // Watchdog fires off-main-thread while the main thread is hung:
+                        // NEVER block waiting on DispatchQueue.main; record lightweight fallback geometry.
+                        let fallback = CaliperDiagnosticArtifactBuilder.fallbackRootNode(
+                            scene: activeScene,
+                            viewportWidth: 390,
+                            viewportHeight: 844
+                        )
+                        _ = CaliperDiagnosticArtifactBuilder.recordLayoutAndWireframe(
+                            client: client,
+                            triggerEventID: triggerEventID,
+                            triggerKind: "anr",
+                            screen: activeScene,
+                            viewportWidth: 390,
+                            viewportHeight: 844,
+                            root: fallback,
+                            requirePolicyEnabled: true
+                        )
+                    }
                 }
             )
             wd.start()
@@ -433,12 +665,16 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         _fluencyAccumulator = FluencyWindowAccumulator()
         _fluencyWindowScene = "startup"
         _fluencyWindowStartMS = 0
+        _fluencyMonitorEnabled = false
         _lastCPUMS = CaliperSystemMetrics.processCPUMilliseconds()
         _lastResourceWallMS = nowMS
+        _launchTracker.reset()
+        _uiRetainedWhileBackgrounded = true
 
         // 6. iOS Lifecycle Notifications + CADisplayLink Fluency + Safe Opt-In UIViewController Swizzle
         #if canImport(UIKit) && os(iOS)
         if options.enableFluencyMonitor {
+            _fluencyMonitorEnabled = true
             _fluencyWindowStartMS = nowMS
             let sampler = CaliperDisplayLinkSampler { [weak self] durMS, targetMS in
                 guard let self else { return }
@@ -453,34 +689,34 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         let fgObs = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.lock.lock()
-            self._inForeground = true
-            self._fluencyWindowStartMS = Date().timeIntervalSince1970 * 1000.0
-            let sampler = self._displayLinkSampler
-            self.lock.unlock()
-            sampler?.start()
-            self._foomDetector?.markForeground()
+            self?.handleWillEnterForegroundInternal(uiRetained: nil, atMonoMS: nil)
+        }
+        let activeObs = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.handleForegroundFrameRenderedInternal(atMonoMS: nil)
+            }
         }
         let bgObs = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
+            self?.handleDidEnterBackgroundInternal(atMonoMS: nil, flush: true)
+        }
+        let sceneDiscObs = NotificationCenter.default.addObserver(
+            forName: UIScene.didDisconnectNotification, object: nil, queue: .main
+        ) { [weak self] _ in
             guard let self else { return }
-            self.flushFluencyWindowInternal(nextScene: nil)
             self.lock.lock()
-            self._inForeground = false
-            let sampler = self._displayLinkSampler
+            self._uiRetainedWhileBackgrounded = false
             self.lock.unlock()
-            sampler?.stop()
-            self._foomDetector?.markBackground()
-            Task { try? await client.flush() }
         }
         let termObs = NotificationCenter.default.addObserver(
             forName: UIApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?._foomDetector?.markCleanTerminate()
         }
-        observers.append(contentsOf: [fgObs, bgObs, termObs])
+        observers.append(contentsOf: [fgObs, activeObs, bgObs, sceneDiscObs, termObs])
 
         if options.autoInstrumentViewControllers {
             UIViewController.caliperInstallAutoSceneTracking()
@@ -537,6 +773,74 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         lock.unlock()
         _ringLog.append(level: "INFO", tag: "CaliperIOSAgent", message: "installed sdk=\(config.resource.sdkVersion)")
         return client
+    }
+
+    private func captureMaskedArtifactForTriggerInternal(
+        triggerEventID: String,
+        triggerKind: String,
+        rootNode: CaliperLayoutNode?,
+        viewportWidth: Int,
+        viewportHeight: Int,
+        scene: String?,
+        requirePolicyEnabled: Bool
+    ) -> (layoutEventID: String?, screenshotEventID: String?) {
+        lock.lock()
+        let isInstalled = installed
+        let optIn = _enableCrashDiagnosticArtifacts
+        let client = _client
+        let activeScene = scene ?? _currentScene
+        lock.unlock()
+
+        guard isInstalled, optIn, let client else {
+            return (nil, nil)
+        }
+        if requirePolicyEnabled && !client.isCollectorEnabled("diagnostic_artifact") {
+            return (nil, nil)
+        }
+
+        let effectiveRoot: CaliperLayoutNode
+        let effectiveWidth: Int
+        let effectiveHeight: Int
+        if let explicitRoot = rootNode {
+            effectiveRoot = explicitRoot
+            effectiveWidth = viewportWidth
+            effectiveHeight = viewportHeight
+        } else {
+            #if canImport(UIKit) && os(iOS)
+            if let snap = CaliperUIKitArtifactCapturer.captureCurrentWindowSnapshot(maxMainThreadWaitMS: 0) {
+                effectiveRoot = snap.root
+                effectiveWidth = snap.viewportWidth
+                effectiveHeight = snap.viewportHeight
+            } else {
+                effectiveRoot = CaliperDiagnosticArtifactBuilder.fallbackRootNode(
+                    scene: activeScene,
+                    viewportWidth: viewportWidth,
+                    viewportHeight: viewportHeight
+                )
+                effectiveWidth = viewportWidth
+                effectiveHeight = viewportHeight
+            }
+            #else
+            effectiveRoot = CaliperDiagnosticArtifactBuilder.fallbackRootNode(
+                scene: activeScene,
+                viewportWidth: viewportWidth,
+                viewportHeight: viewportHeight
+            )
+            effectiveWidth = viewportWidth
+            effectiveHeight = viewportHeight
+            #endif
+        }
+
+        return CaliperDiagnosticArtifactBuilder.recordLayoutAndWireframe(
+            client: client,
+            triggerEventID: triggerEventID,
+            triggerKind: triggerKind,
+            screen: activeScene,
+            viewportWidth: effectiveWidth,
+            viewportHeight: effectiveHeight,
+            root: effectiveRoot,
+            requirePolicyEnabled: requirePolicyEnabled
+        )
     }
 }
 
@@ -597,7 +901,8 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
             let isCollectorCall = collectorHost != nil &&
                 reqURL?.host?.lowercased() == collectorHost &&
                 reqPort == collectorPort &&
-                (reqURL?.path.hasPrefix("/v1/ingest") ?? false)
+                ((reqURL?.path.hasPrefix("/v1/ingest") ?? false) ||
+                 (reqURL?.path.hasPrefix("/v1/diagnostics/artifacts") ?? false))
 
             if !isCollectorCall {
                 let op = CaliperWebViewProbe.normalizeURL(reqURL?.path.isEmpty == false ? (reqURL?.path ?? "/") : "/")
@@ -648,6 +953,21 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
     private func deltaMS(_ start: Date?, _ end: Date?) -> Double? {
         guard let s = start, let e = end else { return nil }
         return max(0, e.timeIntervalSince(s) * 1000.0)
+    }
+}
+
+public extension URLRequest {
+    /// Returns a copy of this `URLRequest` with W3C `traceparent` injected if the URL host matches
+    /// either `targets` or the installed `CaliperIOSAgent`'s configured `tracePropagationTargets`.
+    func withCaliperTraceparent(targets: [String]? = nil, sampled: Bool = true) -> URLRequest {
+        let cfg = CaliperIOSAgent.client()?.configuration
+        let effectiveTargets = targets ?? cfg?.tracePropagationTargets ?? []
+        return CaliperTraceContext.inject(
+            into: self,
+            targets: effectiveTargets,
+            collectorEndpointURL: cfg?.endpointURL,
+            sampled: sampled
+        ).0
     }
 }
 

@@ -24,18 +24,36 @@ data class CaliperTraceContext(
         private val HEX = "0123456789abcdef".toCharArray()
         private val rng = SecureRandom()
 
-        fun newRoot(sampled: Boolean = true): CaliperTraceContext {
+        fun generateTraceId(): String {
             var traceId: String
             do {
                 traceId = randomHex(16)
             } while (traceId == ZERO_TRACE_ID)
+            return traceId
+        }
 
+        fun generateSpanId(excluding: String? = null): String {
             var spanId: String
             do {
                 spanId = randomHex(8)
-            } while (spanId == ZERO_SPAN_ID)
+            } while (spanId == ZERO_SPAN_ID || (excluding != null && spanId == excluding))
+            return spanId
+        }
 
-            return CaliperTraceContext(traceId = traceId, spanId = spanId, sampled = sampled)
+        fun newRoot(sampled: Boolean = true): CaliperTraceContext {
+            return CaliperTraceContext(
+                traceId = generateTraceId(),
+                spanId = generateSpanId(),
+                sampled = sampled,
+            )
+        }
+
+        fun newChild(parent: CaliperTraceContext): CaliperTraceContext {
+            return CaliperTraceContext(
+                traceId = parent.traceId,
+                spanId = generateSpanId(excluding = parent.spanId),
+                sampled = parent.sampled,
+            )
         }
 
         fun parseTraceparent(raw: String?): CaliperTraceContext? {

@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -46,14 +47,19 @@ data class TelemetryEvent(
     val windowId: String? = null,
     val policyId: String? = null,
     val sampleRatePPM: Long? = null,
-    val payloadJson: String
+    val payloadJson: String,
+    val sessionId: String? = null,
 )
 
 /**
  * Thread-safe, off-main-thread, fail-closed Pure-Kotlin Native Android APM runtime.
  * Zero React Native dependencies; optional RN adapters call setScene / enqueueRaw / addBreadcrumb.
  */
-class CaliperClient(private val config: CaliperConfig) {
+class CaliperClient @JvmOverloads constructor(
+    private val config: CaliperConfig,
+    private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val wallClockMs: () -> Long = { System.currentTimeMillis() },
+) {
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "caliper-apm-worker").apply {
             isDaemon = true
@@ -63,70 +69,320 @@ class CaliperClient(private val config: CaliperConfig) {
 
     private val lock = Any()
     private var currentScene: String = "startup"
-    private val breadcrumbs = BreadcrumbRingBuffer(32)
+    private val breadcrumbs = BreadcrumbRingBuffer(BreadcrumbRingBuffer.DEFAULT_CAPACITY)
+    private val sessionManager = CaliperSessionManager(monotonicClockMs = monotonicClockMs)
+    private val screenLoadTracker = CaliperScreenLoadTracker(
+        client = this,
+        monotonicClockMs = monotonicClockMs,
+    )
     private val queue = ArrayDeque<TelemetryEvent>(config.maxQueueSize.coerceIn(1, 200))
     private var lease: PolicyLease? = null
     private var quota = SlidingQuota(86_400_000L, 50)
     private var consecutiveFailures = 0
     private var circuitTripped = false
     private val diskSpool: CaliperDiskQueue? = config.spoolDir?.let { CaliperDiskQueue(it) }
+    private val artifactSpool: CaliperArtifactSpool? =
+        config.spoolDir?.let { CaliperArtifactSpool(File(it, "artifacts"), MAX_PENDING_ARTIFACTS) }
+    private val pendingArtifacts = ArrayDeque<CaliperArtifactSpool.PendingArtifact>(MAX_PENDING_ARTIFACTS)
 
     fun getConfig(): CaliperConfig = config
     fun currentSceneName(): String = synchronized(lock) { currentScene }
+    fun currentSessionId(): String = sessionManager.currentSessionId()
+    fun sessionManager(): CaliperSessionManager = sessionManager
+
+    @JvmOverloads
+    fun onProcessStart(nowMonotonicMs: Long = monotonicClockMs()): String =
+        sessionManager.onProcessStart(nowMonotonicMs)
+
+    @JvmOverloads
+    fun onBackground(nowMonotonicMs: Long = monotonicClockMs()): String =
+        sessionManager.onBackground(nowMonotonicMs)
+
+    @JvmOverloads
+    fun onForeground(nowMonotonicMs: Long = monotonicClockMs()): String =
+        sessionManager.onForeground(nowMonotonicMs)
 
     fun applyLease(nextLease: PolicyLease) = synchronized(lock) {
         lease = nextLease
         quota = SlidingQuota(86_400_000L, nextLease.maxEvents24h)
     }
 
-    fun setScene(scene: String) {
-        synchronized(lock) { currentScene = scene }
-        breadcrumbs.append(System.currentTimeMillis(), "navigation", "scene:$scene")
+    /** Returns `true` only when an active policy lease explicitly enables [collector]. */
+    fun isCollectorEnabled(collector: String): Boolean = synchronized(lock) {
+        val active = lease ?: return false
+        active.enabledCollectors.contains(collector)
     }
 
-    fun addBreadcrumb(category: String, message: String) {
-        breadcrumbs.append(System.currentTimeMillis(), category, message)
+    fun setScene(scene: String) {
+        synchronized(lock) { currentScene = scene }
+        breadcrumbs.append(wallClockMs(), "navigation", CaliperDiagnosticRingLog.scrubPii("scene:$scene"))
+    }
+
+    @JvmOverloads
+    fun addBreadcrumb(
+        category: String,
+        message: String,
+        timestampMs: Long = wallClockMs(),
+    ) {
+        breadcrumbs.append(timestampMs, category, CaliperDiagnosticRingLog.scrubPii(message))
     }
 
     fun breadcrumbsSnapshot(): List<BreadcrumbRingBuffer.Crumb> = breadcrumbs.snapshot()
 
+    @JvmOverloads
+    fun breadcrumbsForAttachment(
+        extra: List<BreadcrumbRingBuffer.Crumb> = emptyList(),
+        maxBytes: Int = BreadcrumbRingBuffer.MAX_ATTACH_BYTES,
+    ): List<BreadcrumbRingBuffer.Crumb> {
+        val base = breadcrumbs.snapshot()
+        val combined = if (extra.isEmpty()) {
+            base
+        } else {
+            val merged = ArrayList<BreadcrumbRingBuffer.Crumb>(base.size + extra.size)
+            merged.addAll(base)
+            for (c in extra) {
+                merged.add(BreadcrumbRingBuffer.normalize(c.timestampMs, c.category, c.message))
+            }
+            merged
+        }
+        return BreadcrumbRingBuffer.selectForAttachment(combined, maxBytes)
+    }
+
+    @JvmOverloads
+    fun breadcrumbsJsonForAttachment(
+        extra: List<BreadcrumbRingBuffer.Crumb> = emptyList(),
+        maxBytes: Int = BreadcrumbRingBuffer.MAX_ATTACH_BYTES,
+    ): String? {
+        val selected = breadcrumbsForAttachment(extra, maxBytes)
+        if (selected.isEmpty()) return null
+        return BreadcrumbRingBuffer.encodeJsonArray(selected)
+    }
+
+    fun setScreenLoadTimeoutScheduler(scheduler: ((delayMs: Long, task: Runnable) -> (() -> Unit))?) {
+        screenLoadTracker.setTimeoutScheduler(scheduler)
+    }
+
+    @JvmOverloads
+    fun startScreenLoad(
+        screenName: String,
+        expectFullDisplay: Boolean = false,
+    ): CaliperScreenLoadTrace = screenLoadTracker.startScreen(screenName, expectFullDisplay)
+
+    fun activeScreenLoad(screenName: String): CaliperScreenLoadTrace? =
+        screenLoadTracker.activeTrace(screenName)
+
+    fun markScreenFirstFrame(screenName: String): Boolean =
+        screenLoadTracker.markFirstFrame(screenName)
+
+    @JvmOverloads
+    fun reportScreenFullyDrawn(screenName: String = currentSceneName()): Boolean =
+        screenLoadTracker.reportFullyDrawn(screenName)
+
+    fun abortScreenLoad(screenName: String): Boolean =
+        screenLoadTracker.abortScreen(screenName)
+
+    @JvmOverloads
+    fun checkScreenLoadTimeouts(nowMonotonicMs: Long = monotonicClockMs()): Int =
+        screenLoadTracker.checkTimeouts(nowMonotonicMs)
+
+    @JvmOverloads
+    fun startSpan(
+        name: String,
+        parent: CaliperSpan? = null,
+        scene: String? = null,
+    ): CaliperSpan {
+        val traceId = parent?.traceId ?: CaliperTraceContext.generateTraceId()
+        val parentSpanId = parent?.spanId
+        val spanId = CaliperTraceContext.generateSpanId(excluding = parentSpanId)
+        val resolvedScene = (scene ?: parent?.scene)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { CaliperJson.truncateUtf8(it, 64) }
+        return CaliperSpan(
+            client = this,
+            rawName = name,
+            traceId = traceId,
+            spanId = spanId,
+            parentSpanId = parentSpanId,
+            startTimeMs = wallClockMs().coerceAtLeast(1L),
+            startMonotonicMs = monotonicClockMs(),
+            scene = resolvedScene,
+            monotonicClockMs = monotonicClockMs,
+        )
+    }
+
+    @JvmOverloads
     fun enqueue(
         kind: String,
         payloadJson: String,
         scene: String? = null,
         windowId: String? = null,
-        occurredAtMs: Long = System.currentTimeMillis(),
-        bypassSampling: Boolean = false
-    ): Boolean = synchronized(lock) {
-        if (circuitTripped) return false
+        occurredAtMs: Long = wallClockMs(),
+        bypassSampling: Boolean = false,
+        eventId: String? = null,
+    ): Boolean = enqueueWithEventId(
+        kind = kind,
+        payloadJson = payloadJson,
+        scene = scene,
+        windowId = windowId,
+        occurredAtMs = occurredAtMs,
+        bypassSampling = bypassSampling,
+        eventId = eventId,
+    ) != null
+
+    @JvmOverloads
+    fun enqueueWithEventId(
+        kind: String,
+        payloadJson: String,
+        scene: String? = null,
+        windowId: String? = null,
+        occurredAtMs: Long = wallClockMs(),
+        bypassSampling: Boolean = false,
+        eventId: String? = null,
+    ): String? = synchronized(lock) {
+        if (circuitTripped) return null
         var activePolicyId: String? = null
         var activeRatePPM: Long? = null
 
         if (!bypassSampling) {
-            val active = lease ?: return false
-            if (!active.isActive(occurredAtMs, config.installSeed)) return false
-            if (!quota.tryConsume(occurredAtMs)) return false
+            val active = lease ?: return null
+            if (!active.isActive(occurredAtMs, config.installSeed)) return null
+            if (!quota.tryConsume(occurredAtMs)) return null
             activePolicyId = active.policyId
             activeRatePPM = active.ratePPM
         }
 
+        val resolvedEventId = eventId?.trim()?.takeIf { it.isNotEmpty() } ?: UUID.randomUUID().toString()
         val maxCap = config.maxQueueSize.coerceIn(1, 200)
         while (queue.size >= maxCap) queue.removeFirst()
         queue.addLast(
             TelemetryEvent(
+                eventId = resolvedEventId,
                 kind = kind,
                 occurredAtMs = occurredAtMs,
                 scene = scene ?: currentScene,
                 windowId = windowId,
                 policyId = activePolicyId,
                 sampleRatePPM = activeRatePPM,
-                payloadJson = payloadJson
+                payloadJson = payloadJson,
+                sessionId = sessionManager.currentSessionId(),
             )
         )
-        true
+        resolvedEventId
+    }
+
+    /**
+     * Records a Zero-PII masked post-crash/ANR diagnostic artifact (`screenshot` or `layout_snapshot`).
+     * Enqueues a `diagnostic_artifact` metadata event (`masked: true`, `bypassSampling = true`) and
+     * stages the binary payload for 2-step upload on [flushBlocking].
+     *
+     * Returns the generated `artifactEventId` if accepted, or `null` if rejected by policy or validation.
+     */
+    @JvmOverloads
+    fun recordMaskedArtifact(
+        artifactType: String,
+        triggerEventId: String,
+        triggerKind: String,
+        contentType: String,
+        bytes: ByteArray,
+        widthPx: Int? = null,
+        heightPx: Int? = null,
+        scene: String? = null,
+        requirePolicyEnabled: Boolean = true,
+    ): String? {
+        val cleanType = artifactType.trim()
+        val cleanContentType = contentType.trim().lowercase()
+        val contentTypeValid = when (cleanType) {
+            "screenshot" -> cleanContentType == "image/png" ||
+                cleanContentType == "image/webp" ||
+                cleanContentType == "image/jpeg"
+            "layout_snapshot" -> cleanContentType == "application/json"
+            else -> false
+        }
+        if (!contentTypeValid) return null
+
+        val cleanTriggerKind = triggerKind.trim()
+        if (cleanTriggerKind != "crash" && cleanTriggerKind != "anr" && cleanTriggerKind != "abnormal_exit") {
+            return null
+        }
+
+        val cleanTriggerEventId = triggerEventId.trim()
+        if (cleanTriggerEventId.length !in 8..64) return null
+
+        if (bytes.isEmpty() || bytes.size > CaliperDiagnosticArtifactBuilder.MAX_ARTIFACT_BYTES) {
+            return null
+        }
+        if (widthPx != null && widthPx !in 0..CaliperDiagnosticArtifactBuilder.MAX_DIMENSION_PX) {
+            return null
+        }
+        if (heightPx != null && heightPx !in 0..CaliperDiagnosticArtifactBuilder.MAX_DIMENSION_PX) {
+            return null
+        }
+        if (requirePolicyEnabled && !isCollectorEnabled("diagnostic_artifact")) {
+            return null
+        }
+
+        val payloadCopy = bytes.copyOf()
+        val sha256 = CaliperDiagnosticArtifactBuilder.sha256Hex(payloadCopy)
+        val artifactEventId = UUID.randomUUID().toString()
+        val metadataJson = CaliperDiagnosticArtifactBuilder.buildMetadataPayloadJson(
+            artifactType = cleanType,
+            triggerEventId = cleanTriggerEventId,
+            triggerKind = cleanTriggerKind,
+            contentType = cleanContentType,
+            sizeBytes = payloadCopy.size.toLong(),
+            sha256 = sha256,
+            widthPx = widthPx,
+            heightPx = heightPx,
+        )
+
+        synchronized(lock) {
+            if (circuitTripped) return null
+            if (requirePolicyEnabled && lease?.enabledCollectors?.contains("diagnostic_artifact") != true) {
+                return null
+            }
+            val maxCap = config.maxQueueSize.coerceIn(1, 200)
+            while (queue.size >= maxCap) queue.removeFirst()
+            queue.addLast(
+                TelemetryEvent(
+                    eventId = artifactEventId,
+                    kind = "diagnostic_artifact",
+                    occurredAtMs = wallClockMs(),
+                    scene = scene ?: currentScene,
+                    windowId = null,
+                    policyId = lease?.policyId,
+                    sampleRatePPM = null,
+                    payloadJson = metadataJson,
+                    sessionId = sessionManager.currentSessionId(),
+                )
+            )
+            while (pendingArtifacts.size >= MAX_PENDING_ARTIFACTS) {
+                pendingArtifacts.removeFirst()
+            }
+            pendingArtifacts.addLast(
+                CaliperArtifactSpool.PendingArtifact(
+                    eventId = artifactEventId,
+                    contentType = cleanContentType,
+                    bytes = payloadCopy,
+                )
+            )
+            artifactSpool?.put(artifactEventId, cleanContentType, payloadCopy)
+        }
+        return artifactEventId
     }
 
     fun pendingCount(): Int = synchronized(lock) { queue.size }
+
+    fun pendingArtifactCount(): Int {
+        val ids = HashSet<String>()
+        artifactSpool?.listPending()?.forEach { ids.add(it.eventId) }
+        synchronized(lock) {
+            pendingArtifacts.forEach { ids.add(it.eventId) }
+        }
+        return ids.size
+    }
+
+    internal fun pendingEventsSnapshot(): List<TelemetryEvent> = synchronized(lock) { queue.toList() }
 
     fun flushAsync(onComplete: ((Int, Throwable?) -> Unit)? = null) {
         worker.submit {
@@ -145,20 +401,96 @@ class CaliperClient(private val config: CaliperConfig) {
         }
 
         val batch: List<TelemetryEvent> = synchronized(lock) {
-            if (circuitTripped || queue.isEmpty()) return sentCount
-            val copy = queue.toList()
-            queue.clear()
-            copy
+            if (circuitTripped) return sentCount
+            if (queue.isEmpty()) {
+                emptyList()
+            } else {
+                val copy = queue.toList()
+                queue.clear()
+                copy
+            }
         }
-        val bodyJson = encodeBatchJson(System.currentTimeMillis(), config.resource, batch)
+        if (batch.isNotEmpty()) {
+            val bodyJson = encodeBatchJson(wallClockMs(), config.resource, batch)
+            try {
+                postGzipJson(bodyJson)
+                synchronized(lock) { consecutiveFailures = 0 }
+                sentCount += batch.size
+            } catch (t: Throwable) {
+                diskSpool?.enqueue(bodyJson)
+                recordFailure()
+                throw t
+            }
+        }
+
+        // 2. Drain pending masked diagnostic artifact binaries after metadata batches succeed.
+        drainPendingArtifacts()
+        return sentCount
+    }
+
+    private fun drainPendingArtifacts() {
+        val isTripped = synchronized(lock) { circuitTripped }
+        if (isTripped) return
+        if (diskSpool != null && diskSpool.count() > 0) {
+            // Defer binary upload until all offline metadata batches are ingested first.
+            return
+        }
+
+        val unsentMetadataIds: Set<String>
+        val toUpload = LinkedHashMap<String, CaliperArtifactSpool.PendingArtifact>()
+        artifactSpool?.listPending()?.forEach { item ->
+            toUpload[item.eventId] = item
+        }
+        synchronized(lock) {
+            unsentMetadataIds = queue.mapNotNullTo(HashSet()) { ev ->
+                if (ev.kind == "diagnostic_artifact") ev.eventId else null
+            }
+            for (item in pendingArtifacts) {
+                toUpload.putIfAbsent(item.eventId, item)
+            }
+        }
+        if (toUpload.isEmpty()) return
+
+        for (artifact in toUpload.values) {
+            if (artifact.eventId in unsentMetadataIds) continue
+            val status = try {
+                postGzipArtifact(artifact)
+            } catch (_: Throwable) {
+                // Transient transport error: keep/spool for next flush and never break batch flush.
+                artifactSpool?.put(artifact.eventId, artifact.contentType, artifact.bytes)
+                break
+            }
+            if (status in 200..299 || status in 400..499) {
+                synchronized(lock) {
+                    pendingArtifacts.removeAll { it.eventId == artifact.eventId }
+                    artifactSpool?.remove(artifact.eventId)
+                }
+            } else {
+                // 5xx or unexpected response: keep/spool for retry on next flush.
+                artifactSpool?.put(artifact.eventId, artifact.contentType, artifact.bytes)
+                break
+            }
+        }
+    }
+
+    private fun postGzipArtifact(artifact: CaliperArtifactSpool.PendingArtifact): Int {
+        val compressed = gzip(artifact.bytes)
+        val encodedId = URLEncoder.encode(artifact.eventId, "UTF-8")
+        val url = "${config.endpointUrl.trimEnd('/')}/v1/diagnostics/artifacts/$encodedId/upload"
+        val conn = (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            doOutput = true
+            setRequestProperty("Content-Type", artifact.contentType)
+            setRequestProperty("Content-Encoding", "gzip")
+            config.apiKey?.takeIf { it.isNotEmpty() }?.let { setRequestProperty("X-Caliper-Key", it) }
+        }
         return try {
-            postGzipJson(bodyJson)
-            synchronized(lock) { consecutiveFailures = 0 }
-            sentCount + batch.size
-        } catch (t: Throwable) {
-            diskSpool?.enqueue(bodyJson)
-            recordFailure()
-            throw t
+            conn.outputStream.use { it.write(compressed) }
+            conn.responseCode
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -227,6 +559,8 @@ class CaliperClient(private val config: CaliperConfig) {
     }
 
     companion object {
+        private const val MAX_PENDING_ARTIFACTS = 8
+
         internal fun encodeBatchJson(sentAtMs: Long, r: ResourceIdentity, events: List<TelemetryEvent>): String {
             val sb = StringBuilder(256 + events.size * 180)
             sb.append("""{"schema_version":1,"sent_at_ms":$sentAtMs,"resource":{""")
@@ -245,6 +579,7 @@ class CaliperClient(private val config: CaliperConfig) {
                 sb.append("""{"event_id":${q(ev.eventId)},"kind":${q(ev.kind)},"occurred_at_ms":${ev.occurredAtMs},"contract_version":${ev.contractVersion}""")
                 ev.scene?.let { sb.append(""","scene":${q(it)}""") }
                 ev.windowId?.let { sb.append(""","window_id":${q(it)}""") }
+                ev.sessionId?.takeIf { it.isNotEmpty() }?.let { sb.append(""","session_id":${q(it)}""") }
                 ev.policyId?.let { sb.append(""","policy_id":${q(it)}""") }
                 ev.sampleRatePPM?.let { sb.append(""","sample_rate_ppm":$it""") }
                 sb.append(""","payload":${ev.payloadJson}}""")
@@ -253,23 +588,7 @@ class CaliperClient(private val config: CaliperConfig) {
             return sb.toString()
         }
 
-        private fun q(s: String): String {
-            val escaped = buildString(s.length + 2) {
-                append('"')
-                for (ch in s) {
-                    when (ch) {
-                        '"' -> append("\\\"")
-                        '\\' -> append("\\\\")
-                        '\n' -> append("\\n")
-                        '\r' -> append("\\r")
-                        '\t' -> append("\\t")
-                        else -> append(ch)
-                    }
-                }
-                append('"')
-            }
-            return escaped
-        }
+        private fun q(s: String): String = CaliperJson.quote(s)
 
         private fun gzip(raw: ByteArray): ByteArray {
             val out = ByteArrayOutputStream(raw.size)

@@ -22,6 +22,12 @@ export 'src/contract.dart'
         HistogramQuantile,
         PolicyLease,
         SlidingQuota;
+export 'src/diagnostic_artifact.dart'
+    show
+        CaliperDiagnosticArtifact,
+        CaliperDiagnosticArtifactBuilder,
+        CaliperLayoutNode,
+        CaliperPiiScrubber;
 export 'src/fluency_tracker.dart'
     show CaliperFluencyTracker, FlutterFrameSample;
 export 'src/http_overrides.dart'
@@ -38,5 +44,19 @@ export 'src/http_overrides.dart'
 export 'src/method_channel_bridge.dart'
     show CaliperPlatformBridge, MethodChannelCaliperBridge;
 export 'src/navigator_observer.dart' show CaliperNavigatorObserver;
+export 'src/session_context.dart'
+    show
+        BreadcrumbAttachSelection,
+        CaliperBreadcrumb,
+        CaliperBreadcrumbRing,
+        CaliperScreenLoadHandle,
+        CaliperSessionContext,
+        CaliperSpan,
+        LaunchTypeClassification,
+        ScreenLoadPayload,
+        SpanCheckpoint,
+        SpanPayload,
+        TimeoutCanceller,
+        TimeoutScheduler;
 export 'src/stack_trace_parser.dart'
     show DartParsedStackTrace, DartStackFrame, DartStackTraceParser;

@@ -82,7 +82,7 @@ export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [focusIssueFP, setFocusIssueFP] = useState<string | null>(null);
-  const [focusTraceTarget, setFocusTraceTarget] = useState<{ targetType: 'user_hash' | 'install_hash'; hash: string } | null>(null);
+  const [focusTraceTarget, setFocusTraceTarget] = useState<{ targetType: 'session_id' | 'user_hash' | 'install_hash'; hash: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -119,7 +119,7 @@ export function App() {
     setTab('stability');
   }
 
-  function traceUserSession(targetType: 'user_hash' | 'install_hash', hash: string) {
+  function traceUserSession(targetType: 'session_id' | 'user_hash' | 'install_hash', hash: string) {
     setFocusTraceTarget({ targetType, hash });
     setTab('diagnostics');
   }

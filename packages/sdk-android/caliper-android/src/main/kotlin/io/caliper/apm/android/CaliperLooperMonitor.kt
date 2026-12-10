@@ -3,6 +3,7 @@ package io.caliper.apm.android
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Printer
+import io.caliper.apm.BreadcrumbRingBuffer
 import io.caliper.apm.CaliperClient
 import io.caliper.apm.LooperDispatchTracker
 
@@ -19,12 +20,21 @@ class CaliperLooperMonitor(
         slowThresholdMs = slowThresholdMs,
         maxHistory = maxHistory,
         onSlowMessage = { slow, history ->
-            val crumbs = history.takeLast(8).joinToString(",") { rec ->
-                """{"timestamp_ms":${rec.endedAtMs},"category":"looper_history","message":"${esc("${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms")}"}"""
+            val nowWall = System.currentTimeMillis()
+            val nowMono = SystemClock.elapsedRealtime()
+            val extraCrumbs = history.takeLast(8).map { rec ->
+                val wallTs = (nowWall - (nowMono - rec.endedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
+                BreadcrumbRingBuffer.Crumb(
+                    timestampMs = wallTs,
+                    category = "looper_history",
+                    message = "${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms",
+                )
             }
+            val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs)
+            val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
             val title = "Slow Main-Thread Looper Message (${slow.durationMs}ms): ${slow.target} (${slow.callback}:${slow.what})"
             val fp = "android-looper-slow-${slow.target}-${slow.what}"
-            val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(title)}","fatal":false,"exception_type":"LOOPER_SLOW_DISPATCH","thread_name":"main","frames":[{"symbol":"${esc("${slow.target}.${slow.callback}")}","in_app":true}],"breadcrumbs":[$crumbs]}"""
+            val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(title)}","fatal":false,"exception_type":"LOOPER_SLOW_DISPATCH","thread_name":"main","frames":[{"symbol":"${esc("${slow.target}.${slow.callback}")}","in_app":true}]$crumbsPart}"""
             client.enqueue(kind = "anr", payloadJson = payload, bypassSampling = true)
         },
     )

@@ -25,18 +25,27 @@ public struct CaliperTraceContext: Equatable, Sendable {
         "00-\(traceID)-\(spanID)-\(sampled ? "01" : "00")"
     }
 
-    public static func newRoot(sampled: Bool = true) -> CaliperTraceContext {
+    /// Generates a cryptographically random, non-zero 32-char lowercase hex W3C trace ID.
+    public static func newTraceID() -> String {
         var traceID = ""
         repeat {
             traceID = randomHex(byteCount: 16)
         } while traceID == zeroTraceID
+        return traceID
+    }
 
+    /// Generates a cryptographically random, non-zero 16-char lowercase hex W3C span ID,
+    /// optionally guaranteed distinct from `excluding` (e.g. a parent span ID).
+    public static func newSpanID(excluding: String? = nil) -> String {
         var spanID = ""
         repeat {
             spanID = randomHex(byteCount: 8)
-        } while spanID == zeroSpanID
+        } while spanID == zeroSpanID || (excluding != nil && spanID == excluding)
+        return spanID
+    }
 
-        return CaliperTraceContext(traceID: traceID, spanID: spanID, sampled: sampled)
+    public static func newRoot(sampled: Bool = true) -> CaliperTraceContext {
+        CaliperTraceContext(traceID: newTraceID(), spanID: newSpanID(), sampled: sampled)
     }
 
     public static func parse(traceparent raw: String?) -> CaliperTraceContext? {
@@ -141,20 +150,5 @@ public struct CaliperTraceContext: Equatable, Sendable {
             if !ok { return false }
         }
         return true
-    }
-}
-
-public extension URLRequest {
-    /// Returns a copy of this `URLRequest` with W3C `traceparent` injected if the URL host matches
-    /// either `targets` or the installed `CaliperIOSAgent`'s configured `tracePropagationTargets`.
-    func withCaliperTraceparent(targets: [String]? = nil, sampled: Bool = true) -> URLRequest {
-        let cfg = CaliperIOSAgent.client()?.configuration
-        let effectiveTargets = targets ?? cfg?.tracePropagationTargets ?? []
-        return CaliperTraceContext.inject(
-            into: self,
-            targets: effectiveTargets,
-            collectorEndpointURL: cfg?.endpointURL,
-            sampled: sampled
-        ).0
     }
 }

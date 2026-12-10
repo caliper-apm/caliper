@@ -6,6 +6,8 @@ import type {
   CPUProfileRecord,
   CustomJourneyReport,
   DailyTrendPoint,
+  DiagnosticArtifactBlob,
+  DiagnosticArtifactRecord,
   DimensionSlice,
   DimensionsResponse,
   FlamegraphReport,
@@ -27,10 +29,13 @@ import type {
   RemoteLogTask,
   ResourceSceneReport,
   SamplingPolicy,
+  ScreenLoadReport,
   SessionLookupResponse,
   SourceHealthReport,
+  SpanRecord,
   StartupReport,
   SymbolRecord,
+  TraceSummary,
 } from './types.ts';
 
 interface DemoSlice {
@@ -43,6 +48,8 @@ interface DemoSlice {
   networkSamples: { samples: NetworkTransportSample[] };
   networkSamplesIssues: { samples: NetworkTransportSample[] };
   customJourneys: { journeys: CustomJourneyReport[] };
+  screenLoads?: { screens: ScreenLoadReport[] };
+  traces?: { traces: TraceSummary[] };
   issues: { issues: IssueSummary[] };
   sourceHealth: SourceHealthReport;
   cpuProfiles: { profiles: CPUProfileRecord[] };
@@ -72,8 +79,13 @@ interface DemoPlatformData {
   compares: Record<string, DemoCompareBundle>;
   issueDetails: Record<string, IssueSummary>;
   flamegraphs: Record<string, FlamegraphReport>;
+  traceSpans?: Record<string, { trace_id: string; spans: SpanRecord[] }>;
+  otlpTraces?: Record<string, Record<string, unknown>>;
+  artifactsByTrigger?: Record<string, DiagnosticArtifactRecord[]>;
+  artifactBlobs?: Record<string, { contentType: string; base64: string }>;
   sessionsByUser: Record<string, SessionLookupResponse>;
   sessionsByInstall: Record<string, SessionLookupResponse>;
+  sessionsById?: Record<string, SessionLookupResponse>;
 }
 
 export interface DemoSnapshot {
@@ -281,6 +293,24 @@ export const demoApi = {
     return pickSlice(snap.platforms[f.platform], f).customJourneys;
   },
 
+  screenLoads: async (f: GlobalFilters): Promise<{ screens: ScreenLoadReport[] }> => {
+    const snap = await loadSnapshot();
+    return pickSlice(snap.platforms[f.platform], f).screenLoads ?? { screens: [] };
+  },
+
+  traces: async (f: GlobalFilters, limit = 50): Promise<{ traces: TraceSummary[] }> => {
+    const snap = await loadSnapshot();
+    const list = pickSlice(snap.platforms[f.platform], f).traces?.traces ?? [];
+    return { traces: list.slice(0, limit) };
+  },
+
+  traceSpans: async (traceId: string, f: GlobalFilters, limit = 500): Promise<{ trace_id: string; spans: SpanRecord[] }> => {
+    const snap = await loadSnapshot();
+    const p = snap.platforms[f.platform];
+    const hit = p.traceSpans?.[traceId];
+    return { trace_id: traceId, spans: (hit?.spans ?? []).slice(0, limit) };
+  },
+
   issues: async (f: GlobalFilters): Promise<{ issues: IssueSummary[] }> => {
     const snap = await loadSnapshot();
     const sl = pickSlice(snap.platforms[f.platform], f);
@@ -359,11 +389,30 @@ export const demoApi = {
   },
 
   lookupSession: async (
-    params: { installHash?: string; userHash?: string; reason: string; platform?: Platform },
+    params: { sessionId?: string; installHash?: string; userHash?: string; reason: string; platform?: Platform },
     _apiKey?: string,
   ): Promise<SessionLookupResponse> => {
     const snap = await loadSnapshot();
     const p = snap.platforms[params.platform || 'android'];
+    if (params.sessionId) {
+      const exactSession = p.sessionsById?.[params.sessionId];
+      if (exactSession) {
+        recordAudit('session_lookup', 'session_id', params.sessionId, params.reason, exactSession.events.length);
+        return { ...exactSession, reason: params.reason, actor: 'demo-visitor' };
+      }
+      const all = [...Object.values(p.sessionsByUser), ...Object.values(p.sessionsByInstall)]
+        .flatMap(s => s.events)
+        .filter(ev => !ev.session_id || ev.session_id === params.sessionId);
+      const dedup = Array.from(new Map(all.map(e => [e.event_id, e])).values());
+      recordAudit('session_lookup', 'session_id', params.sessionId, params.reason, dedup.length);
+      return {
+        target_type: 'session_id',
+        target_hash: params.sessionId,
+        reason: params.reason,
+        actor: 'demo-visitor',
+        events: dedup,
+      };
+    }
     const isInstall = Boolean(params.installHash && !params.userHash);
     const hash = (isInstall ? params.installHash : params.userHash) || '0000111122223333';
     const map = isInstall ? p.sessionsByInstall : p.sessionsByUser;
@@ -376,6 +425,59 @@ export const demoApi = {
       reason: params.reason,
       actor: 'demo-visitor',
       events,
+    };
+  },
+
+  sessionTimeline: async (
+    sessionId: string,
+    params: { reason: string; platform?: Platform; appId?: string; limit?: number },
+    _apiKey?: string,
+  ): Promise<SessionLookupResponse> =>
+    demoApi.lookupSession({ sessionId, reason: params.reason, platform: params.platform }),
+
+  diagnosticArtifacts: async (
+    f: GlobalFilters,
+    triggerEventId?: string,
+  ): Promise<{ artifacts: DiagnosticArtifactRecord[] }> => {
+    const snap = await loadSnapshot();
+    const byTrigger = snap.platforms[f.platform].artifactsByTrigger ?? {};
+    if (triggerEventId) {
+      return { artifacts: byTrigger[triggerEventId] ?? [] };
+    }
+    return { artifacts: Object.values(byTrigger).flat() };
+  },
+
+  diagnosticArtifactBlob: async (
+    eventId: string,
+    reason: string,
+    _apiKey?: string,
+  ): Promise<DiagnosticArtifactBlob> => {
+    recordAudit('artifact_view', 'diagnostic_artifact', eventId, reason, 1);
+    const snap = await loadSnapshot();
+    for (const p of Object.values(snap.platforms)) {
+      const saved = p.artifactBlobs?.[eventId];
+      if (saved) {
+        const binStr = atob(saved.base64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i += 1) bytes[i] = binStr.charCodeAt(i);
+        const blob = new Blob([bytes], { type: saved.contentType });
+        if (saved.contentType.includes('json') || saved.contentType.startsWith('text/')) {
+          return { contentType: saved.contentType, blob, text: new TextDecoder().decode(bytes) };
+        }
+        return { contentType: saved.contentType, blob };
+      }
+    }
+    const body = JSON.stringify({
+      schema: 'caliper.layout_snapshot.v1',
+      masked: true,
+      pii_mode: 'zero_text_zero_image',
+      screen: 'demo_screen',
+      root: { class: 'DemoRootView', id: 'root_container', bounds: [0, 0, 1080, 2400], masked: true, children: [] },
+    });
+    return {
+      contentType: 'application/json',
+      blob: new Blob([body], { type: 'application/json' }),
+      text: body,
     };
   },
 
@@ -488,6 +590,13 @@ export const demoApi = {
   otlpExport: async (f: GlobalFilters): Promise<Record<string, unknown>> => {
     const snap = await loadSnapshot();
     return pickSlice(snap.platforms[f.platform], f).otlpExport;
+  },
+
+  otlpExportTraces: async (f: GlobalFilters, traceId?: string, _limit = 100): Promise<Record<string, unknown>> => {
+    const snap = await loadSnapshot();
+    const map = snap.platforms[f.platform].otlpTraces ?? {};
+    if (traceId && map[traceId]) return map[traceId];
+    return Object.values(map)[0] ?? { resourceSpans: [] };
   },
 
   alertRules: async (platform: Platform): Promise<{ rules: AlertRule[] }> => {

@@ -68,6 +68,14 @@ public final class CaliperReactNativeBridge: NSObject {
             if let p = try? decoder.decode(CustomScenePayload.self, from: data) {
                 target.enqueue(kind: kind, payload: .customScene(p), scene: effectiveScene, windowID: windowId)
             }
+        case "screen_load":
+            if let p = try? decoder.decode(ScreenLoadPayload.self, from: data) {
+                target.enqueue(kind: kind, payload: .screenLoad(p), scene: effectiveScene, windowID: windowId)
+            }
+        case "span":
+            if let p = try? decoder.decode(SpanPayload.self, from: data) {
+                target.enqueue(kind: kind, payload: .span(p), scene: effectiveScene, windowID: windowId)
+            }
         default:
             break
         }

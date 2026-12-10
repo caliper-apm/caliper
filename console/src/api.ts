@@ -7,6 +7,8 @@ import type {
   CPUProfileRecord,
   CustomJourneyReport,
   DailyTrendPoint,
+  DiagnosticArtifactBlob,
+  DiagnosticArtifactRecord,
   DimensionSlice,
   DimensionsResponse,
   FlamegraphReport,
@@ -28,10 +30,13 @@ import type {
   RemoteLogTask,
   ResourceSceneReport,
   SamplingPolicy,
+  ScreenLoadReport,
   SessionLookupResponse,
   SourceHealthReport,
+  SpanRecord,
   StartupReport,
   SymbolRecord,
+  TraceSummary,
 } from './types.ts';
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -174,6 +179,17 @@ const liveApi = {
   customJourneys: (f: GlobalFilters) =>
     requestJson<{ journeys: CustomJourneyReport[] }>(`/v1/analytics/journeys${filterQuery(f)}`),
 
+  screenLoads: (f: GlobalFilters) =>
+    requestJson<{ screens: ScreenLoadReport[] }>(`/v1/analytics/screen-loads${filterQuery(f)}`),
+
+  traces: (f: GlobalFilters, limit = 50) =>
+    requestJson<{ traces: TraceSummary[] }>(`/v1/analytics/traces${filterQuery(f, { limit: String(limit) })}`),
+
+  traceSpans: (traceId: string, f: GlobalFilters, limit = 500) =>
+    requestJson<{ trace_id: string; spans: SpanRecord[] }>(
+      `/v1/analytics/traces/${encodeURIComponent(traceId)}${filterQuery(f, { limit: String(limit) })}`,
+    ),
+
   issues: (f: GlobalFilters) =>
     requestJson<{ issues: IssueSummary[] }>(`/v1/stability/issues${filterQuery(f)}`),
 
@@ -207,9 +223,10 @@ const liveApi = {
       body: JSON.stringify(policy),
     }),
 
-  lookupSession: (params: { installHash?: string; userHash?: string; reason: string; platform?: Platform }, apiKey?: string) =>
+  lookupSession: (params: { sessionId?: string; installHash?: string; userHash?: string; reason: string; platform?: Platform }, apiKey?: string) =>
     requestJson<SessionLookupResponse>(
       `/v1/sessions/lookup${query({
+        session_id: params.sessionId,
         install_hash: params.installHash,
         user_hash: params.userHash,
         reason: params.reason,
@@ -217,6 +234,44 @@ const liveApi = {
       })}`,
       { headers: apiKey ? { 'X-Caliper-Key': apiKey } : undefined },
     ),
+
+  sessionTimeline: (
+    sessionId: string,
+    params: { reason: string; platform?: Platform; appId?: string; limit?: number },
+    apiKey?: string,
+  ) =>
+    requestJson<SessionLookupResponse>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/timeline${query({
+        reason: params.reason,
+        platform: params.platform,
+        app_id: params.appId,
+        limit: params.limit ? String(params.limit) : undefined,
+      })}`,
+      { headers: apiKey ? { 'X-Caliper-Key': apiKey } : undefined },
+    ),
+
+  diagnosticArtifacts: (f: GlobalFilters, triggerEventId?: string) =>
+    requestJson<{ artifacts: DiagnosticArtifactRecord[] }>(
+      `/v1/diagnostics/artifacts${filterQuery(f, {
+        trigger_event_id: triggerEventId || undefined,
+      })}`,
+    ),
+
+  diagnosticArtifactBlob: async (eventId: string, reason: string, apiKey?: string): Promise<DiagnosticArtifactBlob> => {
+    const resp = await fetch(`/v1/diagnostics/artifacts/${encodeURIComponent(eventId)}/content${query({ reason })}`, {
+      headers: apiKey ? { 'X-Caliper-Key': apiKey } : undefined,
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(`HTTP ${resp.status}: ${errText || resp.statusText}`);
+    }
+    const contentType = resp.headers.get('content-type') || 'application/octet-stream';
+    const blob = await resp.blob();
+    if (contentType.includes('json') || contentType.startsWith('text/')) {
+      return { contentType, blob, text: await blob.text() };
+    }
+    return { contentType, blob };
+  },
 
   auditLogs: (apiKey?: string) =>
     requestJson<{ audit_logs: AuditLogEntry[] }>('/v1/audit/logs?limit=50', {
@@ -274,6 +329,11 @@ const liveApi = {
 
   otlpExport: (f: GlobalFilters) =>
     requestJson<Record<string, unknown>>(`/v1/otlp/export${filterQuery(f)}`),
+
+  otlpExportTraces: (f: GlobalFilters, traceId?: string, limit = 100) =>
+    requestJson<Record<string, unknown>>(
+      `/v1/otlp/export/traces${filterQuery(f, { trace_id: traceId || undefined, limit: String(limit) })}`,
+    ),
 
   alertRules: (platform: Platform) =>
     requestJson<{ rules: AlertRule[] }>(`/v1/alerts/rules${query({ platform })}`),

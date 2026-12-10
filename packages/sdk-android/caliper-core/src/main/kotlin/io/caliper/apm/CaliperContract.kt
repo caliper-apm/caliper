@@ -142,18 +142,224 @@ data class PolicyLease(
     }
 }
 
-/** Bounded pre-fault breadcrumb ring buffer. */
-class BreadcrumbRingBuffer(private val capacity: Int = 32) {
+/**
+ * UTF-8 and Go `encoding/json`-compatible JSON string utilities shared across Caliper SDK modules.
+ *
+ * Escaping rules mirror `spec/session-context-contract.md`:
+ * - `"`, `\`, `\b`, `\f`, `\n`, `\r`, `\t` -> 2 bytes
+ * - other control chars `< 0x20`, `<`, `>`, `&`, U+2028, U+2029 -> 6 bytes (`\uXXXX`)
+ * - all other valid Unicode code points -> raw UTF-8 byte length (1..4 bytes)
+ */
+object CaliperJson {
+    private val HEX = "0123456789abcdef".toCharArray()
+
+    /** Truncates [input] to at most [maxBytes] UTF-8 bytes without splitting any Unicode code point. */
+    fun truncateUtf8(input: String, maxBytes: Int): String {
+        if (maxBytes <= 0 || input.isEmpty()) return ""
+        var bytes = 0
+        var i = 0
+        val len = input.length
+        while (i < len) {
+            val cp = Character.codePointAt(input, i)
+            val charCount = Character.charCount(cp)
+            val effectiveCp = if (cp in 0xD800..0xDFFF) 0xFFFD else cp
+            val cpBytes = utf8ByteLength(effectiveCp)
+            if (bytes + cpBytes > maxBytes) {
+                break
+            }
+            bytes += cpBytes
+            i += charCount
+        }
+        return if (i == len) input else input.substring(0, i)
+    }
+
+    /** Exact UTF-8 byte length of [input] once escaped for a JSON string literal (excluding outer quotes). */
+    fun escapedContentUtf8Bytes(input: String): Int {
+        var total = 0
+        var i = 0
+        val len = input.length
+        while (i < len) {
+            val cp = Character.codePointAt(input, i)
+            val charCount = Character.charCount(cp)
+            total += when {
+                cp == '"'.code || cp == '\\'.code ||
+                    cp == '\b'.code || cp == '\u000C'.code ||
+                    cp == '\n'.code || cp == '\r'.code || cp == '\t'.code -> 2
+                cp < 0x20 || cp == '<'.code || cp == '>'.code || cp == '&'.code ||
+                    cp == 0x2028 || cp == 0x2029 -> 6
+                cp in 0xD800..0xDFFF -> 3 // replaced with U+FFFD
+                else -> utf8ByteLength(cp)
+            }
+            i += charCount
+        }
+        return total
+    }
+
+    /** Encodes [input] as a quoted JSON string literal matching [escapedContentUtf8Bytes] byte-for-byte. */
+    fun quote(input: String): String {
+        val sb = StringBuilder(input.length + 2)
+        sb.append('"')
+        var i = 0
+        val len = input.length
+        while (i < len) {
+            val cp = Character.codePointAt(input, i)
+            val charCount = Character.charCount(cp)
+            when {
+                cp == '"'.code -> sb.append("\\\"")
+                cp == '\\'.code -> sb.append("\\\\")
+                cp == '\b'.code -> sb.append("\\b")
+                cp == '\u000C'.code -> sb.append("\\f")
+                cp == '\n'.code -> sb.append("\\n")
+                cp == '\r'.code -> sb.append("\\r")
+                cp == '\t'.code -> sb.append("\\t")
+                cp < 0x20 || cp == '<'.code || cp == '>'.code || cp == '&'.code ||
+                    cp == 0x2028 || cp == 0x2029 -> appendUnicodeEscape(sb, cp)
+                cp in 0xD800..0xDFFF -> sb.append('\uFFFD')
+                charCount == 2 -> {
+                    sb.append(input[i])
+                    sb.append(input[i + 1])
+                }
+                else -> sb.append(cp.toChar())
+            }
+            i += charCount
+        }
+        sb.append('"')
+        return sb.toString()
+    }
+
+    private fun appendUnicodeEscape(sb: StringBuilder, codeUnit: Int) {
+        sb.append("\\u")
+        sb.append(HEX[(codeUnit ushr 12) and 0xF])
+        sb.append(HEX[(codeUnit ushr 8) and 0xF])
+        sb.append(HEX[(codeUnit ushr 4) and 0xF])
+        sb.append(HEX[codeUnit and 0xF])
+    }
+
+    internal fun utf8ByteLength(codePoint: Int): Int = when {
+        codePoint <= 0x7F -> 1
+        codePoint <= 0x7FF -> 2
+        codePoint <= 0xFFFF -> 3
+        else -> 4
+    }
+}
+
+/**
+ * Bounded pre-fault breadcrumb ring buffer (v1.12 M2 session context contract).
+ *
+ * Enforces capacity 200 (drop-oldest), code-point-safe UTF-8 normalization (category <= 32 bytes,
+ * empty -> "custom"; message <= 256 bytes), and exact Go `encoding/json` 32 KiB attachment budgeting.
+ */
+class BreadcrumbRingBuffer(private val capacity: Int = DEFAULT_CAPACITY) {
     data class Crumb(val timestampMs: Long, val category: String, val message: String)
+
     private val items = ArrayDeque<Crumb>(capacity.coerceAtLeast(1))
 
     @Synchronized
     fun append(timestampMs: Long, category: String, message: String) {
         val cap = capacity.coerceAtLeast(1)
+        val normalized = normalize(timestampMs, category, message)
         while (items.size >= cap) items.removeFirst()
-        items.addLast(Crumb(timestampMs, category, message))
+        items.addLast(normalized)
     }
 
     @Synchronized
     fun snapshot(): List<Crumb> = items.toList()
+
+    /**
+     * Selects the most recent crumbs in chronological order whose exact Go `encoding/json`
+     * array serialization fits within [maxBytes] (default 32 768).
+     */
+    @Synchronized
+    fun selectForAttachment(maxBytes: Int = MAX_ATTACH_BYTES): List<Crumb> =
+        selectForAttachment(items.toList(), maxBytes)
+
+    companion object {
+        const val DEFAULT_CAPACITY: Int = 200
+        const val MAX_CATEGORY_BYTES: Int = 32
+        const val MAX_MESSAGE_BYTES: Int = 256
+        const val MAX_ATTACH_BYTES: Int = 32_768
+        const val DEFAULT_CATEGORY: String = "custom"
+
+        // Exact UTF-8 bytes of `{"timestamp_ms":,"category":"","message":""}`
+        private const val CRUMB_FIXED_JSON_BYTES: Int = 44
+
+        fun normalize(timestampMs: Long, category: String, message: String): Crumb {
+            val safeTs = if (timestampMs > 0L) timestampMs else 1L
+            val normCategory = CaliperJson.truncateUtf8(category, MAX_CATEGORY_BYTES)
+                .ifEmpty { DEFAULT_CATEGORY }
+            val normMessage = CaliperJson.truncateUtf8(message, MAX_MESSAGE_BYTES)
+            return Crumb(
+                timestampMs = safeTs,
+                category = normCategory,
+                message = normMessage,
+            )
+        }
+
+        fun estimatedCrumbJsonBytes(crumb: Crumb): Int {
+            val tsBytes = crumb.timestampMs.toString().length
+            val catBytes = CaliperJson.escapedContentUtf8Bytes(crumb.category)
+            val msgBytes = CaliperJson.escapedContentUtf8Bytes(crumb.message)
+            return CRUMB_FIXED_JSON_BYTES + tsBytes + catBytes + msgBytes
+        }
+
+        fun estimatedJsonArrayBytes(crumbs: List<Crumb>): Int {
+            if (crumbs.isEmpty()) return 2
+            var total = 2 // '[' and ']'
+            for (i in crumbs.indices) {
+                if (i > 0) total += 1 // ','
+                total += estimatedCrumbJsonBytes(crumbs[i])
+            }
+            return total
+        }
+
+        /**
+         * Keeps the most recent crumbs (at most [DEFAULT_CAPACITY]) in chronological order
+         * whose exact Go `encoding/json` array serialization is `<= maxBytes`.
+         */
+        fun selectForAttachment(
+            crumbs: List<Crumb>,
+            maxBytes: Int = MAX_ATTACH_BYTES,
+        ): List<Crumb> {
+            if (crumbs.isEmpty() || maxBytes < 2) return emptyList()
+            val bounded = if (crumbs.size > DEFAULT_CAPACITY) {
+                crumbs.subList(crumbs.size - DEFAULT_CAPACITY, crumbs.size)
+            } else {
+                crumbs
+            }
+            val keptReversed = ArrayList<Crumb>(bounded.size)
+            var usedBytes = 2 // '[' and ']'
+            for (i in bounded.lastIndex downTo 0) {
+                val norm = normalize(bounded[i].timestampMs, bounded[i].category, bounded[i].message)
+                val itemBytes = estimatedCrumbJsonBytes(norm)
+                val added = if (keptReversed.isEmpty()) itemBytes else itemBytes + 1
+                if (usedBytes + added > maxBytes) {
+                    break
+                }
+                usedBytes += added
+                keptReversed.add(norm)
+            }
+            keptReversed.reverse()
+            return keptReversed
+        }
+
+        /** Encodes [crumbs] as a JSON array matching [estimatedJsonArrayBytes] byte-for-byte. */
+        fun encodeJsonArray(crumbs: List<Crumb>): String {
+            if (crumbs.isEmpty()) return "[]"
+            val sb = StringBuilder(estimatedJsonArrayBytes(crumbs))
+            sb.append('[')
+            for (i in crumbs.indices) {
+                if (i > 0) sb.append(',')
+                val c = crumbs[i]
+                sb.append("{\"timestamp_ms\":")
+                sb.append(c.timestampMs)
+                sb.append(",\"category\":")
+                sb.append(CaliperJson.quote(c.category))
+                sb.append(",\"message\":")
+                sb.append(CaliperJson.quote(c.message))
+                sb.append('}')
+            }
+            sb.append(']')
+            return sb.toString()
+        }
+    }
 }

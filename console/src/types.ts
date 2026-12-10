@@ -284,6 +284,75 @@ export interface CustomJourneyReport {
   error_codes?: Record<string, number>;
 }
 
+export interface ScreenLoadReport {
+  screen_name: string;
+  total_count: number;
+  success_count: number;
+  aborted_count: number;
+  timeout_count: number;
+  success_rate_pct: number | null;
+  missing_reason?: string;
+  ttid_p50_ms: QuantileResult;
+  ttid_p90_ms: QuantileResult;
+  ttid_p95_ms: QuantileResult;
+  ttid_p99_ms: QuantileResult;
+  ttid_buckets?: HistogramBucket[];
+  ttfd_count: number;
+  ttfd_coverage_pct: number | null;
+  ttfd_p50_ms: QuantileResult;
+  ttfd_p90_ms: QuantileResult;
+  ttfd_p95_ms: QuantileResult;
+  ttfd_p99_ms: QuantileResult;
+}
+
+export interface SpanCheckpoint {
+  name: string;
+  offset_ms: number;
+}
+
+export interface SpanRecord {
+  event_id: string;
+  app_id: string;
+  platform: Platform;
+  env: string;
+  app_version: string;
+  build_number: string;
+  adapter?: string;
+  scene?: string;
+  session_id?: string;
+  trace_id: string;
+  span_id: string;
+  parent_span_id?: string;
+  name: string;
+  status: 'ok' | 'error' | 'cancelled' | string;
+  start_time_ms: number;
+  duration_ms: number;
+  attributes?: Record<string, string>;
+  checkpoints?: SpanCheckpoint[];
+}
+
+export interface TraceSummary {
+  trace_id: string;
+  root_name: string;
+  app_id: string;
+  platform: Platform;
+  env: string;
+  app_version: string;
+  adapter?: string;
+  scene?: string;
+  session_id?: string;
+  start_time_ms: number;
+  total_duration_ms: number;
+  span_count: number;
+  error_count: number;
+}
+
+export interface DiagnosticArtifactBlob {
+  contentType: string;
+  blob: Blob;
+  text?: string;
+}
+
 export interface StackFrame {
   module?: string;
   symbol: string;
@@ -316,6 +385,8 @@ export interface IssueSummary {
   release_breakdown?: Record<string, number>;
   sample_user_hash?: string;
   sample_install_hash?: string;
+  sample_session_id?: string;
+  sample_event_id?: string;
   status?: IssueStatus;
   assignee?: string;
   note?: string;
@@ -441,17 +512,40 @@ export interface SessionTimelineEvent {
   adapter?: string;
   install_hash: string;
   user_hash?: string;
+  session_id?: string;
   kind: string;
   scene?: string;
   summary: string;
+  breadcrumbs?: Breadcrumb[];
 }
 
 export interface SessionLookupResponse {
-  target_type: 'install_hash' | 'user_hash';
+  target_type: 'session_id' | 'install_hash' | 'user_hash';
   target_hash: string;
   reason: string;
   actor: string;
   events: SessionTimelineEvent[];
+}
+
+export interface DiagnosticArtifactRecord {
+  event_id: string;
+  occurred_at_ms: number;
+  app_id: string;
+  platform: Platform;
+  env: string;
+  app_version: string;
+  build_number: string;
+  session_id?: string;
+  artifact_type: 'screenshot' | 'layout_snapshot';
+  trigger_event_id: string;
+  trigger_kind: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  masked: boolean;
+  width_px?: number;
+  height_px?: number;
+  upload_status: string;
 }
 
 export interface AuditLogEntry {

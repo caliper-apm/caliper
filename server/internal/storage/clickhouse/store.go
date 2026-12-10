@@ -149,27 +149,36 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 			scene = "unknown"
 		}
 
-		// Always record compact timeline row for audited UID/install troubleshooting.
+		// Always record compact timeline row for audited UID/install/session troubleshooting.
+		breadcrumbsJSON := ""
+		if sp, ok := parsed.(protocol.StabilityPayload); ok && len(sp.Breadcrumbs) > 0 {
+			if raw, err := json.Marshal(sp.Breadcrumbs); err == nil {
+				breadcrumbsJSON = string(raw)
+			}
+		}
 		tableRows["caliper_session_timeline"] = append(tableRows["caliper_session_timeline"], map[string]any{
-			"event_id":       ev.EventID,
-			"ingested_at_ms": nowMS,
-			"occurred_at_ms": uint64(ev.OccurredAtMS),
-			"day_utc":        dayUTC,
-			"app_id":         batch.Resource.AppID,
-			"platform":       batch.Resource.Platform,
-			"env":            batch.Resource.Env,
-			"app_version":    batch.Resource.AppVersion,
-			"build_number":   batch.Resource.BuildNumber,
-			"adapter":        adapter,
-			"install_hash":   batch.Resource.InstallHash,
-			"user_hash":      batch.Resource.UserHash,
-			"kind":           ev.Kind,
-			"scene":          scene,
-			"summary":        storage.SummarizeEvent(ev.Kind, parsed),
+			"event_id":         ev.EventID,
+			"ingested_at_ms":   nowMS,
+			"occurred_at_ms":   uint64(ev.OccurredAtMS),
+			"day_utc":          dayUTC,
+			"app_id":           batch.Resource.AppID,
+			"platform":         batch.Resource.Platform,
+			"env":              batch.Resource.Env,
+			"app_version":      batch.Resource.AppVersion,
+			"build_number":     batch.Resource.BuildNumber,
+			"adapter":          adapter,
+			"install_hash":     batch.Resource.InstallHash,
+			"user_hash":        batch.Resource.UserHash,
+			"session_id":       ev.SessionID,
+			"kind":             ev.Kind,
+			"scene":            scene,
+			"summary":          storage.SummarizeEvent(ev.Kind, parsed),
+			"breadcrumbs_json": breadcrumbsJSON,
 		})
 
 		switch p := parsed.(type) {
 		case protocol.StartupPayload:
+			// Zero-Lie: warm/hot launches (launch_type) are never mixed into cold-start distributions.
 			if p.ColdStart {
 				var tot, nat, rt, ff contract.Histogram
 				totBin := contract.SketchBinAbsent
@@ -467,6 +476,7 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"os_version":       batch.Resource.OSVersion,
 				"install_hash":     batch.Resource.InstallHash,
 				"user_hash":        batch.Resource.UserHash,
+				"session_id":       ev.SessionID,
 				"fingerprint":      p.Fingerprint,
 				"kind":             ev.Kind,
 				"title":            p.Title,
@@ -517,6 +527,117 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"total_retained_kib":  p.TotalRetainedKiB,
 				"memory_limit_kib":    p.MemoryLimitKiB,
 				"dominators_json":     string(domJSON),
+			})
+
+		case protocol.ScreenLoadPayload:
+			var ttidH, ttfdH contract.Histogram
+			ttid, ttfd := 0.0, 0.0
+			ttidBin := contract.SketchBinAbsent
+			ttfdBin := contract.SketchBinAbsent
+			hasTTFD := uint8(0)
+			// Zero-Lie: TTID only from successful loads; TTFD only when reported (never imputed).
+			if p.Result == "success" {
+				if p.TTIDMS != nil {
+					ttid = *p.TTIDMS
+					ttidH[contract.DurationBucketIndex(ttid)] = 1
+					ttidBin = contract.DDSketchBinForValue(ttid, contract.DefaultSketchAlpha)
+				}
+				if p.TTFDMS != nil {
+					ttfd = *p.TTFDMS
+					ttfdH[contract.DurationBucketIndex(ttfd)] = 1
+					ttfdBin = contract.DDSketchBinForValue(ttfd, contract.DefaultSketchAlpha)
+					hasTTFD = 1
+				}
+			}
+			tableRows["caliper_screen_load_events"] = append(tableRows["caliper_screen_load_events"], map[string]any{
+				"event_id":        ev.EventID,
+				"ingested_at_ms":  nowMS,
+				"occurred_at_ms":  uint64(ev.OccurredAtMS),
+				"day_utc":         dayUTC,
+				"app_id":          batch.Resource.AppID,
+				"platform":        batch.Resource.Platform,
+				"env":             batch.Resource.Env,
+				"app_version":     batch.Resource.AppVersion,
+				"build_number":    batch.Resource.BuildNumber,
+				"adapter":         adapter,
+				"policy_id":       ev.PolicyID,
+				"scene":           scene,
+				"screen_name":     p.ScreenName,
+				"result":          p.Result,
+				"ttid_ms":         ttid,
+				"ttid_buckets":    ttidH[:],
+				"ttid_sketch_bin": ttidBin,
+				"has_ttfd":        hasTTFD,
+				"ttfd_ms":         ttfd,
+				"ttfd_buckets":    ttfdH[:],
+				"ttfd_sketch_bin": ttfdBin,
+			})
+
+		case protocol.SpanPayload:
+			attrs := p.Attributes
+			if attrs == nil {
+				attrs = map[string]string{}
+			}
+			attrsJSON, _ := json.Marshal(attrs)
+			cps := p.Checkpoints
+			if cps == nil {
+				cps = []protocol.SpanCheckpoint{}
+			}
+			cpsJSON, _ := json.Marshal(cps)
+			tableRows["caliper_spans"] = append(tableRows["caliper_spans"], map[string]any{
+				"event_id":         ev.EventID,
+				"ingested_at_ms":   nowMS,
+				"occurred_at_ms":   uint64(ev.OccurredAtMS),
+				"day_utc":          dayUTC,
+				"app_id":           batch.Resource.AppID,
+				"platform":         batch.Resource.Platform,
+				"env":              batch.Resource.Env,
+				"app_version":      batch.Resource.AppVersion,
+				"build_number":     batch.Resource.BuildNumber,
+				"adapter":          adapter,
+				"policy_id":        ev.PolicyID,
+				"scene":            scene,
+				"session_id":       ev.SessionID,
+				"trace_id":         p.TraceID,
+				"span_id":          p.SpanID,
+				"parent_span_id":   p.ParentSpanID,
+				"name":             p.Name,
+				"status":           p.Status,
+				"start_time_ms":    uint64(p.StartTimeMS),
+				"duration_ms":      p.DurationMS,
+				"attributes_json":  string(attrsJSON),
+				"checkpoints_json": string(cpsJSON),
+			})
+
+		case protocol.DiagnosticArtifactPayload:
+			masked := uint8(0)
+			if p.Masked {
+				masked = 1
+			}
+			tableRows["caliper_diagnostic_artifacts"] = append(tableRows["caliper_diagnostic_artifacts"], map[string]any{
+				"event_id":         ev.EventID,
+				"ingested_at_ms":   nowMS,
+				"occurred_at_ms":   uint64(ev.OccurredAtMS),
+				"day_utc":          dayUTC,
+				"app_id":           batch.Resource.AppID,
+				"platform":         batch.Resource.Platform,
+				"env":              batch.Resource.Env,
+				"app_version":      batch.Resource.AppVersion,
+				"build_number":     batch.Resource.BuildNumber,
+				"adapter":          adapter,
+				"policy_id":        ev.PolicyID,
+				"session_id":       ev.SessionID,
+				"install_hash":     batch.Resource.InstallHash,
+				"artifact_type":    p.ArtifactType,
+				"trigger_event_id": p.TriggerEventID,
+				"trigger_kind":     p.TriggerKind,
+				"content_type":     p.ContentType,
+				"size_bytes":       uint64(p.SizeBytes),
+				"sha256":           p.SHA256,
+				"masked":           masked,
+				"width_px":         uint32(p.WidthPx),
+				"height_px":        uint32(p.HeightPx),
+				"upload_status":    "metadata_only",
 			})
 		}
 
@@ -1029,7 +1150,9 @@ SELECT
     max(occurred_at_ms) AS last_seen_ms,
     groupUniqArray(concat(app_version, ' (', build_number, ')')) AS releases,
     argMax(frames_json, occurred_at_ms) AS frames_json,
-    argMax(breadcrumbs_json, occurred_at_ms) AS breadcrumbs_json
+    argMax(breadcrumbs_json, occurred_at_ms) AS breadcrumbs_json,
+    argMaxIf(session_id, occurred_at_ms, session_id != '') AS sample_session_id,
+    argMaxIf(event_id, occurred_at_ms, session_id != '') AS sample_event_id
 FROM %s.caliper_stability_events FINAL
 WHERE %s
 GROUP BY fingerprint
@@ -1056,7 +1179,9 @@ SELECT
     max(occurred_at_ms) AS last_seen_ms,
     groupUniqArray(concat(app_version, ' (', build_number, ')')) AS releases,
     argMax(frames_json, occurred_at_ms) AS frames_json,
-    argMax(breadcrumbs_json, occurred_at_ms) AS breadcrumbs_json
+    argMax(breadcrumbs_json, occurred_at_ms) AS breadcrumbs_json,
+    argMaxIf(session_id, occurred_at_ms, session_id != '') AS sample_session_id,
+    argMaxIf(event_id, occurred_at_ms, session_id != '') AS sample_event_id
 FROM %s.caliper_stability_events FINAL
 WHERE %s
 GROUP BY fingerprint
@@ -1088,6 +1213,8 @@ func (s *Store) decodeIssueRows(ctx context.Context, q string) ([]storage.IssueS
 		Releases         []string  `json:"releases"`
 		FramesJSON       string    `json:"frames_json"`
 		BreadcrumbsJSON  string    `json:"breadcrumbs_json"`
+		SampleSessionID  string    `json:"sample_session_id"`
+		SampleEventID    string    `json:"sample_event_id"`
 	}]
 	if err := s.queryJSON(ctx, q, &resp); err != nil {
 		return nil, err
@@ -1116,14 +1243,16 @@ func (s *Store) decodeIssueRows(ctx context.Context, q string) ([]storage.IssueS
 			Releases:         r.Releases,
 			SampleFrames:     frames,
 			SampleCrumbs:     crumbs,
+			SampleSessionID:  r.SampleSessionID,
+			SampleEventID:    r.SampleEventID,
 		})
 	}
 	return out, nil
 }
 
 func (s *Store) QuerySessionTimeline(ctx context.Context, f storage.SessionLookupFilter) ([]storage.SessionTimelineEvent, error) {
-	if f.InstallHash == "" && f.UserHash == "" {
-		return nil, errors.New("install_hash or user_hash is required")
+	if f.SessionID == "" && f.InstallHash == "" && f.UserHash == "" {
+		return nil, errors.New("session_id, install_hash or user_hash is required")
 	}
 	limit := f.Limit
 	if limit <= 0 || limit > 200 {
@@ -1136,6 +1265,9 @@ func (s *Store) QuerySessionTimeline(ctx context.Context, f storage.SessionLooku
 	if f.Platform != "" {
 		conds = append(conds, "platform = "+quoteSQLString(f.Platform))
 	}
+	if f.SessionID != "" {
+		conds = append(conds, "session_id = "+quoteSQLString(f.SessionID))
+	}
 	if f.InstallHash != "" {
 		conds = append(conds, "install_hash = "+quoteSQLString(f.InstallHash))
 	}
@@ -1145,7 +1277,7 @@ func (s *Store) QuerySessionTimeline(ctx context.Context, f storage.SessionLooku
 	q := fmt.Sprintf(`
 SELECT
     event_id, occurred_at_ms, app_id, platform, env, app_version, build_number,
-    adapter, install_hash, user_hash, kind, scene, summary
+    adapter, install_hash, user_hash, session_id, kind, scene, summary, breadcrumbs_json
 FROM %s.caliper_session_timeline FINAL
 WHERE %s
 ORDER BY occurred_at_ms DESC, event_id ASC
@@ -1153,25 +1285,33 @@ LIMIT %d
 FORMAT JSON`, s.database, strings.Join(conds, " AND "), limit)
 
 	var resp chJSONResp[struct {
-		EventID      string    `json:"event_id"`
-		OccurredAtMS flexInt64 `json:"occurred_at_ms"`
-		AppID        string    `json:"app_id"`
-		Platform     string    `json:"platform"`
-		Env          string    `json:"env"`
-		AppVersion   string    `json:"app_version"`
-		BuildNumber  string    `json:"build_number"`
-		Adapter      string    `json:"adapter"`
-		InstallHash  string    `json:"install_hash"`
-		UserHash     string    `json:"user_hash"`
-		Kind         string    `json:"kind"`
-		Scene        string    `json:"scene"`
-		Summary      string    `json:"summary"`
+		EventID         string    `json:"event_id"`
+		OccurredAtMS    flexInt64 `json:"occurred_at_ms"`
+		AppID           string    `json:"app_id"`
+		Platform        string    `json:"platform"`
+		Env             string    `json:"env"`
+		AppVersion      string    `json:"app_version"`
+		BuildNumber     string    `json:"build_number"`
+		Adapter         string    `json:"adapter"`
+		InstallHash     string    `json:"install_hash"`
+		UserHash        string    `json:"user_hash"`
+		SessionID       string    `json:"session_id"`
+		Kind            string    `json:"kind"`
+		Scene           string    `json:"scene"`
+		Summary         string    `json:"summary"`
+		BreadcrumbsJSON string    `json:"breadcrumbs_json"`
 	}]
 	if err := s.queryJSON(ctx, q, &resp); err != nil {
 		return nil, err
 	}
 	out := make([]storage.SessionTimelineEvent, 0, len(resp.Data))
 	for _, r := range resp.Data {
+		var crumbs []protocol.Breadcrumb
+		if r.BreadcrumbsJSON != "" {
+			if err := json.Unmarshal([]byte(r.BreadcrumbsJSON), &crumbs); err != nil {
+				crumbs = nil
+			}
+		}
 		out = append(out, storage.SessionTimelineEvent{
 			EventID:      r.EventID,
 			OccurredAtMS: int64(r.OccurredAtMS),
@@ -1183,9 +1323,11 @@ FORMAT JSON`, s.database, strings.Join(conds, " AND "), limit)
 			Adapter:      r.Adapter,
 			InstallHash:  r.InstallHash,
 			UserHash:     r.UserHash,
+			SessionID:    r.SessionID,
 			Kind:         r.Kind,
 			Scene:        r.Scene,
 			Summary:      r.Summary,
+			Breadcrumbs:  crumbs,
 		})
 	}
 	return out, nil

@@ -13,6 +13,8 @@ import type {
   ReleaseRecord,
   RemoteLogTask,
   SessionLookupResponse,
+  SpanRecord,
+  TraceSummary,
 } from '../types.ts';
 
 interface Props {
@@ -20,7 +22,7 @@ interface Props {
   releases: ReleaseRecord[];
   refreshTick: number;
   lang: Lang;
-  initialTarget?: { targetType: 'user_hash' | 'install_hash'; hash: string } | null;
+  initialTarget?: { targetType: 'session_id' | 'user_hash' | 'install_hash'; hash: string } | null;
   onClearInitialTarget?: () => void;
   onMutated: () => void;
 }
@@ -60,6 +62,59 @@ function barColor(runtime: 'native' | 'hermes' | 'dart', selfPct: number, depth:
   return depth % 2 === 0 ? '#165dff' : '#0fc6c2';
 }
 
+interface WaterfallItem {
+  span: SpanRecord;
+  depth: number;
+}
+
+function buildWaterfallTree(spans: SpanRecord[]): { items: WaterfallItem[]; traceStartMs: number; traceSpanMs: number } {
+  if (spans.length === 0) return { items: [], traceStartMs: 0, traceSpanMs: 1 };
+  const byId = new Map<string, SpanRecord>();
+  for (const s of spans) byId.set(s.span_id, s);
+
+  const childrenMap = new Map<string, SpanRecord[]>();
+  const roots: SpanRecord[] = [];
+  for (const s of spans) {
+    if (s.parent_span_id && byId.has(s.parent_span_id) && s.parent_span_id !== s.span_id) {
+      const list = childrenMap.get(s.parent_span_id) ?? [];
+      list.push(s);
+      childrenMap.set(s.parent_span_id, list);
+    } else {
+      roots.push(s);
+    }
+  }
+  const byStart = (a: SpanRecord, b: SpanRecord) =>
+    a.start_time_ms - b.start_time_ms || a.span_id.localeCompare(b.span_id);
+  roots.sort(byStart);
+  for (const list of childrenMap.values()) list.sort(byStart);
+
+  const items: WaterfallItem[] = [];
+  const visited = new Set<string>();
+  function walk(node: SpanRecord, depth: number) {
+    if (visited.has(node.span_id)) return;
+    visited.add(node.span_id);
+    items.push({ span: node, depth });
+    for (const ch of childrenMap.get(node.span_id) ?? []) {
+      walk(ch, depth + 1);
+    }
+  }
+  for (const r of roots) walk(r, 0);
+  for (const s of spans) {
+    if (!visited.has(s.span_id)) walk(s, 0);
+  }
+
+  let minStart = Number.POSITIVE_INFINITY;
+  let maxEnd = Number.NEGATIVE_INFINITY;
+  for (const s of spans) {
+    if (s.start_time_ms < minStart) minStart = s.start_time_ms;
+    const end = s.start_time_ms + Math.max(s.duration_ms, 0.1);
+    if (end > maxEnd) maxEnd = end;
+  }
+  const traceStartMs = Number.isFinite(minStart) ? minStart : 0;
+  const traceSpanMs = Math.max(maxEnd - traceStartMs, 1);
+  return { items, traceStartMs, traceSpanMs };
+}
+
 export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialTarget, onClearInitialTarget, onMutated }: Props) {
   const [profiles, setProfiles] = useState<CPUProfileRecord[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState('');
@@ -67,10 +122,17 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
   const [zoomRoot, setZoomRoot] = useState<FlameNode | null>(null);
   const [hoveredNode, setHoveredNode] = useState<FlameNode | null>(null);
 
+  // Generic Span Waterfall Explorer (v1.12 M5)
+  const [traces, setTraces] = useState<TraceSummary[]>([]);
+  const [selectedTraceId, setSelectedTraceId] = useState('');
+  const [traceSpans, setTraceSpans] = useState<SpanRecord[]>([]);
+  const [selectedSpan, setSelectedSpan] = useState<SpanRecord | null>(null);
+  const [otlpTracePreview, setOtlpTracePreview] = useState('');
+
   const [heapDiff, setHeapDiff] = useState<HeapCompareReport | null>(null);
 
   // Audited single-user trace lookup
-  const [lookupType, setLookupType] = useState<'user_hash' | 'install_hash'>('user_hash');
+  const [lookupType, setLookupType] = useState<'session_id' | 'user_hash' | 'install_hash'>('user_hash');
   const [lookupHash, setLookupHash] = useState('0000111122223333');
   const [lookupReason, setLookupReason] = useState('');
   const [lookupResult, setLookupResult] = useState<SessionLookupResponse | null>(null);
@@ -115,8 +177,8 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
   useEffect(() => {
     let active = true;
     setError('');
-    Promise.all([api.cpuProfiles(filters), api.remoteLogTasks(filters.platform)])
-      .then(([pRes, tRes]) => {
+    Promise.all([api.cpuProfiles(filters), api.remoteLogTasks(filters.platform), api.traces(filters, 40)])
+      .then(([pRes, tRes, trRes]) => {
         if (!active) return;
         const pList = pRes.profiles ?? [];
         setProfiles(pList);
@@ -129,10 +191,35 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
           setSelectedProfileId('');
           setFlamegraph(null);
         }
+        const trList = trRes.traces ?? [];
+        setTraces(trList);
+        if (trList.length > 0) {
+          setSelectedTraceId(prev => (trList.some(tr => tr.trace_id === prev) ? prev : trList[0].trace_id));
+        } else {
+          setSelectedTraceId('');
+          setTraceSpans([]);
+          setSelectedSpan(null);
+        }
       })
       .catch(err => { if (active) setError(String(err)); });
     return () => { active = false; };
   }, [JSON.stringify(filters), refreshTick]);
+
+  useEffect(() => {
+    if (!selectedTraceId) return;
+    let active = true;
+    setOtlpTracePreview('');
+    api.traceSpans(selectedTraceId, filters)
+      .then(res => {
+        if (!active) return;
+        const list = res.spans ?? [];
+        setTraceSpans(list);
+        const root = list.find(s => !s.parent_span_id) ?? list[0] ?? null;
+        setSelectedSpan(root);
+      })
+      .catch(err => { if (active) setError(String(err)); });
+    return () => { active = false; };
+  }, [selectedTraceId, JSON.stringify(filters)]);
 
   useEffect(() => {
     if (!selectedProfileId) return;
@@ -188,12 +275,15 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
     setError('');
     setStatusMsg('');
     try {
-      const res = await api.lookupSession({
-        userHash: lookupType === 'user_hash' ? lookupHash.trim() : undefined,
-        installHash: lookupType === 'install_hash' ? lookupHash.trim() : undefined,
-        reason: lookupReason.trim(),
-        platform: filters.platform,
-      });
+      const trimmed = lookupHash.trim();
+      const res = lookupType === 'session_id'
+        ? await api.sessionTimeline(trimmed, { reason: lookupReason.trim(), platform: filters.platform })
+        : await api.lookupSession({
+            userHash: lookupType === 'user_hash' ? trimmed : undefined,
+            installHash: lookupType === 'install_hash' ? trimmed : undefined,
+            reason: lookupReason.trim(),
+            platform: filters.platform,
+          });
       setLookupResult(res);
       setStatusMsg(`${lang === 'zh' ? '已记录强审计追查日志' : 'Audited lookup recorded'}: ${res.target_type}=${res.target_hash} (${res.events.length} events)`);
       onMutated();
@@ -210,7 +300,7 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
       const created = await api.createRemoteLogTask({
         app_id: releases[0]?.app_id || 'dev.caliper.demo',
         platform: filters.platform,
-        target_type: lookupType,
+        target_type: lookupType === 'install_hash' ? 'install_hash' : 'user_hash',
         target_hash: lookupHash.trim(),
         reason: taskReason.trim(),
       });
@@ -231,6 +321,20 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
       setError(String(err));
     }
   }
+
+  async function previewTraceOtlp() {
+    if (!selectedTraceId) return;
+    setError('');
+    try {
+      const data = await api.otlpExportTraces(filters, selectedTraceId, 100);
+      setOtlpTracePreview(JSON.stringify(data, null, 2));
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  const waterfall = useMemo(() => buildWaterfallTree(traceSpans), [traceSpans]);
+  const activeTrace = useMemo(() => traces.find(tr => tr.trace_id === selectedTraceId) ?? null, [traces, selectedTraceId]);
 
   const activeRoot = zoomRoot ?? flamegraph?.root ?? null;
   const flameLayout = activeRoot ? flattenFlame(activeRoot) : null;
@@ -324,6 +428,198 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
         )}
       </div>
 
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">{t(lang, 'spanWaterfallTitle')}</h2>
+            <p className="card-sub">
+              {lang === 'zh'
+                ? '基于 W3C trace_id / span_id 的客户端父子 Span 瀑布与 Checkpoint 打点 · 原生支持 OTLP Trace 导出与回流'
+                : 'Hierarchical client parent/child span waterfall with checkpoint markers & live OTLP trace export'}
+            </p>
+          </div>
+          <div className="filter-group">
+            <span className="badge blue">{traces.length} {lang === 'zh' ? '条链路' : 'traces'}</span>
+            {selectedTraceId && (
+              <button className="btn" type="button" onClick={previewTraceOtlp}>
+                {lang === 'zh' ? '导出 OTLP Trace' : 'Export OTLP Trace'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {traces.length > 0 ? (
+          <div className="grid-2" style={{ alignItems: 'start' }}>
+            <div className="table-wrap" style={{ maxHeight: 380, overflowY: 'auto' }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{lang === 'zh' ? '根 Span / Trace' : 'Root Span / Trace'}</th>
+                    <th>{lang === 'zh' ? '场景' : 'Scene'}</th>
+                    <th>Spans</th>
+                    <th>{lang === 'zh' ? '总耗时' : 'Duration'}</th>
+                    <th>{lang === 'zh' ? '版本' : 'Release'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {traces.map(tr => {
+                    const isActive = tr.trace_id === selectedTraceId;
+                    return (
+                      <tr
+                        key={tr.trace_id}
+                        className="clickable"
+                        style={isActive ? { background: 'var(--primary-soft)' } : undefined}
+                        onClick={() => setSelectedTraceId(tr.trace_id)}
+                      >
+                        <td className="mono">
+                          <strong>{tr.root_name}</strong>
+                          <div className="kpi-meta">{tr.trace_id.slice(0, 16)}…</div>
+                        </td>
+                        <td className="mono">{tr.scene || '—'}</td>
+                        <td>
+                          <span className="badge blue">{tr.span_count}</span>
+                          {tr.error_count > 0 && <span className="badge red" style={{ marginLeft: 4 }}>{tr.error_count} err</span>}
+                        </td>
+                        <td className="mono"><strong>{Math.round(tr.total_duration_ms)} ms</strong></td>
+                        <td><span className="badge slate">v{tr.app_version}</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div>
+              {activeTrace && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong className="mono">{activeTrace.root_name}</strong>
+                    <span className="badge slate mono">{activeTrace.trace_id.slice(0, 12)}…</span>
+                    {activeTrace.scene && <span className="badge blue mono">{activeTrace.scene}</span>}
+                  </div>
+                  <span className="mono kpi-meta">
+                    0 ms — {Math.round(waterfall.traceSpanMs / 2)} ms — {Math.round(waterfall.traceSpanMs)} ms
+                  </span>
+                </div>
+              )}
+
+              <div className="waterfall-list">
+                {waterfall.items.map(({ span, depth }) => {
+                  const leftPct = Math.max(0, Math.min(99, ((span.start_time_ms - waterfall.traceStartMs) / waterfall.traceSpanMs) * 100));
+                  const widthPct = Math.max(1.4, Math.min(100 - leftPct, (span.duration_ms / waterfall.traceSpanMs) * 100));
+                  const isSelected = selectedSpan?.span_id === span.span_id;
+                  const barCls = `waterfall-bar${depth > 0 ? ' is-child' : ''}${span.status === 'error' ? ' status-error' : span.status === 'cancelled' ? ' status-cancelled' : ''}`;
+                  return (
+                    <button
+                      key={span.span_id}
+                      type="button"
+                      className={`waterfall-row${isSelected ? ' selected' : ''}`}
+                      onClick={() => setSelectedSpan(span)}
+                    >
+                      <div className="waterfall-label" style={{ paddingLeft: depth * 14 }}>
+                        {depth > 0 && <span className="kpi-meta">└</span>}
+                        <span className={`badge ${span.status === 'error' ? 'red' : span.status === 'cancelled' ? 'amber' : 'green'}`}>
+                          {span.status}
+                        </span>
+                        <span className="waterfall-name" title={span.name}>{span.name}</span>
+                      </div>
+                      <div className="waterfall-track">
+                        <div
+                          className={barCls}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          title={`${span.name} · ${span.duration_ms.toFixed(1)} ms (${span.status})`}
+                        />
+                        {(span.checkpoints ?? []).map((cp, idx) => {
+                          const cpLeft = Math.max(0, Math.min(100, ((span.start_time_ms + cp.offset_ms - waterfall.traceStartMs) / waterfall.traceSpanMs) * 100));
+                          return (
+                            <span
+                              key={`${cp.name}-${idx}`}
+                              className="waterfall-cp"
+                              style={{ left: `${cpLeft}%` }}
+                              title={`Checkpoint: ${cp.name} @ +${Math.round(cp.offset_ms)}ms`}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div className="mono" style={{ textAlign: 'right', fontSize: 11.5, fontWeight: 600 }}>
+                        {Math.round(span.duration_ms)} ms
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedSpan && (
+                <div className="waterfall-detail">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong className="mono">{selectedSpan.name}</strong>
+                      <span className={`badge ${selectedSpan.status === 'error' ? 'red' : selectedSpan.status === 'cancelled' ? 'amber' : 'green'}`}>
+                        {selectedSpan.status}
+                      </span>
+                      <span className="mono kpi-meta">span:{selectedSpan.span_id}</span>
+                      {selectedSpan.parent_span_id && <span className="mono kpi-meta">parent:{selectedSpan.parent_span_id}</span>}
+                    </div>
+                    {selectedSpan.session_id && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          setLookupType('session_id');
+                          setLookupHash(selectedSpan.session_id!);
+                          if (!lookupReason) setLookupReason('SPAN-TRACE 会话上下文追查');
+                          setStatusMsg(
+                            lang === 'zh'
+                              ? `已填入 session_id=${selectedSpan.session_id} 至下方单点追查表单`
+                              : `Pre-filled session_id=${selectedSpan.session_id} into Audited Lookup below`,
+                          );
+                        }}
+                      >
+                        {lang === 'zh' ? '追查所属会话 ↓' : 'Trace Session ↓'}
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedSpan.checkpoints && selectedSpan.checkpoints.length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className="kpi-meta">{lang === 'zh' ? '打点 Checkpoints:' : 'Checkpoints:'}</span>
+                      {selectedSpan.checkpoints.map((cp, idx) => (
+                        <span key={`${cp.name}-${idx}`} className="badge amber mono">
+                          ◆ {cp.name} (+{Math.round(cp.offset_ms)}ms)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedSpan.attributes && Object.keys(selectedSpan.attributes).length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className="kpi-meta">{lang === 'zh' ? '脱敏属性 Attributes:' : 'Attributes:'}</span>
+                      {Object.entries(selectedSpan.attributes).map(([k, v]) => (
+                        <span key={k} className="badge slate mono">{k}={v}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {otlpTracePreview && (
+                <div style={{ marginTop: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span className="kpi-meta mono">GET /v1/otlp/export/traces?trace_id={selectedTraceId}</span>
+                    <button type="button" className="btn ghost" onClick={() => setOtlpTracePreview('')}>
+                      {lang === 'zh' ? '收起' : 'Hide'}
+                    </button>
+                  </div>
+                  <pre className="stack-box" style={{ maxHeight: 200, overflow: 'auto' }}>{otlpTracePreview}</pre>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="empty">{lang === 'zh' ? '当前筛选条件下暂无通用 Span 链路数据。' : 'No span traces in current scope.'}</div>
+        )}
+      </div>
+
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
@@ -400,12 +696,13 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
             </div>
             <div className="form-grid">
               <label className="field">{lang === 'zh' ? '标识类型' : 'Target Type'}
-                <select value={lookupType} onChange={e => setLookupType(e.target.value as 'user_hash' | 'install_hash')}>
+                <select value={lookupType} onChange={e => setLookupType(e.target.value as 'session_id' | 'user_hash' | 'install_hash')}>
+                  <option value="session_id">session_id</option>
                   <option value="user_hash">user_hash</option>
                   <option value="install_hash">install_hash</option>
                 </select>
               </label>
-              <label className="field">{lang === 'zh' ? '十六进制哈希' : 'Hex Hash'}
+              <label className="field">{lang === 'zh' ? '标识值 (UUID / 哈希)' : 'Identifier (UUID / Hash)'}
                 <input value={lookupHash} onChange={e => setLookupHash(e.target.value)} required />
               </label>
               <label className="field">{lang === 'zh' ? '审计原因 / 工单号 (必填)' : 'Audit Reason / Ticket'}

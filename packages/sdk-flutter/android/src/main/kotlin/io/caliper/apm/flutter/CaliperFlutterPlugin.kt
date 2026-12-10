@@ -68,6 +68,7 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
                     result.success(null)
                 }
                 "enqueueEvent" -> handleEnqueueEvent(call, result)
+                "recordDiagnosticArtifact" -> handleRecordDiagnosticArtifact(call, result)
                 "flush" -> {
                     if (CaliperAndroidAgent.isInstalled()) {
                         CaliperAndroidAgent.client().flushAsync()
@@ -138,7 +139,7 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
             issuedAtMs = System.currentTimeMillis(),
             leaseTtlMs = 3_600_000L,
             maxEvents24h = 2000,
-            enabledCollectors = setOf("startup", "fluency", "resources", "network", "stability"),
+            enabledCollectors = setOf("startup", "fluency", "resources", "network", "stability", "screen_load", "span"),
         )
         CaliperAndroidAgent.install(
             application = app,
@@ -149,6 +150,11 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
         result.success(null)
     }
 
+    /**
+     * Routes Dart-emitted payloads (`fluency_window`, `network_summary`, `network_transport`,
+     * `crash`, `custom_scene`, `screen_load`, `span`, etc.) into Native `CaliperClient`,
+     * which owns and attaches `session_id` to every enqueued event.
+     */
     private fun handleEnqueueEvent(call: MethodCall, result: Result) {
         if (!CaliperAndroidAgent.isInstalled()) {
             result.success(null)
@@ -157,6 +163,7 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
         val kind = call.argument<String>("kind") ?: ""
         val scene = call.argument<String>("scene")
         val windowId = call.argument<String>("windowId")
+        val eventId = call.argument<String>("eventId")?.ifEmpty { null }
         val payloadJson = call.argument<String>("payloadJson") ?: ""
         val bypassArg = call.argument<Boolean>("bypassSampling") ?: false
         if (kind.isEmpty() || payloadJson.isEmpty()) {
@@ -171,10 +178,57 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
             scene = scene?.ifEmpty { null },
             windowId = windowId,
             bypassSampling = bypass,
+            eventId = eventId,
         )
         if (bypass) {
             client.flushAsync()
         }
+        result.success(null)
+    }
+
+    /**
+     * Records an opt-in Zero-PII masked crash artifact (`layout_snapshot` or wireframe `screenshot`)
+     * into Native `CaliperClient`. Strictly gated by remote policy `diagnostic_artifact` (default OFF).
+     */
+    private fun handleRecordDiagnosticArtifact(call: MethodCall, result: Result) {
+        if (!CaliperAndroidAgent.isInstalled()) {
+            result.success(null)
+            return
+        }
+        val client = CaliperAndroidAgent.client()
+        if (!client.isCollectorEnabled("diagnostic_artifact")) {
+            result.success(null)
+            return
+        }
+        val artifactType = call.argument<String>("artifactType") ?: ""
+        val triggerEventId = call.argument<String>("triggerEventId") ?: ""
+        val triggerKind = call.argument<String>("triggerKind") ?: "crash"
+        val contentType = call.argument<String>("contentType") ?: ""
+        val bytes = call.argument<ByteArray>("bytes")
+        val widthPx = call.argument<Number>("widthPx")?.toInt()
+        val heightPx = call.argument<Number>("heightPx")?.toInt()
+        val scene = call.argument<String>("scene")
+        if (artifactType.isEmpty() ||
+            triggerEventId.isEmpty() ||
+            contentType.isEmpty() ||
+            bytes == null ||
+            bytes.isEmpty() ||
+            bytes.size > MAX_ARTIFACT_BYTES
+        ) {
+            result.success(null)
+            return
+        }
+        client.recordMaskedArtifact(
+            artifactType = artifactType,
+            triggerEventId = triggerEventId,
+            triggerKind = triggerKind,
+            contentType = contentType,
+            bytes = bytes,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            scene = scene?.ifEmpty { null },
+            requirePolicyEnabled = true,
+        )
         result.success(null)
     }
 
@@ -193,5 +247,6 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
     companion object {
         const val CHANNEL_NAME = "dev.caliper.apm/flutter"
         const val SDK_VERSION = "1.11.0"
+        private const val MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
     }
 }

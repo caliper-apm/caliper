@@ -202,13 +202,9 @@ class CaliperCpuProfiler {
 class CaliperDiagnosticRingLog(private val maxLines: Int = 500) {
     private val lock = Any()
     private val lines = ArrayDeque<String>(maxLines)
-    private val emailRegex = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
-    private val bearerRegex = Regex("""(?i)(bearer\s+)[A-Za-z0-9._-]+""")
 
     fun append(level: String, tag: String, message: String) {
-        val scrubbed = message
-            .replace(emailRegex, "[REDACTED_EMAIL]")
-            .replace(bearerRegex, "$1[REDACTED_TOKEN]")
+        val scrubbed = scrubPii(message)
         val line = "${System.currentTimeMillis()} [$level] $tag: $scrubbed"
         synchronized(lock) {
             if (lines.size >= maxLines) lines.removeFirst()
@@ -217,6 +213,16 @@ class CaliperDiagnosticRingLog(private val maxLines: Int = 500) {
     }
 
     fun dumpText(): String = synchronized(lock) { lines.joinToString("\n") }
+
+    companion object {
+        private val emailRegex = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+        private val bearerRegex = Regex("""(?i)(bearer\s+)[A-Za-z0-9._-]+""")
+
+        fun scrubPii(message: String): String =
+            message
+                .replace(emailRegex, "[REDACTED_EMAIL]")
+                .replace(bearerRegex, "$1[REDACTED_TOKEN]")
+    }
 }
 
 /**

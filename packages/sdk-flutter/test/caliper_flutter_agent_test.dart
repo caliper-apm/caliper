@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:caliper_flutter/caliper_flutter.dart';
 import 'package:flutter/widgets.dart';
@@ -11,6 +12,7 @@ class _FakeBridge implements CaliperPlatformBridge {
   int flushCount = 0;
   final List<String> scenes = <String>[];
   final List<Map<String, Object?>> events = <Map<String, Object?>>[];
+  final List<Map<String, Object?>> artifacts = <Map<String, Object?>>[];
   final List<String> breadcrumbs = <String>[];
 
   @override
@@ -56,6 +58,7 @@ class _FakeBridge implements CaliperPlatformBridge {
     required String kind,
     required String scene,
     String? windowId,
+    String? eventId,
     required String payloadJson,
     bool bypassSampling = false,
   }) async {
@@ -63,8 +66,32 @@ class _FakeBridge implements CaliperPlatformBridge {
       'kind': kind,
       'scene': scene,
       'windowId': windowId,
+      'eventId': eventId,
       'payload': jsonDecode(payloadJson),
       'bypassSampling': bypassSampling,
+    });
+  }
+
+  @override
+  Future<void> recordDiagnosticArtifact({
+    required String artifactType,
+    required String triggerEventId,
+    required String triggerKind,
+    required String contentType,
+    required Uint8List bytes,
+    int? widthPx,
+    int? heightPx,
+    String? scene,
+  }) async {
+    artifacts.add(<String, Object?>{
+      'artifactType': artifactType,
+      'triggerEventId': triggerEventId,
+      'triggerKind': triggerKind,
+      'contentType': contentType,
+      'bytes': bytes,
+      'widthPx': widthPx,
+      'heightPx': heightPx,
+      'scene': scene,
     });
   }
 
@@ -148,6 +175,13 @@ void main() {
 
     final crashEv = bridge.events.firstWhere((e) => e['kind'] == 'crash');
     expect(crashEv['bypassSampling'], isTrue);
+    expect(
+      RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+          .hasMatch(crashEv['eventId'] as String),
+      isTrue,
+    );
+    // Default OFF: no diagnostic artifacts captured when enableCrashDiagnosticArtifacts is false.
+    expect(bridge.artifacts, isEmpty);
     final cPayload = crashEv['payload'] as Map<String, dynamic>;
     expect(cPayload['fingerprint'], 'flutter-StateError-0xfc4f8');
     final frames = cPayload['frames'] as List<dynamic>;

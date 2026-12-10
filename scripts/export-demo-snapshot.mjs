@@ -137,6 +137,8 @@ async function exportSlice(platform, env, appVersion, adapter, scene) {
     networkSamples,
     networkSamplesIssues,
     customJourneys,
+    screenLoads,
+    traces,
     issues,
     sourceHealth,
     cpuProfiles,
@@ -152,6 +154,8 @@ async function exportSlice(platform, env, appVersion, adapter, scene) {
     req(`/v1/analytics/network/samples${qs({ ...base, limit: 50 })}`),
     req(`/v1/analytics/network/samples${qs({ ...base, only_issues: 'true', limit: 50 })}`),
     req(`/v1/analytics/journeys${q}`),
+    reqSafe(`/v1/analytics/screen-loads${q}`, undefined, { screens: [] }),
+    reqSafe(`/v1/analytics/traces${qs({ ...base, limit: 40 })}`, undefined, { traces: [] }),
     req(`/v1/stability/issues${q}`),
     req(`/v1/ops/source-health${q}`),
     req(`/v1/diagnostics/profiles${q}`),
@@ -182,6 +186,8 @@ async function exportSlice(platform, env, appVersion, adapter, scene) {
     networkSamples,
     networkSamplesIssues,
     customJourneys,
+    screenLoads,
+    traces,
     issues,
     sourceHealth,
     cpuProfiles,
@@ -301,12 +307,60 @@ async function main() {
     const issueDetails = {};
     const sampleUserHashes = new Set(['0000111122223333']);
     const sampleInstallHashes = new Set();
+    const sampleSessionIds = new Set();
+    const sampleEventIds = new Set();
     for (const fp of fps) {
       const detail = await reqSafe(`/v1/stability/issues/${encodeURIComponent(fp)}${qs({ platform, env })}`);
       if (detail) {
         issueDetails[fp] = detail;
         if (detail.sample_user_hash) sampleUserHashes.add(detail.sample_user_hash);
         if (detail.sample_install_hash) sampleInstallHashes.add(detail.sample_install_hash);
+        if (detail.sample_session_id) sampleSessionIds.add(detail.sample_session_id);
+        if (detail.sample_event_id) sampleEventIds.add(detail.sample_event_id);
+      }
+    }
+
+    // Spans & OTLP trace exports for discovered traces
+    const traceIds = new Set();
+    for (const sl of Object.values(slices)) {
+      for (const tr of sl.traces?.traces || []) {
+        if (tr.trace_id) traceIds.add(tr.trace_id);
+      }
+    }
+    const traceSpans = {};
+    const otlpTraces = {};
+    for (const tid of traceIds) {
+      const sp = await reqSafe(`/v1/analytics/traces/${encodeURIComponent(tid)}${qs({ platform, env })}`);
+      if (sp) traceSpans[tid] = sp;
+      const ot = await reqSafe(`/v1/otlp/export/traces${qs({ platform, env, trace_id: tid, limit: 100 })}`);
+      if (ot) otlpTraces[tid] = ot;
+    }
+
+    // Masked diagnostic artifacts & blobs for discovered fault events
+    const artifactsByTrigger = {};
+    const artifactBlobs = {};
+    for (const evId of sampleEventIds) {
+      const res = await reqSafe(`/v1/diagnostics/artifacts${qs({ platform, env, trigger_event_id: evId })}`);
+      const list = res?.artifacts || [];
+      if (list.length > 0) {
+        artifactsByTrigger[evId] = list;
+        for (const art of list) {
+          if (art.upload_status === 'uploaded' && art.masked) {
+            try {
+              const resp = await fetch(`${server}/v1/diagnostics/artifacts/${encodeURIComponent(art.event_id)}/content${qs({ reason: 'DEMO-EXPORT' })}`);
+              if (resp.ok) {
+                const ct = resp.headers.get('content-type') || art.content_type;
+                const buf = Buffer.from(await resp.arrayBuffer());
+                artifactBlobs[art.event_id] = {
+                  contentType: ct,
+                  base64: buf.toString('base64'),
+                };
+              }
+            } catch {
+              // optional
+            }
+          }
+        }
       }
     }
 
@@ -338,6 +392,13 @@ async function main() {
       );
       if (res && res.events?.length) sessionsByInstall[ih] = res;
     }
+    const sessionsById = {};
+    for (const sid of sampleSessionIds) {
+      const res = await reqSafe(
+        `/v1/sessions/${encodeURIComponent(sid)}/timeline${qs({ reason: 'DEMO-EXPORT', platform, limit: 200 })}`,
+      );
+      if (res && res.events?.length) sessionsById[sid] = res;
+    }
 
     platforms[platform] = {
       appId,
@@ -352,8 +413,13 @@ async function main() {
       compares,
       issueDetails,
       flamegraphs,
+      traceSpans,
+      otlpTraces,
+      artifactsByTrigger,
+      artifactBlobs,
       sessionsByUser,
       sessionsByInstall,
+      sessionsById,
     };
   }
 

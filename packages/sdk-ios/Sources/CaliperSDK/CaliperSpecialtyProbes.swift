@@ -259,7 +259,8 @@ public enum CaliperWebViewProbe {
                     fatal: false,
                     exceptionType: "WebViewJSError",
                     threadName: "webview-js",
-                    frames: [StackFrame(module: "webview", symbol: normURL, inApp: true)]
+                    frames: [StackFrame(module: "webview", symbol: normURL, inApp: true)],
+                    breadcrumbs: client.attachedBreadcrumbs()
                 )),
                 scene: normURL,
                 bypassSampling: true

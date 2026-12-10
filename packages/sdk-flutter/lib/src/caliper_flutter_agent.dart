@@ -2,14 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui' show ErrorCallback, PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'diagnostic_artifact.dart';
 import 'fluency_tracker.dart';
 import 'http_overrides.dart';
 import 'method_channel_bridge.dart';
+import 'session_context.dart';
 import 'stack_trace_parser.dart';
 
 /// Configuration for `CaliperFlutter.init`.
@@ -30,6 +33,7 @@ class CaliperFlutterConfig {
     this.enableErrorTracking = true,
     this.enableAutoHttpTracking = true,
     this.autoMarkFirstContentFrame = true,
+    this.enableCrashDiagnosticArtifacts = false,
     this.flushInterval = const Duration(seconds: 30),
     this.apiAllowlist = const <Pattern>[],
     this.tracePropagationTargets = const <Pattern>[],
@@ -63,6 +67,14 @@ class CaliperFlutterConfig {
   final bool enableErrorTracking;
   final bool enableAutoHttpTracking;
   final bool autoMarkFirstContentFrame;
+
+  /// Opt-in post-crash masked wireframe screenshot & Zero-PII layout snapshot
+  /// capture (default `false`). Even when opted in locally, native Android and
+  /// iOS plugins additionally gate recording behind the remote policy collector
+  /// `"diagnostic_artifact"` (default OFF) and capture runs strictly once on a
+  /// fatal crash — never continuously.
+  final bool enableCrashDiagnosticArtifacts;
+
   final Duration flushInterval;
   final List<Pattern> apiAllowlist;
   final List<Pattern> tracePropagationTargets;
@@ -161,6 +173,13 @@ class CaliperFlutter {
   static late CaliperFlutterConfig _config;
   static late CaliperPlatformBridge _bridge;
   static int Function() _nowMs = () => DateTime.now().millisecondsSinceEpoch;
+  static final Stopwatch _monotonicWatch = Stopwatch()..start();
+  static double Function() _monotonicNowMs =
+      () => _monotonicWatch.elapsedMicroseconds / 1000.0;
+
+  static final CaliperBreadcrumbRing _breadcrumbs = CaliperBreadcrumbRing();
+  static final List<CaliperScreenLoadHandle> _activeScreenLoads =
+      <CaliperScreenLoadHandle>[];
 
   static CaliperFluencyTracker? _fluencyTracker;
   static CaliperNetworkAggregator? _networkAggregator;
@@ -185,12 +204,19 @@ class CaliperFlutter {
     CaliperFlutterConfig config, {
     CaliperPlatformBridge? bridge,
     int Function()? nowMs,
+    double Function()? monotonicNowMs,
     double Function()? refreshRateHzProvider,
   }) async {
     if (_initialized) return;
     _config = config;
     _bridge = bridge ?? MethodChannelCaliperBridge();
     _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
+    _monotonicNowMs = monotonicNowMs ??
+        (nowMs != null
+            ? () => nowMs().toDouble()
+            : () => _monotonicWatch.elapsedMicroseconds / 1000.0);
+    _breadcrumbs.clear();
+    _cancelActiveScreenLoads();
     _currentScene = 'startup';
     _windowSeq = 0;
     _firstFrameMarked = false;
@@ -275,15 +301,110 @@ class CaliperFlutter {
 
     unawaited(flushWindow(overrideScene: _currentScene));
     _currentScene = clean;
+    _breadcrumbs.add(
+      timestampMs: _nowMs(),
+      category: 'navigation',
+      message: 'scene:$clean',
+      nowMs: _nowMs,
+    );
     _networkAggregator?.resetObservation();
     _fluencyTracker?.resetWindow();
     unawaited(_safeBridge(() => _bridge.setScene(clean)));
   }
 
-  /// Records a bounded pre-fault breadcrumb onto the Native breadcrumb ring buffer.
+  /// Normalizes a bounded pre-fault breadcrumb per `spec/session-context-contract.md`,
+  /// stores it in the local 200-item ring, and forwards normalized fields to Native.
   static void addBreadcrumb(String category, String message) {
     if (!_initialized) return;
-    unawaited(_safeBridge(() => _bridge.addBreadcrumb(category, message)));
+    final crumb = _breadcrumbs.add(
+      timestampMs: _nowMs(),
+      category: category,
+      message: message,
+      nowMs: _nowMs,
+    );
+    unawaited(
+      _safeBridge(() => _bridge.addBreadcrumb(crumb.category, crumb.message)),
+    );
+  }
+
+  /// Returns a chronological snapshot of breadcrumbs buffered in the Flutter adapter ring.
+  static List<CaliperBreadcrumb> breadcrumbsSnapshot() =>
+      _breadcrumbs.snapshot();
+
+  /// Starts tracking a screen's TTID (and optional TTFD via [reportFullyDrawn]).
+  /// Emits a `screen_load` event through the Native bridge so Native attaches `session_id`.
+  static CaliperScreenLoadHandle startScreenLoad(
+    String screenName, {
+    String? scene,
+    bool waitForFullDisplay = false,
+    int timeoutMs = CaliperSessionContext.screenLoadTimeoutMs,
+    TimeoutScheduler? scheduleTimeout,
+  }) {
+    late final CaliperScreenLoadHandle handle;
+    handle = CaliperScreenLoadHandle(
+      screenName: screenName,
+      scene: scene ?? _currentScene,
+      waitForFullDisplay: waitForFullDisplay,
+      timeoutMs: timeoutMs,
+      monotonicNowMs: _monotonicNowMs,
+      scheduleTimeout: scheduleTimeout,
+      onComplete: (ScreenLoadPayload payload, String targetScene) {
+        if (!_initialized) return;
+        unawaited(_safeBridge(() => _bridge.enqueueEvent(
+              kind: 'screen_load',
+              scene: targetScene,
+              payloadJson: jsonEncode(payload.toJson()),
+            )));
+      },
+      onClosed: () {
+        _activeScreenLoads.remove(handle);
+      },
+    );
+    _activeScreenLoads.add(handle);
+    return handle;
+  }
+
+  /// Explicitly reports Time to Full Display (TTFD) for the active screen load
+  /// (optionally filtered by [screenName]). Never imputes TTFD when not called.
+  static ScreenLoadPayload? reportFullyDrawn({String? screenName}) {
+    final target = screenName != null
+        ? CaliperSessionContext.normalizeScreenName(screenName)
+        : null;
+    for (var i = _activeScreenLoads.length - 1; i >= 0; i -= 1) {
+      final handle = _activeScreenLoads[i];
+      if (handle.isFinished) continue;
+      if (target != null && handle.screenName != target) continue;
+      return handle.reportFullyDrawn();
+    }
+    return null;
+  }
+
+  /// Starts a generic parent/child span reusing W3C 32-hex `trace_id` / 16-hex `span_id`.
+  /// Ending the span emits a `span` event through the Native bridge (Native attaches `session_id`).
+  static CaliperSpan startSpan(
+    String name, {
+    CaliperSpan? parent,
+    Map<String, Object?>? attributes,
+    String? scene,
+    math.Random? random,
+  }) {
+    return CaliperSpan(
+      name: name,
+      scene: scene ?? _currentScene,
+      parent: parent,
+      attributes: attributes,
+      wallNowMs: _nowMs,
+      monotonicNowMs: _monotonicNowMs,
+      random: random,
+      onEnd: (SpanPayload payload, String targetScene) {
+        if (!_initialized) return;
+        unawaited(_safeBridge(() => _bridge.enqueueEvent(
+              kind: 'span',
+              scene: targetScene,
+              payloadJson: jsonEncode(payload.toJson()),
+            )));
+      },
+    );
   }
 
   /// Emits the stage-conserved Cold Start event once per launch.
@@ -391,6 +512,9 @@ class CaliperFlutter {
               },
             ];
 
+      final attachedBreadcrumbs = _breadcrumbs.selectForAttach();
+      final triggerEventId = CaliperDiagnosticArtifactBuilder.generateUuidV4();
+      final targetScene = scene ?? _currentScene;
       final payload = <String, Object?>{
         'fingerprint': fingerprint,
         'title': title,
@@ -398,18 +522,110 @@ class CaliperFlutter {
         'exception_type': excType.length <= 128 ? excType : excType.substring(0, 128),
         'thread_name': threadName ?? parsed.threadName ?? '1.ui',
         'frames': framesJson,
+        if (attachedBreadcrumbs.breadcrumbs.isNotEmpty)
+          'breadcrumbs': attachedBreadcrumbs.breadcrumbs
+              .map((b) => b.toJson())
+              .toList(growable: false),
       };
       unawaited(_safeBridge(() => _bridge.enqueueEvent(
             kind: 'crash',
-            scene: scene ?? _currentScene,
+            scene: targetScene,
+            eventId: triggerEventId,
             payloadJson: jsonEncode(payload),
             bypassSampling: true,
           )));
       if (fatal) {
-        unawaited(flushWindow(flushNative: true));
+        if (_config.enableCrashDiagnosticArtifacts) {
+          unawaited(
+            captureMaskedArtifacts(
+              triggerEventId: triggerEventId,
+              triggerKind: 'crash',
+              scene: targetScene,
+            ).whenComplete(() {
+              unawaited(flushWindow(flushNative: true));
+            }),
+          );
+        } else {
+          unawaited(flushWindow(flushNative: true));
+        }
       }
     } catch (_) {
       // Fail-closed: never crash inside error reporting.
+    }
+  }
+
+  /// Explicit/opt-in post-fault capture of a Zero-PII `caliper.layout_snapshot.v1`
+  /// JSON document and a masked wireframe PNG screenshot bound to [triggerEventId].
+  ///
+  /// When [rootNode] is omitted, walks `WidgetsBinding.instance.rootElement` using
+  /// public `Element.visitChildren`, `RenderBox.localToGlobal`, and `ValueKey<String>`
+  /// geometry only (never reading text, semantics labels, or raw pixels), falling
+  /// back cleanly in headless environments. Native plugins remain additionally gated
+  /// by the remote `"diagnostic_artifact"` policy collector (default OFF).
+  static Future<void> captureMaskedArtifacts({
+    required String triggerEventId,
+    String triggerKind = 'crash',
+    CaliperLayoutNode? rootNode,
+    int viewportWidth = 1080,
+    int viewportHeight = 2400,
+    String? scene,
+  }) async {
+    if (!_initialized) return;
+    try {
+      final safeTriggerId = triggerEventId.trim();
+      if (safeTriggerId.length < 8 || safeTriggerId.length > 64) return;
+
+      const validTriggerKinds = <String>{'crash', 'anr', 'abnormal_exit'};
+      final safeTriggerKind =
+          validTriggerKinds.contains(triggerKind) ? triggerKind : 'crash';
+      final targetScene = scene ?? _currentScene;
+
+      final CaliperLayoutNode resolvedRoot;
+      final int resolvedViewportW;
+      final int resolvedViewportH;
+      if (rootNode != null) {
+        resolvedRoot = rootNode;
+        resolvedViewportW = viewportWidth;
+        resolvedViewportH = viewportHeight;
+      } else {
+        final captured = _captureWidgetLayoutSnapshot(
+          fallbackViewportWidth: viewportWidth,
+          fallbackViewportHeight: viewportHeight,
+        );
+        resolvedRoot = captured.root;
+        resolvedViewportW = captured.viewportWidth;
+        resolvedViewportH = captured.viewportHeight;
+      }
+
+      final artifacts = CaliperDiagnosticArtifactBuilder.buildCrashArtifacts(
+        screen: targetScene,
+        viewportWidth: resolvedViewportW,
+        viewportHeight: resolvedViewportH,
+        root: resolvedRoot,
+      );
+
+      await _safeBridge(() => _bridge.recordDiagnosticArtifact(
+            artifactType: artifacts.layoutSnapshot.artifactType,
+            triggerEventId: safeTriggerId,
+            triggerKind: safeTriggerKind,
+            contentType: artifacts.layoutSnapshot.contentType,
+            bytes: artifacts.layoutSnapshot.bytes,
+            widthPx: artifacts.layoutSnapshot.widthPx,
+            heightPx: artifacts.layoutSnapshot.heightPx,
+            scene: targetScene,
+          ));
+      await _safeBridge(() => _bridge.recordDiagnosticArtifact(
+            artifactType: artifacts.screenshot.artifactType,
+            triggerEventId: safeTriggerId,
+            triggerKind: safeTriggerKind,
+            contentType: artifacts.screenshot.contentType,
+            bytes: artifacts.screenshot.bytes,
+            widthPx: artifacts.screenshot.widthPx,
+            heightPx: artifacts.screenshot.heightPx,
+            scene: targetScene,
+          ));
+    } catch (_) {
+      // Fail-closed: never throw from diagnostic artifact capture.
     }
   }
 
@@ -521,9 +737,19 @@ class CaliperFlutter {
       _lifecycleObserver = null;
     }
 
+    _cancelActiveScreenLoads();
+    _breadcrumbs.clear();
+
     _initialized = false;
     _firstFrameMarked = false;
     _currentScene = 'startup';
+  }
+
+  static void _cancelActiveScreenLoads() {
+    for (final handle in List<CaliperScreenLoadHandle>.of(_activeScreenLoads)) {
+      handle.cancel();
+    }
+    _activeScreenLoads.clear();
   }
 
   static void _installHttpOverrides(CaliperFlutterConfig config) {
@@ -572,6 +798,127 @@ class CaliperFlutter {
       return _previousPlatformErrorHandler?.call(error, stack) ?? false;
     };
     _errorHooksInstalled = true;
+  }
+
+  static ({CaliperLayoutNode root, int viewportWidth, int viewportHeight})
+      _captureWidgetLayoutSnapshot({
+    required int fallbackViewportWidth,
+    required int fallbackViewportHeight,
+  }) {
+    var vpW = fallbackViewportWidth > 0 ? fallbackViewportWidth : 1080;
+    var vpH = fallbackViewportHeight > 0 ? fallbackViewportHeight : 2400;
+
+    try {
+      final views = PlatformDispatcher.instance.views;
+      if (views.isNotEmpty) {
+        final view = views.first;
+        final dpr = view.devicePixelRatio > 0 ? view.devicePixelRatio : 1.0;
+        final logicalW = (view.physicalSize.width / dpr).round();
+        final logicalH = (view.physicalSize.height / dpr).round();
+        if (logicalW > 0 && logicalH > 0) {
+          vpW = logicalW.clamp(1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
+          vpH = logicalH.clamp(1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
+        }
+      }
+    } catch (_) {
+      // Keep fallback viewport dimensions in headless environments.
+    }
+
+    try {
+      final rootElement = WidgetsBinding.instance.rootElement;
+      if (rootElement != null) {
+        final rootRo = rootElement.renderObject;
+        if (rootRo is RenderBox && rootRo.attached && rootRo.hasSize) {
+          final w = rootRo.size.width.round();
+          final h = rootRo.size.height.round();
+          if (w > 0 && h > 0) {
+            vpW = w.clamp(1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
+            vpH = h.clamp(1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
+          }
+        }
+        var nodeCount = 0;
+        CaliperLayoutNode walk(Element element, int depth) {
+          nodeCount += 1;
+          final widget = element.widget;
+          final className = widget.runtimeType.toString();
+
+          String? nodeId;
+          final key = widget.key;
+          if (key is ValueKey<String>) {
+            final scrubbed = CaliperPiiScrubber.scrub(key.value.trim());
+            if (scrubbed.isNotEmpty) {
+              nodeId = scrubbed.length <=
+                      CaliperDiagnosticArtifactBuilder.maxIdentifierChars
+                  ? scrubbed
+                  : scrubbed.substring(
+                      0,
+                      CaliperDiagnosticArtifactBuilder.maxIdentifierChars,
+                    );
+            }
+          }
+
+          var bounds = const <int>[0, 0, 0, 0];
+          try {
+            final ro = element.renderObject;
+            if (ro is RenderBox && ro.attached && ro.hasSize) {
+              final topLeft = ro.localToGlobal(Offset.zero);
+              final size = ro.size;
+              if (topLeft.dx.isFinite &&
+                  topLeft.dy.isFinite &&
+                  size.width.isFinite &&
+                  size.height.isFinite) {
+                final l = topLeft.dx.round();
+                final t = topLeft.dy.round();
+                final r = (topLeft.dx + size.width).round();
+                final b = (topLeft.dy + size.height).round();
+                bounds = <int>[l, t, r < l ? l : r, b < t ? t : b];
+              }
+            }
+          } catch (_) {
+            // Keep zero bounds if RenderObject is mid-layout during a crash.
+          }
+
+          final children = <CaliperLayoutNode>[];
+          if (depth < CaliperDiagnosticArtifactBuilder.maxDepth &&
+              nodeCount < CaliperDiagnosticArtifactBuilder.maxNodes) {
+            element.visitChildren((Element child) {
+              if (nodeCount >= CaliperDiagnosticArtifactBuilder.maxNodes) {
+                return;
+              }
+              children.add(walk(child, depth + 1));
+            });
+          }
+
+          return CaliperLayoutNode(
+            className: className,
+            id: nodeId,
+            bounds: bounds,
+            masked:
+                CaliperDiagnosticArtifactBuilder.isSensitiveWidgetClass(className),
+            children: children,
+          );
+        }
+
+        return (
+          root: walk(rootElement, 0),
+          viewportWidth: vpW,
+          viewportHeight: vpH,
+        );
+      }
+    } catch (_) {
+      // Headless or mid-teardown fallback below.
+    }
+
+    return (
+      root: CaliperLayoutNode(
+        className: 'RootContainer',
+        id: 'root_container',
+        bounds: <int>[0, 0, vpW, vpH],
+        masked: false,
+      ),
+      viewportWidth: vpW,
+      viewportHeight: vpH,
+    );
   }
 
   static Future<void> _safeBridge(Future<void> Function() action) async {

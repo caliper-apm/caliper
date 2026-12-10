@@ -13,6 +13,7 @@
         "runtime_init_ms": { "type": "number", "minimum": 0 },
         "first_frame_ms": { "type": "number", "minimum": 0 },
         "cold_start": { "type": "boolean" },
+        "launch_type": { "type": "string", "enum": ["cold", "warm", "hot"] },
         "start_anchor": { "type": "string", "minLength": 1, "maxLength": 64 },
         "end_anchor": { "type": "string", "minLength": 1, "maxLength": 64 },
         "result": { "type": "string", "enum": ["success", "aborted", "timeout"] }
@@ -48,13 +49,13 @@
         },
         "breadcrumbs": {
           "type": "array",
-          "maxItems": 32,
+          "maxItems": 200,
           "items": {
             "type": "object",
             "required": ["timestamp_ms", "category", "message"],
             "properties": {
-              "timestamp_ms": { "type": "integer", "minimum": 0 },
-              "category": { "type": "string", "maxLength": 32 },
+              "timestamp_ms": { "type": "integer", "minimum": 1 },
+              "category": { "type": "string", "minLength": 1, "maxLength": 32 },
               "message": { "type": "string", "maxLength": 256 }
             }
           }
@@ -169,6 +170,62 @@
         "status": { "type": "string", "enum": ["success", "failure", "cancelled", "timeout"] },
         "duration_ms": { "type": "number", "minimum": 0, "maximum": 600000 },
         "error_code": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "screen_load": {
+      "type": "object",
+      "required": ["screen_name", "result"],
+      "properties": {
+        "screen_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ttid_ms": { "type": "number", "minimum": 0, "maximum": 600000 },
+        "ttfd_ms": { "type": "number", "minimum": 0, "maximum": 600000 },
+        "result": { "type": "string", "enum": ["success", "aborted", "timeout"] }
+      }
+    },
+    "span": {
+      "type": "object",
+      "required": ["trace_id", "span_id", "name", "start_time_ms", "duration_ms", "status"],
+      "properties": {
+        "trace_id": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+        "span_id": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+        "parent_span_id": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "start_time_ms": { "type": "integer", "minimum": 1 },
+        "duration_ms": { "type": "number", "minimum": 0, "maximum": 600000 },
+        "status": { "type": "string", "enum": ["ok", "error", "cancelled"] },
+        "attributes": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "pattern": "^[a-z0-9_.]{1,32}$" },
+          "additionalProperties": { "type": "string", "maxLength": 128 }
+        },
+        "checkpoints": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": ["name", "offset_ms"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+              "offset_ms": { "type": "number", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "diagnostic_artifact": {
+      "type": "object",
+      "required": ["artifact_type", "trigger_event_id", "trigger_kind", "content_type", "size_bytes", "sha256", "masked"],
+      "properties": {
+        "artifact_type": { "type": "string", "enum": ["screenshot", "layout_snapshot"] },
+        "trigger_event_id": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "trigger_kind": { "type": "string", "enum": ["crash", "anr", "abnormal_exit"] },
+        "content_type": { "type": "string", "enum": ["image/webp", "image/png", "image/jpeg", "application/json"] },
+        "size_bytes": { "type": "integer", "minimum": 1, "maximum": 2097152 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "masked": { "const": true },
+        "width_px": { "type": "integer", "minimum": 0, "maximum": 8192 },
+        "height_px": { "type": "integer", "minimum": 0, "maximum": 8192 }
       }
     }
   }

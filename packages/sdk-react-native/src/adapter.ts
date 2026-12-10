@@ -1,18 +1,44 @@
 import type { CaliperNativeBridgeSpec, JSLongTaskPayload, ApiCallSample } from './bridge.ts';
 import { aggregateApiWindow } from './apiWindow.ts';
+import {
+  BREADCRUMB_CAPACITY,
+  BreadcrumbRing,
+  defaultMonotonicNowMs,
+  selectBreadcrumbsForAttach,
+} from './sessionContext.ts';
+import type { Breadcrumb } from './sessionContext.ts';
+import { ScreenLoadHandle, normalizeScreenName } from './screenLoad.ts';
+import type { ScreenLoadPayload, StartScreenLoadOptions } from './screenLoad.ts';
+import { SpanHandle } from './span.ts';
+import type { SpanParentLike, StartSpanOptions } from './span.ts';
 
 export interface LongTaskEntry {
   duration: number;
 }
 
+function isSpanParentLike(value: unknown): value is SpanParentLike {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    typeof (value as Partial<SpanParentLike>).traceId === 'string' &&
+    typeof (value as Partial<SpanParentLike>).spanId === 'string'
+  );
+}
+
 /**
  * First-class React Native adapter attaching JS LongTask windows, logical API denominator windows,
- * route scene boundaries, and uncaught JS errors onto the Native SDK timeline.
+ * route scene boundaries, normalized breadcrumbs, `screen_load` (TTID/TTFD), generic parent/child
+ * `span` traces, and uncaught JS errors onto the Native SDK timeline.
+ *
+ * NOTE: The Native SDK owns `session_id` and attaches it to every event routed through the bridge.
  * Zero per-call native bridge chatter: aggregates in JS memory and flushes once per window.
  */
 export class CaliperReactNativeAdapter {
   private readonly bridge: CaliperNativeBridgeSpec;
   private readonly now: () => number;
+  private readonly monotonicNow: () => number;
+  private readonly breadcrumbs = new BreadcrumbRing(BREADCRUMB_CAPACITY);
+  private readonly activeScreenLoads = new Set<ScreenLoadHandle>();
   private scene = 'unknown';
   private observationStartMs: number;
   private windowStartMs: number;
@@ -23,9 +49,14 @@ export class CaliperReactNativeAdapter {
   private apiSamples: ApiCallSample[] = [];
   private windowSeq = 0;
 
-  constructor(bridge: CaliperNativeBridgeSpec, now: () => number = () => Date.now()) {
+  constructor(
+    bridge: CaliperNativeBridgeSpec,
+    now?: () => number,
+    monotonicNow?: () => number,
+  ) {
     this.bridge = bridge;
-    this.now = now;
+    this.now = now ?? (() => Date.now());
+    this.monotonicNow = monotonicNow ?? now ?? defaultMonotonicNowMs;
     const t = this.now();
     this.observationStartMs = t;
     this.windowStartMs = t;
@@ -37,7 +68,105 @@ export class CaliperReactNativeAdapter {
     // Discard in-progress JS window synchronously before switching scene boundary.
     this.resetObservation();
     this.scene = clean;
+    this.breadcrumbs.add({
+      timestamp_ms: this.now(),
+      category: 'navigation',
+      message: `scene:${clean}`,
+    });
     this.bridge.setScene(clean);
+  }
+
+  /**
+   * Normalizes a breadcrumb per `spec/session-context-contract.md` (32-byte UTF-8 category with
+   * `"custom"` fallback, 256-byte UTF-8 message), appends it to the local 200-item ring, and
+   * forwards the normalized fields through the native bridge.
+   */
+  addBreadcrumb(category: string, message: string, timestampMs?: number): Breadcrumb {
+    const crumb = this.breadcrumbs.add({
+      timestamp_ms: timestampMs ?? this.now(),
+      category,
+      message,
+    });
+    try {
+      this.bridge.addBreadcrumb(crumb.category, crumb.message);
+    } catch {
+      // Fail-closed: never throw from telemetry bridge.
+    }
+    return crumb;
+  }
+
+  /** Returns a chronological snapshot of breadcrumbs buffered in the RN adapter ring. */
+  getBreadcrumbs(): Breadcrumb[] {
+    return this.breadcrumbs.snapshot();
+  }
+
+  /**
+   * Starts tracking one screen's TTID (and optional TTFD via `reportFullyDrawn`).
+   * Emits a `screen_load` event through the native bridge so native attaches `session_id`.
+   */
+  startScreenLoad(screenName: string, options: StartScreenLoadOptions = {}): ScreenLoadHandle {
+    const handle = new ScreenLoadHandle({
+      screenName,
+      scene: options.scene ?? this.scene,
+      waitForFullDisplay: options.waitForFullDisplay,
+      timeoutMs: options.timeoutMs,
+      monotonicNowMs: options.monotonicNowMs ?? this.monotonicNow,
+      scheduleTimeout: options.scheduleTimeout,
+      onComplete: (payload, scene) => {
+        this.bridge.enqueueEvent('screen_load', scene, null, JSON.stringify(payload));
+      },
+      onClosed: () => {
+        this.activeScreenLoads.delete(handle);
+      },
+    });
+    this.activeScreenLoads.add(handle);
+    return handle;
+  }
+
+  /**
+   * Reports Time to Full Display (TTFD) on the most recent active screen load (optionally filtered
+   * by `screenName`). Never imputes TTFD when not called.
+   */
+  reportFullyDrawn(screenName?: string): ScreenLoadPayload | null {
+    const targetName = screenName !== undefined ? normalizeScreenName(screenName) : null;
+    const handles = Array.from(this.activeScreenLoads);
+    for (let i = handles.length - 1; i >= 0; i -= 1) {
+      const h = handles[i];
+      if (h.isFinished) continue;
+      if (targetName !== null && h.screenName !== targetName) continue;
+      return h.reportFullyDrawn();
+    }
+    return null;
+  }
+
+  /**
+   * Starts a generic parent/child span reusing W3C 32-hex `trace_id` / 16-hex `span_id`.
+   * Ending the span emits a `span` event via `bridge.enqueueEvent` (native attaches `session_id`).
+   */
+  startSpan(name: string, parentOrOptions?: SpanParentLike | StartSpanOptions | null): SpanHandle {
+    const opts: StartSpanOptions = isSpanParentLike(parentOrOptions)
+      ? { parent: parentOrOptions }
+      : (parentOrOptions ?? {});
+    return new SpanHandle({
+      name,
+      scene: opts.scene?.trim() || this.scene,
+      parent: opts.parent,
+      attributes: opts.attributes,
+      wallNowMs: opts.wallNowMs ?? this.now,
+      monotonicNowMs: opts.monotonicNowMs ?? this.monotonicNow,
+      fillRandomBytes: opts.fillRandomBytes,
+      onEnd: (payload, scene) => {
+        this.bridge.enqueueEvent('span', scene, null, JSON.stringify(payload));
+      },
+    });
+  }
+
+  /** Cancels any pending screen-load timeout timers cleanly without emitting. */
+  dispose(): void {
+    for (const handle of Array.from(this.activeScreenLoads)) {
+      handle.cancel();
+    }
+    this.activeScreenLoads.clear();
   }
 
   recordLongTaskEntries(entries: readonly LongTaskEntry[], dropped = 0): void {
@@ -98,7 +227,7 @@ export class CaliperReactNativeAdapter {
       .map(line => ({ symbol: line, in_app: true }));
 
     const fingerprint = `js-${error.name}-${(error.message || 'error').slice(0, 48).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    const payload = {
+    const payload: Record<string, unknown> = {
       fingerprint,
       title: `${error.name}: ${error.message}`.slice(0, 256),
       fatal,
@@ -106,6 +235,10 @@ export class CaliperReactNativeAdapter {
       thread_name: 'js',
       frames: frames.length > 0 ? frames : [{ symbol: error.name, in_app: true }],
     };
+    const attached = selectBreadcrumbsForAttach(this.breadcrumbs.snapshot());
+    if (attached.breadcrumbs.length > 0) {
+      payload.breadcrumbs = attached.breadcrumbs;
+    }
     this.bridge.enqueueEvent('crash', this.scene, null, JSON.stringify(payload));
   }
 

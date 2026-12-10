@@ -13,6 +13,7 @@ import (
 	"github.com/caliper-apm/caliper/server/internal/auth"
 	"github.com/caliper-apm/caliper/server/internal/otlp"
 	"github.com/caliper-apm/caliper/server/internal/profiler"
+	"github.com/caliper-apm/caliper/server/internal/protocol"
 	"github.com/caliper-apm/caliper/server/internal/storage"
 )
 
@@ -22,6 +23,14 @@ func (h *Handler) registerV1DiagnosticsRoutes() {
 	h.mux.HandleFunc("GET /v1/diagnostics/profiles/{profile_id}/flamegraph", h.withPerm(auth.PermReadAnalytics, h.handleGetFlamegraph))
 	h.mux.HandleFunc("GET /v1/diagnostics/heap", h.withPerm(auth.PermReadAnalytics, h.handleListHeapSnapshots))
 	h.mux.HandleFunc("POST /v1/diagnostics/heap/compare", h.withPerm(auth.PermReadAnalytics, h.handleCompareHeapSnapshots))
+	h.mux.HandleFunc("GET /v1/diagnostics/artifacts", h.withPerm(auth.PermReadAnalytics, h.handleListDiagnosticArtifacts))
+	h.mux.HandleFunc("POST /v1/diagnostics/artifacts/{event_id}/upload", h.withPerm(auth.PermIngest, h.handleUploadDiagnosticArtifact))
+	h.mux.HandleFunc("GET /v1/diagnostics/artifacts/{event_id}/content", h.handleGetDiagnosticArtifactContent)
+
+	// Screen Load (TTID/TTFD) & Generic Span Waterfall Analytics (v1.12 M5)
+	h.mux.HandleFunc("GET /v1/analytics/screen-loads", h.withPerm(auth.PermReadAnalytics, h.handleScreenLoads))
+	h.mux.HandleFunc("GET /v1/analytics/traces", h.withPerm(auth.PermReadAnalytics, h.handleListTraces))
+	h.mux.HandleFunc("GET /v1/analytics/traces/{trace_id}", h.withPerm(auth.PermReadAnalytics, h.handleGetTraceSpans))
 
 	// Audited Remote Log Retrieval Tasks
 	h.mux.HandleFunc("POST /v1/diagnostics/log-tasks", h.handleCreateRemoteLogTask)
@@ -412,5 +421,243 @@ func (h *Handler) handleOTLPExportTraces(w http.ResponseWriter, r *http.Request)
 		}
 		samples = filtered
 	}
-	writeJSON(w, http.StatusOK, otlp.ExportNetworkSamplesAsOTLPTraces(f.AppID, samples))
+	var spans []storage.SpanRecord
+	if traceID != "" {
+		if sp, spErr := h.store.QueryTraceSpans(r.Context(), f, traceID, limit); spErr == nil {
+			spans = sp
+		}
+	} else if traces, trErr := h.store.QueryRecentTraces(r.Context(), f, 20); trErr == nil {
+		for _, tr := range traces {
+			if len(spans) >= limit {
+				break
+			}
+			if sp, spErr := h.store.QueryTraceSpans(r.Context(), f, tr.TraceID, limit-len(spans)); spErr == nil {
+				spans = append(spans, sp...)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, otlp.MergeOTLPTraces(
+		otlp.ExportNetworkSamplesAsOTLPTraces(f.AppID, samples),
+		otlp.ExportSpansAsOTLPTraces(f.AppID, spans),
+	))
+}
+
+// handleListDiagnosticArtifacts returns masked crash screenshot / layout snapshot metadata
+// (optionally scoped to one trigger event). Pseudonymous install hashes are never exposed here.
+func (h *Handler) handleListDiagnosticArtifacts(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	triggerEventID := strings.TrimSpace(r.URL.Query().Get("trigger_event_id"))
+	if triggerEventID != "" && (len(triggerEventID) < 8 || len(triggerEventID) > 64) {
+		writeError(w, http.StatusBadRequest, "invalid_trigger_event_id", "trigger_event_id must be 8-64 chars")
+		return
+	}
+	list, err := h.store.QueryDiagnosticArtifacts(r.Context(), f, triggerEventID, 50)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	for i := range list {
+		list[i].InstallHash = ""
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"artifacts": list})
+}
+
+func isValidW3CTraceID(s string) bool {
+	if len(s) != 32 || s == "00000000000000000000000000000000" {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) handleScreenLoads(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	screens, err := h.engine.ScreenLoads(r.Context(), f)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"screens": screens})
+}
+
+func (h *Handler) handleListTraces(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	traces, err := h.store.QueryRecentTraces(r.Context(), f, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"traces": traces})
+}
+
+func (h *Handler) handleGetTraceSpans(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	traceID := strings.ToLower(strings.TrimSpace(r.PathValue("trace_id")))
+	if !isValidW3CTraceID(traceID) {
+		writeError(w, http.StatusBadRequest, "invalid_trace_id", "trace_id must be 32 non-zero lowercase hex characters")
+		return
+	}
+	limit := 500
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 1000 {
+			limit = n
+		}
+	}
+	spans, err := h.store.QueryTraceSpans(r.Context(), f, traceID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"trace_id": traceID,
+		"spans":    spans,
+	})
+}
+
+// handleUploadDiagnosticArtifact ingests the masked binary payload (screenshot or layout snapshot JSON)
+// corresponding to a previously ingested diagnostic_artifact metadata event, verifying exact SHA-256 and
+// Zero-PII masked=true before persisting to objectstore.Store.
+func (h *Handler) handleUploadDiagnosticArtifact(w http.ResponseWriter, r *http.Request) {
+	eventID := strings.TrimSpace(r.PathValue("event_id"))
+	art, found, err := h.store.GetDiagnosticArtifact(r.Context(), eventID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lookup_failed", err.Error())
+		return
+	}
+	if !found || art == nil {
+		writeError(w, http.StatusNotFound, "artifact_not_found", "diagnostic_artifact metadata event must be ingested before uploading binary content")
+		return
+	}
+	if !art.Masked {
+		writeError(w, http.StatusBadRequest, "unmasked_artifact_rejected", "unmasked artifacts are strictly rejected by Zero-PII policy")
+		return
+	}
+	maxBytes := int64(protocol.MaxDiagnosticArtifactBytes)
+	reader, closer, err := openBoundedBody(r, maxBytes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_encoding", err.Error())
+		return
+	}
+	defer closer()
+
+	raw, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "read_failed", err.Error())
+		return
+	}
+	if int64(len(raw)) == 0 {
+		writeError(w, http.StatusBadRequest, "empty_payload", "artifact binary payload must not be empty")
+		return
+	}
+	if int64(len(raw)) > maxBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "artifact payload exceeds 2 MiB cap")
+		return
+	}
+	if art.SizeBytes > 0 && int64(len(raw)) != art.SizeBytes {
+		writeError(w, http.StatusBadRequest, "size_mismatch", "uploaded payload size does not match metadata size_bytes")
+		return
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(digest, art.SHA256) {
+		writeError(w, http.StatusBadRequest, "sha256_mismatch", "uploaded payload sha256 does not match metadata sha256")
+		return
+	}
+	if _, err := h.meta.SaveDiagnosticArtifactBlob(r.Context(), art.EventID, art.ContentType, raw); err != nil {
+		writeError(w, http.StatusInternalServerError, "store_failed", err.Error())
+		return
+	}
+	if err := h.store.MarkDiagnosticArtifactUploaded(r.Context(), art.EventID); err != nil {
+		writeError(w, http.StatusInternalServerError, "mark_uploaded_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"event_id":      art.EventID,
+		"artifact_type": art.ArtifactType,
+		"content_type":  art.ContentType,
+		"size_bytes":    len(raw),
+		"sha256":        digest,
+		"masked":        true,
+		"upload_status": "uploaded",
+	})
+}
+
+// handleGetDiagnosticArtifactContent serves an uploaded masked screenshot or layout snapshot JSON
+// after enforcing RBAC (PermSessionLookup) and persisting an immutable audit trail entry.
+func (h *Handler) handleGetDiagnosticArtifactContent(w http.ResponseWriter, r *http.Request) {
+	eventID := strings.TrimSpace(r.PathValue("event_id"))
+	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	principal, _, status, code, msg := h.authz.AuthorizeScoped(r, auth.PermSessionLookup, strings.TrimSpace(r.URL.Query().Get("app_id")))
+	if status != 0 {
+		writeError(w, status, code, msg)
+		return
+	}
+	if len(reason) < 4 {
+		writeError(w, http.StatusBadRequest, "missing_audit_reason", "audit reason (min 4 chars) is strictly required to view diagnostic artifact content")
+		return
+	}
+	art, found, err := h.store.GetDiagnosticArtifact(r.Context(), eventID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lookup_failed", err.Error())
+		return
+	}
+	if !found || art == nil {
+		writeError(w, http.StatusNotFound, "artifact_not_found", "diagnostic artifact not found")
+		return
+	}
+	if !art.Masked {
+		writeError(w, http.StatusForbidden, "unmasked_artifact_blocked", "unmasked artifacts cannot be served")
+		return
+	}
+	data, ok, err := h.meta.GetDiagnosticArtifactBlob(r.Context(), art.EventID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "blob_read_failed", err.Error())
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "artifact_blob_missing", "artifact binary content has not been uploaded yet")
+		return
+	}
+	if err := h.meta.AppendAuditLog(r.Context(), storage.AuditLogEntry{
+		TimestampMS: time.Now().UTC().UnixMilli(),
+		Actor:       principal.Actor,
+		Role:        string(principal.Role),
+		Action:      "artifact_view",
+		TargetType:  "diagnostic_artifact",
+		TargetHash:  art.EventID,
+		Reason:      reason,
+		RemoteIP:    r.RemoteAddr,
+		ResultCount: 1,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "audit_log_failed", "refusing to serve artifact without persisted audit entry: "+err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", art.ContentType)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

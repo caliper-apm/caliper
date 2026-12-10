@@ -4,7 +4,16 @@ import { api } from '../api.ts';
 import { EChart } from '../components/EChart.tsx';
 import { formatTime } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
-import type { DailyTrendPoint, GlobalFilters, IssueStatus, IssueSummary, ReleaseRecord } from '../types.ts';
+import type {
+  DailyTrendPoint,
+  DiagnosticArtifactRecord,
+  GlobalFilters,
+  IssueStatus,
+  IssueSummary,
+  ReleaseRecord,
+  SessionLookupResponse,
+  SessionTimelineEvent,
+} from '../types.ts';
 
 interface Props {
   filters: GlobalFilters;
@@ -13,7 +22,7 @@ interface Props {
   lang: Lang;
   initialFingerprint?: string | null;
   onClearInitialFingerprint?: () => void;
-  onTraceUser?: (targetType: 'user_hash' | 'install_hash', hash: string) => void;
+  onTraceUser?: (targetType: 'session_id' | 'user_hash' | 'install_hash', hash: string) => void;
   onMutated?: () => void;
 }
 
@@ -55,6 +64,121 @@ function breakdownBarOption(data: Record<string, number> | undefined, color: str
   };
 }
 
+function formatRelDelta(evMs: number, anchorMs: number | null): string {
+  if (anchorMs == null) return '';
+  const diff = evMs - anchorMs;
+  if (diff === 0) return '0ms (FAULT)';
+  const sign = diff > 0 ? '+' : '-';
+  const abs = Math.abs(diff);
+  if (abs < 1000) return `${sign}${abs}ms`;
+  return `${sign}${(abs / 1000).toFixed(2)}s`;
+}
+
+function timelineKindGroup(kind: string): 'fault' | 'launch' | 'span' | 'network' | 'perf' | 'artifact' | 'other' {
+  if (kind === 'crash' || kind === 'anr' || kind === 'abnormal_exit') return 'fault';
+  if (kind === 'startup' || kind === 'screen_load') return 'launch';
+  if (kind === 'span') return 'span';
+  if (kind.startsWith('network_')) return 'network';
+  if (kind === 'fluency_window' || kind === 'resource_window' || kind === 'js_longtask_window') return 'perf';
+  if (kind === 'diagnostic_artifact') return 'artifact';
+  return 'other';
+}
+
+function timelineBadgeClass(kind: string): string {
+  switch (timelineKindGroup(kind)) {
+    case 'fault': return 'red';
+    case 'launch': return 'purple';
+    case 'network': return 'green';
+    case 'perf': return 'amber';
+    default: return 'blue';
+  }
+}
+
+function sessionMixChartOption(events: SessionTimelineEvent[], lang: Lang): ECBasicOption {
+  const counts: Record<string, number> = {};
+  for (const ev of events) {
+    counts[ev.kind] = (counts[ev.kind] ?? 0) + 1;
+  }
+  const colorByKind: Record<string, string> = {
+    crash: '#f53f3f',
+    anr: '#f53f3f',
+    abnormal_exit: '#722ed1',
+    startup: '#722ed1',
+    screen_load: '#165dff',
+    span: '#0fc6c2',
+    network_transport: '#00b42a',
+    network_summary: '#00b42a',
+    fluency_window: '#ff7d00',
+    resource_window: '#86909c',
+    js_longtask_window: '#ff7d00',
+    diagnostic_artifact: '#4080ff',
+  };
+  const entries = Object.entries(counts).sort((a, b) => a[1] - b[1]);
+  return {
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { top: 8, right: 32, bottom: 18, left: 130 },
+    xAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#f2f3f5' } } },
+    yAxis: { type: 'category', data: entries.map(([k]) => k), axisLabel: { color: '#86909c', fontSize: 11 } },
+    series: [
+      {
+        name: lang === 'zh' ? '事件数' : 'Events',
+        type: 'bar',
+        barMaxWidth: 14,
+        data: entries.map(([k, v]) => ({ value: v, itemStyle: { color: colorByKind[k] ?? '#165dff', borderRadius: [0, 3, 3, 0] } })),
+        label: { show: true, position: 'right', fontSize: 11, color: '#86909c' },
+      },
+    ],
+  };
+}
+
+interface LayoutNode {
+  class?: string;
+  id?: string;
+  bounds?: number[];
+  masked?: boolean;
+  children?: LayoutNode[];
+}
+
+function LayoutTreeNodeView({ node, depth = 0 }: { node: LayoutNode; depth?: number }) {
+  const [expanded, setExpanded] = useState(true);
+  const children = Array.isArray(node.children) ? node.children : [];
+  const hasChildren = children.length > 0;
+  return (
+    <div className="layout-tree-node">
+      <div className="layout-tree-row">
+        {hasChildren ? (
+          <button
+            type="button"
+            className="layout-tree-toggle"
+            onClick={() => setExpanded(prev => !prev)}
+            aria-label={expanded ? 'Collapse node' : 'Expand node'}
+          >
+            {expanded ? '▾' : '▸'}
+          </button>
+        ) : (
+          <span className="kpi-meta mono" style={{ width: 16, textAlign: 'center' }}>·</span>
+        )}
+        <strong className="mono">{node.class || 'View'}</strong>
+        {node.id && <span className="badge blue mono">#{node.id}</span>}
+        {Array.isArray(node.bounds) && node.bounds.length === 4 && (
+          <span className="mono kpi-meta">
+            [{node.bounds[0]}, {node.bounds[1]} → {node.bounds[2]}×{node.bounds[3]}]
+          </span>
+        )}
+        {node.masked && <span className="badge green">MASKED</span>}
+        {hasChildren && !expanded && <span className="kpi-meta">({children.length} children)</span>}
+      </div>
+      {hasChildren && expanded && (
+        <div className="layout-tree-children">
+          {children.map((child, idx) => (
+            <LayoutTreeNodeView key={`${depth}-${idx}-${child.id ?? child.class ?? 'node'}`} node={child} depth={depth + 1} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function StabilityPage({
   filters,
   releases,
@@ -71,13 +195,76 @@ export function StabilityPage({
   const [statusFilter, setStatusFilter] = useState<'all' | IssueStatus>('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<IssueSummary | null>(null);
-  const [drawerTab, setDrawerTab] = useState<'stack' | 'impact' | 'crumbs' | 'releases'>('stack');
+  const [drawerTab, setDrawerTab] = useState<'stack' | 'timeline' | 'impact' | 'crumbs' | 'releases'>('stack');
   const [triageStatus, setTriageStatus] = useState<IssueStatus>('open');
   const [triageAssignee, setTriageAssignee] = useState('');
   const [triageResolvedVer, setTriageResolvedVer] = useState('');
   const [triageNote, setTriageNote] = useState('');
   const [triageMsg, setTriageMsg] = useState('');
+  const [timelineReason, setTimelineReason] = useState('');
+  const [timelineApiKey, setTimelineApiKey] = useState('');
+  const [timelineRes, setTimelineRes] = useState<SessionLookupResponse | null>(null);
+  const [timelineArtifacts, setTimelineArtifacts] = useState<DiagnosticArtifactRecord[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState('');
+  const [timelineKindFilter, setTimelineKindFilter] = useState<'all' | 'fault' | 'launch' | 'span' | 'network' | 'perf' | 'artifact'>('all');
+  const [timelineOrder, setTimelineOrder] = useState<'asc' | 'desc'>('asc');
+  const [previewArt, setPreviewArt] = useState<DiagnosticArtifactRecord | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [previewLayoutDoc, setPreviewLayoutDoc] = useState<Record<string, unknown> | null>(null);
+  const [previewRawText, setPreviewRawText] = useState<string | null>(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (previewImageUrl) URL.revokeObjectURL(previewImageUrl);
+    };
+  }, [previewImageUrl]);
+
+  function clearArtifactPreview() {
+    setPreviewArt(null);
+    setPreviewLoading(false);
+    setPreviewError('');
+    setPreviewImageUrl(null);
+    setPreviewLayoutDoc(null);
+    setPreviewRawText(null);
+  }
+
+  async function previewArtifact(art: DiagnosticArtifactRecord) {
+    const reason = timelineReason.trim() || `ISSUE-${(selected?.fingerprint ?? art.event_id).slice(0, 18)}`;
+    if (reason.length < 4) {
+      setPreviewError(lang === 'zh' ? '请先在上方填写至少 4 字符的审计原因。' : 'Enter an audit reason (min 4 chars) above first.');
+      return;
+    }
+    setPreviewArt(art);
+    setPreviewLoading(true);
+    setPreviewError('');
+    setPreviewImageUrl(null);
+    setPreviewLayoutDoc(null);
+    setPreviewRawText(null);
+    try {
+      const res = await api.diagnosticArtifactBlob(art.event_id, reason, timelineApiKey || undefined);
+      if (res.contentType.startsWith('image/')) {
+        setPreviewImageUrl(URL.createObjectURL(res.blob));
+      } else if (res.text) {
+        try {
+          const parsed = JSON.parse(res.text) as Record<string, unknown>;
+          setPreviewLayoutDoc(parsed);
+        } catch {
+          setPreviewRawText(res.text);
+        }
+      } else {
+        setPreviewRawText(`Binary payload (${res.contentType}, ${res.blob.size} bytes)`);
+      }
+      onMutated?.();
+    } catch (err) {
+      setPreviewError(String(err));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -143,16 +330,70 @@ export function StabilityPage({
     setTriageMsg('');
   }
 
+  async function loadIssueTimeline(item: IssueSummary, reasonOverride?: string) {
+    const reason = (reasonOverride ?? timelineReason).trim() || `ISSUE-${item.fingerprint.slice(0, 18)}`;
+    if (reason.length < 4) {
+      setTimelineError(lang === 'zh' ? '审计原因至少 4 个字符（例如工单号）。' : 'Audit reason must be at least 4 characters.');
+      return;
+    }
+    const sid = item.sample_session_id;
+    const uhash = item.sample_user_hash;
+    const ihash = item.sample_install_hash;
+    if (!sid && !uhash && !ihash) {
+      setTimelineRes(null);
+      setTimelineArtifacts([]);
+      setTimelineError('');
+      return;
+    }
+    setTimelineLoading(true);
+    setTimelineError('');
+    try {
+      const [tlRes, artRes] = await Promise.all([
+        sid
+          ? api.sessionTimeline(sid, { reason, platform: filters.platform, limit: 200 }, timelineApiKey || undefined)
+          : api.lookupSession({
+              userHash: uhash || undefined,
+              installHash: !uhash ? ihash : undefined,
+              reason,
+              platform: filters.platform,
+            }, timelineApiKey || undefined),
+        item.sample_event_id
+          ? api.diagnosticArtifacts(filters, item.sample_event_id).catch(() => ({ artifacts: [] as DiagnosticArtifactRecord[] }))
+          : Promise.resolve({ artifacts: [] as DiagnosticArtifactRecord[] }),
+      ]);
+      setTimelineRes(tlRes);
+      setTimelineArtifacts(artRes.artifacts ?? []);
+    } catch (err) {
+      setTimelineError(String(err));
+    } finally {
+      setTimelineLoading(false);
+    }
+  }
+
   function openDetail(item: IssueSummary) {
     setSelected(item);
     setDrawerTab('stack');
     hydrateTriageForm(item);
+    const defaultReason = `ISSUE-${item.fingerprint.slice(0, 18)}`;
+    setTimelineReason(defaultReason);
+    setTimelineRes(null);
+    setTimelineArtifacts([]);
+    setTimelineError('');
+    setTimelineKindFilter('all');
+    clearArtifactPreview();
     api.issueDetail(item.fingerprint, filters)
       .then(full => {
         setSelected(full);
         hydrateTriageForm(full);
       })
       .catch(() => {});
+  }
+
+  function switchToTimelineTab(item: IssueSummary) {
+    setDrawerTab('timeline');
+    if (!timelineRes && !timelineLoading) {
+      void loadIssueTimeline(item);
+    }
   }
 
   async function saveTriage(e: FormEvent) {
@@ -197,6 +438,30 @@ export function StabilityPage({
   const releaseChartOption = useMemo(
     () => breakdownBarOption(selected?.release_breakdown, '#ff7d00', lang),
     [selected?.release_breakdown, lang],
+  );
+  const timelineEventsSorted = useMemo(() => {
+    const raw = timelineRes?.events ?? [];
+    const filtered = timelineKindFilter === 'all'
+      ? raw
+      : raw.filter(ev => timelineKindGroup(ev.kind) === timelineKindFilter);
+    return [...filtered].sort((a, b) =>
+      timelineOrder === 'asc'
+        ? a.occurred_at_ms - b.occurred_at_ms || a.event_id.localeCompare(b.event_id)
+        : b.occurred_at_ms - a.occurred_at_ms || a.event_id.localeCompare(b.event_id),
+    );
+  }, [timelineRes?.events, timelineKindFilter, timelineOrder]);
+  const timelineFaultAnchorMs = useMemo(() => {
+    const evs = timelineRes?.events ?? [];
+    if (selected?.sample_event_id) {
+      const exact = evs.find(e => e.event_id === selected.sample_event_id);
+      if (exact) return exact.occurred_at_ms;
+    }
+    const fault = evs.find(e => timelineKindGroup(e.kind) === 'fault');
+    return fault ? fault.occurred_at_ms : null;
+  }, [timelineRes?.events, selected?.sample_event_id]);
+  const timelineMixOption = useMemo(
+    () => sessionMixChartOption(timelineRes?.events ?? [], lang),
+    [timelineRes?.events, lang],
   );
 
   return (
@@ -320,7 +585,7 @@ export function StabilityPage({
       </div>
 
       {selected && (
-        <div className="drawer-backdrop" onClick={() => setSelected(null)}>
+        <div className="drawer-backdrop" onClick={() => { setSelected(null); clearArtifactPreview(); }}>
           <div className="drawer" onClick={e => e.stopPropagation()}>
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
@@ -332,29 +597,45 @@ export function StabilityPage({
                       {selected.symbol_status} ({selected.resolved_frames ?? 0})
                     </span>
                   )}
+                  {selected.sample_session_id && (
+                    <span className="badge blue mono">session:{selected.sample_session_id.slice(0, 8)}</span>
+                  )}
                 </div>
                 <h2 className="card-title">{selected.title}</h2>
                 <div className="mono kpi-meta">{selected.fingerprint}</div>
               </div>
               <div className="filter-group">
-                {onTraceUser && (selected.sample_user_hash || selected.sample_install_hash) && (
+                {(selected.sample_session_id || selected.sample_user_hash || selected.sample_install_hash) && (
                   <button
                     className="btn primary"
-                    onClick={() => {
-                      const isUser = Boolean(selected.sample_user_hash);
-                      const targetHash = selected.sample_user_hash || selected.sample_install_hash || '';
-                      setSelected(null);
-                      onTraceUser(isUser ? 'user_hash' : 'install_hash', targetHash);
-                    }}
+                    onClick={() => switchToTimelineTab(selected)}
                   >
-                    {lang === 'zh' ? '单点追查样本会话 ↗' : 'Trace Sample Session ↗'}
+                    {t(lang, 'tabSessionTimeline')}
                   </button>
                 )}
-                <button className="btn" onClick={() => setSelected(null)}>{lang === 'zh' ? '关闭' : 'Close'}</button>
+                {onTraceUser && (selected.sample_session_id || selected.sample_user_hash || selected.sample_install_hash) && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      const targetType = selected.sample_session_id
+                        ? 'session_id'
+                        : selected.sample_user_hash
+                          ? 'user_hash'
+                          : 'install_hash';
+                      const targetHash = selected.sample_session_id || selected.sample_user_hash || selected.sample_install_hash || '';
+                      setSelected(null);
+                      clearArtifactPreview();
+                      onTraceUser(targetType, targetHash);
+                    }}
+                  >
+                    {lang === 'zh' ? '深度诊断追查 ↗' : 'Deep Lookup ↗'}
+                  </button>
+                )}
+                <button className="btn" onClick={() => { setSelected(null); clearArtifactPreview(); }}>{lang === 'zh' ? '关闭' : 'Close'}</button>
               </div>
             </div>
 
-            <form onSubmit={saveTriage} style={{ padding: 12, background: '#f7f8fa', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <form onSubmit={saveTriage} className="drawer-subtle-box">
               <div className="form-grid">
                 <label className="field">{lang === 'zh' ? '流转状态' : 'Triage Status'}
                   <select value={triageStatus} onChange={e => setTriageStatus(e.target.value as IssueStatus)}>
@@ -392,6 +673,9 @@ export function StabilityPage({
               <button className={drawerTab === 'stack' ? 'active' : ''} onClick={() => setDrawerTab('stack')}>
                 {lang === 'zh' ? '符号化源码堆栈' : 'Symbolicated Stack'}
               </button>
+              <button className={drawerTab === 'timeline' ? 'active' : ''} onClick={() => switchToTimelineTab(selected)}>
+                {t(lang, 'tabSessionTimeline')}{timelineRes ? ` (${timelineRes.events.length})` : ''}
+              </button>
               <button className={drawerTab === 'impact' ? 'active' : ''} onClick={() => setDrawerTab('impact')}>
                 {lang === 'zh' ? '机型 / 系统 / 版本分布' : 'Device / OS / Release Impact'}
               </button>
@@ -422,6 +706,260 @@ export function StabilityPage({
                         </div>
                       ))}
                 </div>
+              </div>
+            )}
+
+            {drawerTab === 'timeline' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <form
+                  className="drawer-subtle-box"
+                  onSubmit={e => {
+                    e.preventDefault();
+                    void loadIssueTimeline(selected);
+                  }}
+                >
+                  <div className="form-grid">
+                    <label className="field">
+                      {lang === 'zh' ? '追查目标' : 'Target'}
+                      <input
+                        readOnly
+                        className="mono"
+                        value={
+                          selected.sample_session_id
+                            ? `session_id=${selected.sample_session_id}`
+                            : selected.sample_user_hash
+                              ? `user_hash=${selected.sample_user_hash}`
+                              : selected.sample_install_hash
+                                ? `install_hash=${selected.sample_install_hash}`
+                                : '—'
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      {lang === 'zh' ? '审计原因 / 工单号 (必填)' : 'Audit Reason / Ticket'}
+                      <input
+                        value={timelineReason}
+                        onChange={e => setTimelineReason(e.target.value)}
+                        placeholder={t(lang, 'timelineAuditPlaceholder')}
+                        minLength={4}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      {lang === 'zh' ? 'API Key (RBAC 可选)' : 'API Key (RBAC optional)'}
+                      <input
+                        type="password"
+                        value={timelineApiKey}
+                        onChange={e => setTimelineApiKey(e.target.value)}
+                        placeholder="X-Caliper-Key"
+                      />
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
+                    <span className="kpi-meta">
+                      {timelineRes
+                        ? `${lang === 'zh' ? '强审计查询完成' : 'Audited'}: ${timelineRes.target_type}=${timelineRes.target_hash} · ${timelineRes.events.length} ${t(lang, 'liveEventsUnit')} (${timelineRes.actor})`
+                        : (lang === 'zh' ? '每次会话时间线拉取都会写入不可篡改审计日志' : 'Every session timeline lookup is recorded in the immutable audit log')}
+                    </span>
+                    <button className="btn primary" type="submit" disabled={timelineLoading}>
+                      {timelineLoading ? (lang === 'zh' ? '加载中…' : 'Loading…') : (lang === 'zh' ? '加载时间线' : 'Load Timeline')}
+                    </button>
+                  </div>
+                </form>
+
+                {timelineError && <div className="banner red"><span>{timelineError}</span></div>}
+
+                {timelineRes && timelineRes.events.length > 0 && (
+                  <>
+                    <div className="drawer-subtle-box">
+                      <div className="kpi-label" style={{ marginBottom: 4 }}>
+                        {lang === 'zh' ? '会话事件构成分布 (Event Mix)' : 'Session Event Composition'}
+                      </div>
+                      <EChart option={timelineMixOption} height={Math.max(120, Math.min(220, Object.keys(timelineRes.events.reduce<Record<string, number>>((acc, e) => { acc[e.kind] = 1; return acc; }, {})).length * 26 + 34))} />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div className="sub-tabs" style={{ flexWrap: 'wrap' }}>
+                        {([
+                          { id: 'all', label: `${lang === 'zh' ? '全部' : 'All'} (${timelineRes.events.length})` },
+                          { id: 'fault', label: lang === 'zh' ? '故障' : 'Fault' },
+                          { id: 'launch', label: lang === 'zh' ? '启动/页面' : 'Launch/Screen' },
+                          { id: 'span', label: 'Span' },
+                          { id: 'network', label: lang === 'zh' ? '网络' : 'Network' },
+                          { id: 'perf', label: lang === 'zh' ? '流畅度/资源' : 'Fluency/Res' },
+                          { id: 'artifact', label: lang === 'zh' ? '产物' : 'Artifacts' },
+                        ] as const).map(chip => (
+                          <button
+                            key={chip.id}
+                            className={timelineKindFilter === chip.id ? 'active' : ''}
+                            onClick={() => setTimelineKindFilter(chip.id)}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        className="btn"
+                        type="button"
+                        onClick={() => setTimelineOrder(o => (o === 'asc' ? 'desc' : 'asc'))}
+                      >
+                        {timelineOrder === 'asc'
+                          ? (lang === 'zh' ? '正序（起→止）↑' : 'Chronological ↑')
+                          : (lang === 'zh' ? '倒序（最新在前）↓' : 'Newest First ↓')}
+                      </button>
+                    </div>
+
+                    <div className="timeline">
+                      {timelineEventsSorted.map(ev => {
+                        const isFault = ev.event_id === selected.sample_event_id || timelineKindGroup(ev.kind) === 'fault';
+                        const rel = formatRelDelta(ev.occurred_at_ms, timelineFaultAnchorMs);
+                        return (
+                          <div key={ev.event_id} className={`timeline-item${isFault ? ' is-fault' : ''}`}>
+                            <div className="timeline-card">
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <span className={`badge ${timelineBadgeClass(ev.kind)}`}>{ev.kind}</span>
+                                  {ev.scene && <span className="badge slate mono">{ev.scene}</span>}
+                                  <span className="badge slate">v{ev.app_version}</span>
+                                </div>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                  {rel && <span className="timeline-rel-delta">{rel}</span>}
+                                  <span className="mono kpi-meta">{formatTime(ev.occurred_at_ms).slice(5, 19)}</span>
+                                </div>
+                              </div>
+                              <div className="mono" style={{ marginTop: 5, fontSize: 12, wordBreak: 'break-word' }}>{ev.summary}</div>
+                              {ev.breadcrumbs && ev.breadcrumbs.length > 0 && (
+                                <div className="timeline-crumbs">
+                                  <div className="kpi-meta" style={{ fontWeight: 600 }}>
+                                    {lang === 'zh' ? `附带面包屑 (${ev.breadcrumbs.length})` : `Attached Breadcrumbs (${ev.breadcrumbs.length})`}
+                                  </div>
+                                  {ev.breadcrumbs.map((b, idx) => (
+                                    <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 11.5, flexWrap: 'wrap' }}>
+                                      <span className="badge blue">{b.category}</span>
+                                      <span className="mono kpi-meta">{formatTime(b.timestamp_ms).slice(11, 19)}</span>
+                                      <span>{b.message}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {timelineEventsSorted.length === 0 && (
+                        <div className="empty">{lang === 'zh' ? '该筛选条件下无事件。' : 'No events match this kind filter.'}</div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {timelineRes && timelineRes.events.length === 0 && !timelineLoading && (
+                  <div className="empty">{t(lang, 'timelineEmpty')}</div>
+                )}
+
+                {timelineArtifacts.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="kpi-label">{t(lang, 'timelineArtifacts')} ({timelineArtifacts.length})</div>
+                    <div className="artifact-grid">
+                      {timelineArtifacts.map(art => {
+                        const isUploaded = art.upload_status === 'uploaded';
+                        const isActivePreview = previewArt?.event_id === art.event_id;
+                        return (
+                          <div key={art.event_id} className="artifact-card" style={isActivePreview ? { borderColor: 'var(--primary)' } : undefined}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <strong className="mono">{art.artifact_type}</strong>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <span className="badge green">{art.masked ? 'MASKED · Zero-PII' : 'UNMASKED'}</span>
+                                <span className={`badge ${isUploaded ? 'blue' : 'slate'}`}>{art.upload_status}</span>
+                              </div>
+                            </div>
+                            <div className="mono kpi-meta">
+                              {art.content_type} · {(art.size_bytes / 1024).toFixed(1)} KiB
+                              {art.width_px && art.height_px ? ` · ${art.width_px}×${art.height_px}` : ''}
+                            </div>
+                            <div className="mono kpi-meta">sha256: {art.sha256.slice(0, 16)}…</div>
+                            {isUploaded && art.masked && (
+                              <div style={{ marginTop: 4 }}>
+                                <button
+                                  type="button"
+                                  className={`btn${isActivePreview ? ' primary' : ''}`}
+                                  disabled={previewLoading && isActivePreview}
+                                  onClick={() => void previewArtifact(art)}
+                                >
+                                  {previewLoading && isActivePreview
+                                    ? (lang === 'zh' ? '加载打码产物…' : 'Loading…')
+                                    : t(lang, 'previewArtifactBtn')}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {previewError && <div className="banner red"><span>{previewError}</span></div>}
+
+                    {previewArt && !previewError && (
+                      <div className="artifact-preview-box">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <strong className="mono">{previewArt.artifact_type}</strong>
+                            <span className="badge green">MASKED · Zero-PII</span>
+                            <span className="badge amber">Audited · artifact_view</span>
+                          </div>
+                          <button type="button" className="btn" onClick={clearArtifactPreview}>
+                            {lang === 'zh' ? '关闭预览' : 'Close Preview'}
+                          </button>
+                        </div>
+
+                        {previewLoading && (
+                          <div className="empty">{lang === 'zh' ? '正在通过强审计接口拉取打码产物…' : 'Fetching audited masked artifact…'}</div>
+                        )}
+
+                        {previewImageUrl && (
+                          <div className="artifact-preview-img-wrap">
+                            <img
+                              className="artifact-preview-img"
+                              src={previewImageUrl}
+                              alt={`Masked ${previewArt.artifact_type} wireframe`}
+                            />
+                          </div>
+                        )}
+
+                        {previewLayoutDoc && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                              {typeof previewLayoutDoc.schema === 'string' && (
+                                <span className="badge slate mono">{previewLayoutDoc.schema}</span>
+                              )}
+                              {typeof previewLayoutDoc.pii_mode === 'string' && (
+                                <span className="badge green mono">{previewLayoutDoc.pii_mode}</span>
+                              )}
+                              {typeof previewLayoutDoc.screen === 'string' && (
+                                <span className="badge blue mono">screen:{previewLayoutDoc.screen}</span>
+                              )}
+                            </div>
+                            {previewLayoutDoc.root && typeof previewLayoutDoc.root === 'object' ? (
+                              <LayoutTreeNodeView node={previewLayoutDoc.root as LayoutNode} />
+                            ) : (
+                              <pre className="stack-box" style={{ maxHeight: 260, overflow: 'auto' }}>
+                                {JSON.stringify(previewLayoutDoc, null, 2)}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+
+                        {previewRawText && (
+                          <pre className="stack-box" style={{ maxHeight: 240, overflow: 'auto' }}>{previewRawText}</pre>
+                        )}
+
+                        <div className="mono kpi-meta">
+                          event_id={previewArt.event_id} · {previewArt.content_type} · sha256={previewArt.sha256.slice(0, 24)}…
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

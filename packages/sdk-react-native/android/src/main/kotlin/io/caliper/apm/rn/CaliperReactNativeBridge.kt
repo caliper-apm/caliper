@@ -39,7 +39,11 @@ class CaliperReactNativeBridge(
         }
     }
 
-    /** Primary bridge method matching TypeScript `CaliperNativeBridgeSpec.enqueueEvent`. */
+    /**
+     * Primary bridge method matching TypeScript `CaliperNativeBridgeSpec.enqueueEvent`.
+     * Routes `js_longtask_window`, `network_summary`, `crash`, `custom_scene`, `screen_load`,
+     * and `span` payloads directly into Native `CaliperClient`, which owns and attaches `session_id`.
+     */
     fun enqueueEvent(kind: String, scene: String, windowId: String?, payloadJson: String) {
         val bypass = kind == "crash" || kind == "anr" || kind == "abnormal_exit"
         client.enqueue(

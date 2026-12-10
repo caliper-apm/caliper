@@ -129,6 +129,7 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /v1/stability/issues", h.withPerm(auth.PermReadAnalytics, h.handleIssues))
 	h.mux.HandleFunc("GET /v1/stability/issues/{fingerprint}", h.withPerm(auth.PermReadAnalytics, h.handleIssueDetail))
 	h.mux.HandleFunc("GET /v1/sessions/lookup", h.handleSessionLookup)
+	h.mux.HandleFunc("GET /v1/sessions/{session_id}/timeline", h.handleSessionTimeline)
 	h.mux.HandleFunc("GET /v1/audit/logs", h.withPerm(auth.PermReadAuditLogs, h.handleListAuditLogs))
 	h.mux.HandleFunc("POST /v1/mcp", h.handleMCP)
 	h.registerV1DiagnosticsRoutes()
@@ -802,6 +803,8 @@ func (h *Handler) handleIssueDetail(w http.ResponseWriter, r *http.Request) {
 		"release_breakdown":   issue.ReleaseBreakdown,
 		"sample_user_hash":    issue.SampleUserHash,
 		"sample_install_hash": issue.SampleInstallHash,
+		"sample_session_id":   issue.SampleSessionID,
+		"sample_event_id":     issue.SampleEventID,
 		"status":              issue.Status,
 		"assignee":            issue.Assignee,
 		"note":                issue.Note,
@@ -929,6 +932,14 @@ func (h *Handler) handleScanRegressions(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
+	h.serveSessionLookup(w, r, strings.TrimSpace(r.URL.Query().Get("session_id")))
+}
+
+func (h *Handler) handleSessionTimeline(w http.ResponseWriter, r *http.Request) {
+	h.serveSessionLookup(w, r, strings.TrimSpace(r.PathValue("session_id")))
+}
+
+func (h *Handler) serveSessionLookup(w http.ResponseWriter, r *http.Request, sessionID string) {
 	q := r.URL.Query()
 	appID := strings.TrimSpace(q.Get("app_id"))
 	principal, scopedAppID, status, code, msg := h.authz.AuthorizeScoped(r, auth.PermSessionLookup, appID)
@@ -938,11 +949,16 @@ func (h *Handler) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	appID = scopedAppID
 
+	if sessionID != "" && !protocol.ValidSessionID(sessionID) {
+		writeError(w, http.StatusBadRequest, "invalid_session_id", "session_id must be 8-64 chars of [A-Za-z0-9-]")
+		return
+	}
+
 	installHash := strings.TrimSpace(q.Get("install_hash"))
 	userHash := strings.TrimSpace(q.Get("user_hash"))
 	reason := strings.TrimSpace(q.Get("reason"))
-	if installHash == "" && userHash == "" {
-		writeError(w, http.StatusBadRequest, "missing_target", "install_hash or user_hash is required")
+	if sessionID == "" && installHash == "" && userHash == "" {
+		writeError(w, http.StatusBadRequest, "missing_target", "session_id, install_hash or user_hash is required")
 		return
 	}
 	if len(reason) < 4 {
@@ -959,6 +975,7 @@ func (h *Handler) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
 	events, err := h.store.QuerySessionTimeline(r.Context(), storage.SessionLookupFilter{
 		AppID:       appID,
 		Platform:    strings.TrimSpace(q.Get("platform")),
+		SessionID:   sessionID,
 		InstallHash: installHash,
 		UserHash:    userHash,
 		Limit:       limit,
@@ -973,6 +990,10 @@ func (h *Handler) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
 	if userHash != "" {
 		targetType = "user_hash"
 		targetHash = userHash
+	}
+	if sessionID != "" {
+		targetType = "session_id"
+		targetHash = sessionID
 	}
 	auditEntry := storage.AuditLogEntry{
 		TimestampMS: time.Now().UTC().UnixMilli(),

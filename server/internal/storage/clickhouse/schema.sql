@@ -213,6 +213,7 @@ CREATE TABLE IF NOT EXISTS caliper_stability_events (
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, fingerprint, day_utc, event_id)
 TTL day_utc + INTERVAL 180 DAY;
+ALTER TABLE caliper_stability_events ADD COLUMN IF NOT EXISTS session_id String DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS caliper_session_timeline (
     event_id       String,
@@ -234,6 +235,8 @@ CREATE TABLE IF NOT EXISTS caliper_session_timeline (
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, install_hash, user_hash, occurred_at_ms, event_id)
 TTL day_utc + INTERVAL 30 DAY;
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS session_id String DEFAULT '';
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS breadcrumbs_json String DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS caliper_cpu_profiles (
     profile_id         String,
@@ -281,4 +284,94 @@ CREATE TABLE IF NOT EXISTS caliper_heap_snapshots (
 ) ENGINE = ReplacingMergeTree(ingested_at_ms)
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, app_version, occurred_at_ms, snapshot_id)
+TTL day_utc + INTERVAL 30 DAY;
+
+CREATE TABLE IF NOT EXISTS caliper_screen_load_events (
+    event_id         String,
+    ingested_at_ms   UInt64,
+    occurred_at_ms   UInt64,
+    day_utc          Date,
+    app_id           LowCardinality(String),
+    platform         LowCardinality(String),
+    env              LowCardinality(String),
+    app_version      LowCardinality(String),
+    build_number     LowCardinality(String),
+    adapter          LowCardinality(String),
+    device_model     LowCardinality(String) DEFAULT '',
+    os_version       LowCardinality(String) DEFAULT '',
+    policy_id        LowCardinality(String),
+    scene            LowCardinality(String),
+    screen_name      LowCardinality(String),
+    result           LowCardinality(String),
+    ttid_ms          Float64 DEFAULT 0,
+    ttid_buckets     Array(UInt64),
+    ttid_sketch_bin  Int32 DEFAULT -2147483648,
+    has_ttfd         UInt8 DEFAULT 0,
+    ttfd_ms          Float64 DEFAULT 0,
+    ttfd_buckets     Array(UInt64),
+    ttfd_sketch_bin  Int32 DEFAULT -2147483648
+) ENGINE = ReplacingMergeTree(ingested_at_ms)
+PARTITION BY toYYYYMM(day_utc)
+ORDER BY (app_id, platform, env, app_version, screen_name, day_utc, event_id)
+TTL day_utc + INTERVAL 90 DAY;
+
+CREATE TABLE IF NOT EXISTS caliper_spans (
+    event_id          String,
+    ingested_at_ms    UInt64,
+    occurred_at_ms    UInt64,
+    day_utc           Date,
+    app_id            LowCardinality(String),
+    platform          LowCardinality(String),
+    env               LowCardinality(String),
+    app_version       LowCardinality(String),
+    build_number      LowCardinality(String),
+    adapter           LowCardinality(String),
+    device_model      LowCardinality(String) DEFAULT '',
+    os_version        LowCardinality(String) DEFAULT '',
+    policy_id         LowCardinality(String),
+    scene             LowCardinality(String),
+    session_id        String DEFAULT '',
+    trace_id          String,
+    span_id           String,
+    parent_span_id    String DEFAULT '',
+    name              LowCardinality(String),
+    status            LowCardinality(String),
+    start_time_ms     UInt64,
+    duration_ms       Float64,
+    attributes_json   String DEFAULT '{}',
+    checkpoints_json  String DEFAULT '[]'
+) ENGINE = ReplacingMergeTree(ingested_at_ms)
+PARTITION BY toYYYYMM(day_utc)
+ORDER BY (app_id, trace_id, start_time_ms, span_id)
+TTL day_utc + INTERVAL 30 DAY;
+
+CREATE TABLE IF NOT EXISTS caliper_diagnostic_artifacts (
+    event_id          String,
+    ingested_at_ms    UInt64,
+    occurred_at_ms    UInt64,
+    day_utc           Date,
+    app_id            LowCardinality(String),
+    platform          LowCardinality(String),
+    env               LowCardinality(String),
+    app_version       LowCardinality(String),
+    build_number      LowCardinality(String),
+    adapter           LowCardinality(String),
+    device_model      LowCardinality(String) DEFAULT '',
+    os_version        LowCardinality(String) DEFAULT '',
+    policy_id         LowCardinality(String),
+    session_id        String DEFAULT '',
+    install_hash      String DEFAULT '',
+    artifact_type     LowCardinality(String),
+    trigger_event_id  String,
+    trigger_kind      LowCardinality(String),
+    content_type      LowCardinality(String),
+    size_bytes        UInt64,
+    sha256            String,
+    masked            UInt8,
+    width_px          UInt32 DEFAULT 0,
+    height_px         UInt32 DEFAULT 0,
+    upload_status     LowCardinality(String) DEFAULT 'metadata_only'
+) ENGINE = ReplacingMergeTree(ingested_at_ms)
+PARTITION BY toYYYYMM(day_utc)
+ORDER BY (app_id, trigger_event_id, occurred_at_ms, event_id)
 TTL day_utc + INTERVAL 30 DAY;

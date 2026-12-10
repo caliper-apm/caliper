@@ -94,6 +94,7 @@ public struct TelemetryEvent: Codable, Sendable {
     public let contractVersion: Int
     public let scene: String?
     public let windowID: String?
+    public let sessionID: String?
     public let policyID: String?
     public let sampleRatePPM: Int?
     public let payload: EventPayload
@@ -105,6 +106,7 @@ public struct TelemetryEvent: Codable, Sendable {
         case contractVersion = "contract_version"
         case scene
         case windowID = "window_id"
+        case sessionID = "session_id"
         case policyID = "policy_id"
         case sampleRatePPM = "sample_rate_ppm"
         case payload
@@ -117,6 +119,7 @@ public struct TelemetryEvent: Codable, Sendable {
         contractVersion: Int = 1,
         scene: String? = nil,
         windowID: String? = nil,
+        sessionID: String? = nil,
         policyID: String? = nil,
         sampleRatePPM: Int? = nil,
         payload: EventPayload
@@ -127,6 +130,7 @@ public struct TelemetryEvent: Codable, Sendable {
         self.contractVersion = contractVersion
         self.scene = scene
         self.windowID = windowID
+        self.sessionID = sessionID
         self.policyID = policyID
         self.sampleRatePPM = sampleRatePPM
         self.payload = payload
@@ -144,6 +148,9 @@ public enum EventPayload: Codable, Sendable {
     case customScene(CustomScenePayload)
     case cpuProfile(CPUProfilePayload)
     case heapSnapshot(HeapSnapshotPayload)
+    case screenLoad(ScreenLoadPayload)
+    case span(SpanPayload)
+    case diagnosticArtifact(DiagnosticArtifactPayload)
 
     public func encode(to encoder: Encoder) throws {
         switch self {
@@ -157,6 +164,9 @@ public enum EventPayload: Codable, Sendable {
         case .customScene(let v): try v.encode(to: encoder)
         case .cpuProfile(let v): try v.encode(to: encoder)
         case .heapSnapshot(let v): try v.encode(to: encoder)
+        case .screenLoad(let v): try v.encode(to: encoder)
+        case .span(let v): try v.encode(to: encoder)
+        case .diagnosticArtifact(let v): try v.encode(to: encoder)
         }
     }
 
@@ -169,17 +179,21 @@ public enum EventPayload: Codable, Sendable {
         if let v = try? JSLongTaskPayload(from: decoder) { self = .jsLongTask(v); return }
         if let v = try? CPUProfilePayload(from: decoder) { self = .cpuProfile(v); return }
         if let v = try? HeapSnapshotPayload(from: decoder) { self = .heapSnapshot(v); return }
+        if let v = try? SpanPayload(from: decoder) { self = .span(v); return }
+        if let v = try? ScreenLoadPayload(from: decoder) { self = .screenLoad(v); return }
+        if let v = try? DiagnosticArtifactPayload(from: decoder) { self = .diagnosticArtifact(v); return }
         if let v = try? StabilityPayload(from: decoder) { self = .stability(v); return }
         self = .customScene(try CustomScenePayload(from: decoder))
     }
 }
 
-public struct StartupPayload: Codable, Sendable {
+public struct StartupPayload: Codable, Sendable, Equatable {
     public let totalDurationMS: Double
     public let nativeInitMS: Double?
     public let runtimeInitMS: Double?
     public let firstFrameMS: Double?
     public let coldStart: Bool
+    public let launchType: String?
     public let startAnchor: String
     public let endAnchor: String
     public let result: String
@@ -190,17 +204,29 @@ public struct StartupPayload: Codable, Sendable {
         case runtimeInitMS = "runtime_init_ms"
         case firstFrameMS = "first_frame_ms"
         case coldStart = "cold_start"
+        case launchType = "launch_type"
         case startAnchor = "start_anchor"
         case endAnchor = "end_anchor"
         case result
     }
 
-    public init(totalDurationMS: Double, nativeInitMS: Double? = nil, runtimeInitMS: Double? = nil, firstFrameMS: Double? = nil, coldStart: Bool = true, startAnchor: String = "process_main", endAnchor: String = "first_content_frame", result: String = "success") {
+    public init(
+        totalDurationMS: Double,
+        nativeInitMS: Double? = nil,
+        runtimeInitMS: Double? = nil,
+        firstFrameMS: Double? = nil,
+        coldStart: Bool = true,
+        launchType: String? = nil,
+        startAnchor: String = "process_main",
+        endAnchor: String = "first_content_frame",
+        result: String = "success"
+    ) {
         self.totalDurationMS = totalDurationMS
         self.nativeInitMS = nativeInitMS
         self.runtimeInitMS = runtimeInitMS
         self.firstFrameMS = firstFrameMS
         self.coldStart = coldStart
+        self.launchType = launchType
         self.startAnchor = startAnchor
         self.endAnchor = endAnchor
         self.result = result
@@ -233,7 +259,7 @@ public struct StackFrame: Codable, Sendable, Equatable {
     }
 }
 
-public struct Breadcrumb: Codable, Sendable {
+public struct Breadcrumb: Codable, Sendable, Equatable {
     public let timestampMS: Int64
     public let category: String
     public let message: String
@@ -614,23 +640,174 @@ public struct HeapSnapshotPayload: Codable, Sendable, Equatable {
     }
 }
 
-/// Bounded ring buffer for pre-fault breadcrumbs (never unbounded memory).
+/// Screen load timing payload tracking Time to Initial Display (TTID) and optional Time to Full Display (TTFD).
+/// TTID is required when `result == "success"`; TTFD is never imputed and must be `>= ttid_ms`.
+public struct ScreenLoadPayload: Codable, Sendable, Equatable {
+    public let screenName: String
+    public let ttidMS: Double?
+    public let ttfdMS: Double?
+    public let result: String
+
+    enum CodingKeys: String, CodingKey {
+        case screenName = "screen_name"
+        case ttidMS = "ttid_ms"
+        case ttfdMS = "ttfd_ms"
+        case result
+    }
+
+    public init(
+        screenName: String,
+        ttidMS: Double? = nil,
+        ttfdMS: Double? = nil,
+        result: String = "success"
+    ) {
+        self.screenName = screenName
+        self.ttidMS = ttidMS
+        self.ttfdMS = ttfdMS
+        self.result = result
+    }
+}
+
+/// Named point in time relative to a span's start (`offset_ms` clamped to `[0, duration_ms]`).
+public struct SpanCheckpoint: Codable, Sendable, Equatable {
+    public let name: String
+    public let offsetMS: Double
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case offsetMS = "offset_ms"
+    }
+
+    public init(name: String, offsetMS: Double) {
+        self.name = name
+        self.offsetMS = offsetMS
+    }
+}
+
+/// Bounded generic parent/child span payload reusing W3C trace/span identifiers (`kind = "span"`).
+public struct SpanPayload: Codable, Sendable, Equatable {
+    public let traceID: String
+    public let spanID: String
+    public let parentSpanID: String?
+    public let name: String
+    public let startTimeMS: Int64
+    public let durationMS: Double
+    public let status: String
+    public let attributes: [String: String]?
+    public let checkpoints: [SpanCheckpoint]?
+
+    enum CodingKeys: String, CodingKey {
+        case traceID = "trace_id"
+        case spanID = "span_id"
+        case parentSpanID = "parent_span_id"
+        case name
+        case startTimeMS = "start_time_ms"
+        case durationMS = "duration_ms"
+        case status
+        case attributes
+        case checkpoints
+    }
+
+    public init(
+        traceID: String,
+        spanID: String,
+        parentSpanID: String? = nil,
+        name: String,
+        startTimeMS: Int64,
+        durationMS: Double,
+        status: String = "ok",
+        attributes: [String: String]? = nil,
+        checkpoints: [SpanCheckpoint]? = nil
+    ) {
+        self.traceID = traceID
+        self.spanID = spanID
+        self.parentSpanID = parentSpanID
+        self.name = name
+        self.startTimeMS = startTimeMS
+        self.durationMS = durationMS
+        self.status = status
+        self.attributes = attributes
+        self.checkpoints = checkpoints
+    }
+}
+
+/// Metadata payload for an opt-in, Zero-PII masked crash/ANR screenshot or layout snapshot
+/// (`kind = "diagnostic_artifact"`). Binary payload upload lands separately at
+/// `POST /v1/diagnostics/artifacts/{event_id}/upload`.
+public struct DiagnosticArtifactPayload: Codable, Sendable, Equatable {
+    public let artifactType: String
+    public let triggerEventID: String
+    public let triggerKind: String
+    public let contentType: String
+    public let sizeBytes: Int64
+    public let sha256: String
+    public let masked: Bool
+    public let widthPx: Int?
+    public let heightPx: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case artifactType = "artifact_type"
+        case triggerEventID = "trigger_event_id"
+        case triggerKind = "trigger_kind"
+        case contentType = "content_type"
+        case sizeBytes = "size_bytes"
+        case sha256
+        case masked
+        case widthPx = "width_px"
+        case heightPx = "height_px"
+    }
+
+    public init(
+        artifactType: String,
+        triggerEventID: String,
+        triggerKind: String,
+        contentType: String,
+        sizeBytes: Int64,
+        sha256: String,
+        masked: Bool = true,
+        widthPx: Int? = nil,
+        heightPx: Int? = nil
+    ) {
+        self.artifactType = artifactType
+        self.triggerEventID = triggerEventID
+        self.triggerKind = triggerKind
+        self.contentType = contentType
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
+        self.masked = masked
+        self.widthPx = widthPx
+        self.heightPx = heightPx
+    }
+}
+
+/// Bounded ring buffer for pre-fault breadcrumbs (capacity 200 per v1.12 session context contract).
 public struct BreadcrumbRingBuffer: Sendable {
     private let capacity: Int
     private var items: [Breadcrumb] = []
 
-    public init(capacity: Int = 32) {
+    public init(capacity: Int = CaliperSessionContext.maxBreadcrumbsCapacity) {
         self.capacity = max(1, capacity)
     }
 
     public mutating func append(_ crumb: Breadcrumb) {
+        let normalized = CaliperSessionContext.normalizeBreadcrumb(crumb)
         if items.count >= capacity {
             items.removeFirst(items.count - capacity + 1)
         }
-        items.append(crumb)
+        items.append(normalized)
+    }
+
+    public var count: Int {
+        items.count
     }
 
     public func snapshot() -> [Breadcrumb] {
         items
+    }
+
+    /// Returns the most recent crumbs in chronological order whose exact Go `encoding/json`
+    /// serialization fits within `maxBytes` (default 32 768 bytes).
+    public func attachSnapshot(maxBytes: Int = CaliperSessionContext.maxBreadcrumbsAttachBytes) -> [Breadcrumb] {
+        CaliperSessionContext.attachBreadcrumbs(items, maxBytes: maxBytes, maxCount: capacity)
     }
 }

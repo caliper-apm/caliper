@@ -236,6 +236,8 @@ type IssueSummary struct {
 	ReleaseBreakdown  map[string]int64      `json:"release_breakdown,omitempty"`
 	SampleUserHash    string                `json:"sample_user_hash,omitempty"`
 	SampleInstallHash string                `json:"sample_install_hash,omitempty"`
+	SampleSessionID   string                `json:"sample_session_id,omitempty"`
+	SampleEventID     string                `json:"sample_event_id,omitempty"`
 	Status            string                `json:"status,omitempty"`
 	Assignee          string                `json:"assignee,omitempty"`
 	Note              string                `json:"note,omitempty"`
@@ -243,6 +245,84 @@ type IssueSummary struct {
 	StateUpdatedAtMS  int64                 `json:"state_updated_at_ms,omitempty"`
 	SampleFrames      []protocol.StackFrame `json:"sample_frames,omitempty"`
 	SampleCrumbs      []protocol.Breadcrumb `json:"sample_breadcrumbs,omitempty"`
+}
+
+// ScreenLoadAggregate holds Zero-Lie TTID/TTFD distributions per screen.
+// TTID samples come only from successful loads; TTFD is recorded only when reported (never imputed).
+type ScreenLoadAggregate struct {
+	ScreenName   string
+	TotalCount   int64
+	SuccessCount int64
+	AbortedCount int64
+	TimeoutCount int64
+	TTIDHist     contract.Histogram
+	TTIDSketch   *contract.DDSketch
+	TTFDCount    int64
+	TTFDHist     contract.Histogram
+	TTFDSketch   *contract.DDSketch
+	PolicyIDs    map[string]struct{}
+}
+
+// SpanRecord stores one bounded generic parent/child span observation.
+type SpanRecord struct {
+	EventID      string                    `json:"event_id"`
+	AppID        string                    `json:"app_id"`
+	Platform     string                    `json:"platform"`
+	Env          string                    `json:"env"`
+	AppVersion   string                    `json:"app_version"`
+	BuildNumber  string                    `json:"build_number"`
+	Adapter      string                    `json:"adapter,omitempty"`
+	Scene        string                    `json:"scene,omitempty"`
+	SessionID    string                    `json:"session_id,omitempty"`
+	TraceID      string                    `json:"trace_id"`
+	SpanID       string                    `json:"span_id"`
+	ParentSpanID string                    `json:"parent_span_id,omitempty"`
+	Name         string                    `json:"name"`
+	Status       string                    `json:"status"`
+	StartTimeMS  int64                     `json:"start_time_ms"`
+	DurationMS   float64                   `json:"duration_ms"`
+	Attributes   map[string]string         `json:"attributes,omitempty"`
+	Checkpoints  []protocol.SpanCheckpoint `json:"checkpoints,omitempty"`
+}
+
+// DiagnosticArtifactRecord stores metadata for one masked crash screenshot or layout snapshot.
+type DiagnosticArtifactRecord struct {
+	EventID        string `json:"event_id"`
+	OccurredAtMS   int64  `json:"occurred_at_ms"`
+	AppID          string `json:"app_id"`
+	Platform       string `json:"platform"`
+	Env            string `json:"env"`
+	AppVersion     string `json:"app_version"`
+	BuildNumber    string `json:"build_number"`
+	SessionID      string `json:"session_id,omitempty"`
+	InstallHash    string `json:"install_hash,omitempty"`
+	ArtifactType   string `json:"artifact_type"`
+	TriggerEventID string `json:"trigger_event_id"`
+	TriggerKind    string `json:"trigger_kind"`
+	ContentType    string `json:"content_type"`
+	SizeBytes      int64  `json:"size_bytes"`
+	SHA256         string `json:"sha256"`
+	Masked         bool   `json:"masked"`
+	WidthPx        int    `json:"width_px,omitempty"`
+	HeightPx       int    `json:"height_px,omitempty"`
+	UploadStatus   string `json:"upload_status"` // "metadata_only" | "uploaded"
+}
+
+// TraceSummary summarizes one recent generic span trace for interactive waterfall discovery.
+type TraceSummary struct {
+	TraceID         string  `json:"trace_id"`
+	RootName        string  `json:"root_name"`
+	AppID           string  `json:"app_id"`
+	Platform        string  `json:"platform"`
+	Env             string  `json:"env"`
+	AppVersion      string  `json:"app_version"`
+	Adapter         string  `json:"adapter,omitempty"`
+	Scene           string  `json:"scene,omitempty"`
+	SessionID       string  `json:"session_id,omitempty"`
+	StartTimeMS     int64   `json:"start_time_ms"`
+	TotalDurationMS float64 `json:"total_duration_ms"`
+	SpanCount       int     `json:"span_count"`
+	ErrorCount      int     `json:"error_count"`
 }
 
 // Stats exposes runtime store metrics for /healthz.
@@ -253,27 +333,30 @@ type Stats struct {
 	IssueCount   int    `json:"issue_count"`
 }
 
-// SessionTimelineEvent is a bounded chronological summary record for audited UID/install troubleshooting.
+// SessionTimelineEvent is a bounded chronological summary record for audited UID/install/session troubleshooting.
 type SessionTimelineEvent struct {
-	EventID      string `json:"event_id"`
-	OccurredAtMS int64  `json:"occurred_at_ms"`
-	AppID        string `json:"app_id"`
-	Platform     string `json:"platform"`
-	Env          string `json:"env"`
-	AppVersion   string `json:"app_version"`
-	BuildNumber  string `json:"build_number"`
-	Adapter      string `json:"adapter,omitempty"`
-	InstallHash  string `json:"install_hash"`
-	UserHash     string `json:"user_hash,omitempty"`
-	Kind         string `json:"kind"`
-	Scene        string `json:"scene,omitempty"`
-	Summary      string `json:"summary"`
+	EventID      string                `json:"event_id"`
+	OccurredAtMS int64                 `json:"occurred_at_ms"`
+	AppID        string                `json:"app_id"`
+	Platform     string                `json:"platform"`
+	Env          string                `json:"env"`
+	AppVersion   string                `json:"app_version"`
+	BuildNumber  string                `json:"build_number"`
+	Adapter      string                `json:"adapter,omitempty"`
+	InstallHash  string                `json:"install_hash"`
+	UserHash     string                `json:"user_hash,omitempty"`
+	SessionID    string                `json:"session_id,omitempty"`
+	Kind         string                `json:"kind"`
+	Scene        string                `json:"scene,omitempty"`
+	Summary      string                `json:"summary"`
+	Breadcrumbs  []protocol.Breadcrumb `json:"breadcrumbs,omitempty"`
 }
 
-// SessionLookupFilter scopes an audited user/install timeline lookup.
+// SessionLookupFilter scopes an audited user/install/session timeline lookup.
 type SessionLookupFilter struct {
 	AppID       string
 	Platform    string
+	SessionID   string
 	InstallHash string
 	UserHash    string
 	Limit       int
@@ -286,7 +369,7 @@ type AuditLogEntry struct {
 	Actor       string `json:"actor"`
 	Role        string `json:"role"`
 	Action      string `json:"action"`      // session_lookup | policy_update | alert_upsert
-	TargetType  string `json:"target_type"` // install_hash | user_hash | rule | policy
+	TargetType  string `json:"target_type"` // session_id | install_hash | user_hash | rule | policy
 	TargetHash  string `json:"target_hash"`
 	Reason      string `json:"reason"`
 	RemoteIP    string `json:"remote_ip,omitempty"`
@@ -389,6 +472,12 @@ type AnalyticsStore interface {
 	QueryCPUProfiles(ctx context.Context, f QueryFilter, runtime string, limit int) ([]CPUProfileRecord, error)
 	GetCPUProfile(ctx context.Context, profileID string) (*CPUProfileRecord, bool, error)
 	QueryHeapSnapshots(ctx context.Context, f QueryFilter, limit int) ([]HeapSnapshotRecord, error)
+	QueryScreenLoads(ctx context.Context, f QueryFilter) ([]ScreenLoadAggregate, error)
+	QueryRecentTraces(ctx context.Context, f QueryFilter, limit int) ([]TraceSummary, error)
+	QueryTraceSpans(ctx context.Context, f QueryFilter, traceID string, limit int) ([]SpanRecord, error)
+	QueryDiagnosticArtifacts(ctx context.Context, f QueryFilter, triggerEventID string, limit int) ([]DiagnosticArtifactRecord, error)
+	GetDiagnosticArtifact(ctx context.Context, eventID string) (*DiagnosticArtifactRecord, bool, error)
+	MarkDiagnosticArtifactUploaded(ctx context.Context, eventID string) error
 	Stats(ctx context.Context) Stats
 	Close() error
 }
@@ -474,4 +563,6 @@ type MetaStore interface {
 	PollPendingLogTasks(ctx context.Context, appID, platform, installHash, userHash string, nowMS int64) ([]RemoteLogTask, error)
 	CompleteRemoteLogTask(ctx context.Context, taskID string, content []byte, sha256Hex string, nowMS int64) (RemoteLogTask, error)
 	GetRemoteLogContent(ctx context.Context, taskID string) (RemoteLogTask, []byte, bool, error)
+	SaveDiagnosticArtifactBlob(ctx context.Context, eventID, contentType string, content []byte) (string, error)
+	GetDiagnosticArtifactBlob(ctx context.Context, eventID string) ([]byte, bool, error)
 }

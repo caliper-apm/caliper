@@ -109,14 +109,7 @@ public final class CaliperDiagnosticRingLog: @unchecked Sendable {
     }
 
     public static func scrubPII(_ text: String) -> String {
-        var out = text
-        if let emailRx = try? NSRegularExpression(pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}") {
-            out = emailRx.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "[REDACTED_EMAIL]")
-        }
-        if let bearerRx = try? NSRegularExpression(pattern: "(?i)(bearer\\s+)[A-Za-z0-9._-]+") {
-            out = bearerRx.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "$1[REDACTED_TOKEN]")
-        }
-        return out
+        CaliperPIIScrubber.scrub(text)
     }
 }
 
@@ -415,7 +408,8 @@ public final class CaliperMetricKitBridge: NSObject, MXMetricManagerSubscriber {
                             fatal: true,
                             exceptionType: "MetricKitCrash",
                             threadName: parsed.threadAttributed ? "attributed-thread" : "unknown",
-                            frames: parsed.frames
+                            frames: parsed.frames,
+                            breadcrumbs: client.attachedBreadcrumbs()
                         )),
                         bypassSampling: true
                     )
@@ -442,7 +436,8 @@ public final class CaliperMetricKitBridge: NSObject, MXMetricManagerSubscriber {
                             fatal: false,
                             exceptionType: "Hang",
                             threadName: "main",
-                            frames: parsed.frames
+                            frames: parsed.frames,
+                            breadcrumbs: client.attachedBreadcrumbs()
                         )),
                         bypassSampling: true
                     )

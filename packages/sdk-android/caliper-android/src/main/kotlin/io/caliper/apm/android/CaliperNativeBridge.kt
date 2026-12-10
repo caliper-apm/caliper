@@ -1,6 +1,8 @@
 package io.caliper.apm.android
 
 import android.os.Looper
+import android.os.SystemClock
+import io.caliper.apm.BreadcrumbRingBuffer
 import io.caliper.apm.CaliperClient
 import io.caliper.apm.LooperDispatchTracker
 import io.caliper.apm.NativeTombstoneParser
@@ -66,18 +68,36 @@ object CaliperNativeBridge {
             val framesJson = frames.joinToString(",") { f ->
                 """{"symbol":"${esc("${f.className}.${f.methodName}")}","file":"${esc(f.fileName ?: "SourceFile")}","line":${f.lineNumber.coerceAtLeast(0)},"in_app":true}"""
             }
-            val crumbs = ArrayList<String>()
-            activeLooperTracker?.currentInFlight(timestampMs)?.let { inf ->
-                crumbs.add("""{"timestamp_ms":${inf.startedAtMs},"category":"looper_inflight","message":"${esc("${inf.target} (${inf.callback}:${inf.what}) blocked ${inf.elapsedMs}ms")}"}""")
+            val nowWall = if (timestampMs > 0L) timestampMs else System.currentTimeMillis()
+            val nowMono = SystemClock.elapsedRealtime()
+            val extraCrumbs = ArrayList<BreadcrumbRingBuffer.Crumb>()
+            activeLooperTracker?.currentInFlight(nowMono)?.let { inf ->
+                val wallTs = (nowWall - (nowMono - inf.startedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
+                extraCrumbs.add(
+                    BreadcrumbRingBuffer.Crumb(
+                        timestampMs = wallTs,
+                        category = "looper_inflight",
+                        message = "${inf.target} (${inf.callback}:${inf.what}) blocked ${inf.elapsedMs}ms",
+                    )
+                )
             }
             activeLooperTracker?.snapshotHistory()?.takeLast(8)?.forEach { rec ->
-                crumbs.add("""{"timestamp_ms":${rec.endedAtMs},"category":"looper_history","message":"${esc("${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms")}"}""")
+                val wallTs = (nowWall - (nowMono - rec.endedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
+                extraCrumbs.add(
+                    BreadcrumbRingBuffer.Crumb(
+                        timestampMs = wallTs,
+                        category = "looper_history",
+                        message = "${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms",
+                    )
+                )
             }
+            val crumbsJson = c.breadcrumbsJsonForAttachment(extra = extraCrumbs)
+            val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
             val top = frames.firstOrNull()
             val fp = "android-sigquit-${top?.className ?: "main"}-${top?.lineNumber ?: 0}"
             val title = "Android SIGQUIT ANR at ${top?.className ?: "main"}.${top?.methodName ?: "loop"}"
-            val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(title)}","fatal":false,"exception_type":"ANR_SIGQUIT","thread_name":"main","frames":[$framesJson],"breadcrumbs":[${crumbs.joinToString(",")}]}"""
-            c.enqueue(kind = "anr", payloadJson = payload, occurredAtMs = timestampMs, bypassSampling = true)
+            val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(title)}","fatal":false,"exception_type":"ANR_SIGQUIT","thread_name":"main","frames":[$framesJson]$crumbsPart}"""
+            c.enqueue(kind = "anr", payloadJson = payload, occurredAtMs = nowWall, bypassSampling = true)
             runCatching { c.flushAsync() }
         }
     }

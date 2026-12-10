@@ -4,7 +4,8 @@ import { formatTime, formatValue } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
 import type { AlertIncident, AlertRule, AuditLogEntry, GlobalFilters, ReleaseRecord, SamplingPolicy, SourceHealthReport, SymbolRecord } from '../types.ts';
 
-const ALL_COLLECTORS = ['startup', 'fluency', 'resources', 'network', 'stability', 'cpu_profile', 'heap_snapshot'] as const;
+const DEFAULT_COLLECTORS = ['startup', 'fluency', 'resources', 'network', 'stability', 'cpu_profile', 'heap_snapshot'] as const;
+const ALL_COLLECTORS = [...DEFAULT_COLLECTORS, 'diagnostic_artifact'] as const;
 
 interface Props {
   filters: GlobalFilters;
@@ -20,7 +21,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
   const [policyPct, setPolicyPct] = useState('100');
   const [policyMax24h, setPolicyMax24h] = useState('500');
   const [policyTtlMin, setPolicyTtlMin] = useState('60');
-  const [policyCollectors, setPolicyCollectors] = useState<string[]>([...ALL_COLLECTORS]);
+  const [policyCollectors, setPolicyCollectors] = useState<string[]>([...DEFAULT_COLLECTORS]);
   const [symbols, setSymbols] = useState<SymbolRecord[]>([]);
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [incidents, setIncidents] = useState<AlertIncident[]>([]);
@@ -59,7 +60,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
           setPolicyPct(String(Number((polRes.rate_ppm / 10000).toFixed(2))));
           setPolicyMax24h(String(polRes.max_events_24h || 500));
           setPolicyTtlMin(String(Math.max(1, Math.round((polRes.lease_ttl_ms || 3600000) / 60000))));
-          setPolicyCollectors(polRes.enabled_collectors?.length ? polRes.enabled_collectors : [...ALL_COLLECTORS]);
+          setPolicyCollectors(polRes.enabled_collectors?.length ? polRes.enabled_collectors : [...DEFAULT_COLLECTORS]);
         }
         setSymbols(symRes.symbols ?? []);
         setRules(ruleRes.rules ?? []);
@@ -182,10 +183,12 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
     }
   }
 
-  async function loadOtlp() {
+  async function loadOtlp(kind: 'metrics' | 'traces' = 'metrics') {
     setError('');
     try {
-      const data = await api.otlpExport(filters);
+      const data = kind === 'traces'
+        ? await api.otlpExportTraces(filters)
+        : await api.otlpExport(filters);
       setOtlpPreview(JSON.stringify(data, null, 2));
     } catch (err) {
       setError(String(err));
@@ -273,23 +276,19 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
             <span className="kpi-label">{lang === 'zh' ? '启用探针模块：' : 'Collectors:'}</span>
             {ALL_COLLECTORS.map(col => {
               const checked = policyCollectors.includes(col);
+              const isOptIn = col === 'diagnostic_artifact';
               return (
                 <label
                   key={col}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '4px 10px',
-                    borderRadius: 6,
-                    border: `1px solid ${checked ? '#165dff' : 'var(--border)'}`,
-                    background: checked ? '#e8f3ff' : '#fff',
-                    fontSize: 12,
-                    cursor: 'pointer',
-                  }}
+                  className={`collector-chip${checked ? ' active' : ''}${isOptIn ? ' opt-in' : ''}`}
                 >
                   <input type="checkbox" checked={checked} onChange={() => toggleCollector(col)} />
                   <span className="mono">{col}</span>
+                  {isOptIn && (
+                    <span className={`badge ${checked ? 'green' : 'amber'}`}>
+                      {t(lang, 'artifactOptInHint')}
+                    </span>
+                  )}
                 </label>
               );
             })}
@@ -490,9 +489,12 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
           <div className="card-header">
             <div>
               <h2 className="card-title">{t(lang, 'otlpTitle')}</h2>
-              <p className="card-sub">POST /v1/otlp/v1/traces · POST /v1/otlp/v1/logs · GET /v1/otlp/export</p>
+              <p className="card-sub">POST /v1/otlp/v1/traces · GET /v1/otlp/export · GET /v1/otlp/export/traces</p>
             </div>
-            <button className="btn" onClick={loadOtlp}>{lang === 'zh' ? '预览实时 OTLP 导出' : 'Preview OTLP Export'}</button>
+            <div className="filter-group">
+              <button className="btn" onClick={() => void loadOtlp('metrics')}>{lang === 'zh' ? '预览 Metrics' : 'Metrics JSON'}</button>
+              <button className="btn" onClick={() => void loadOtlp('traces')}>{lang === 'zh' ? '预览 Traces' : 'Traces JSON'}</button>
+            </div>
           </div>
           {otlpPreview
             ? <pre className="stack-box" style={{ maxHeight: 240, overflow: 'auto' }}>{otlpPreview}</pre>

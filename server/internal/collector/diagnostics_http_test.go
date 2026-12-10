@@ -181,3 +181,125 @@ func jsonNumber(v float64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestIssueSampleSessionAndDiagnosticArtifactsEndpoint(t *testing.T) {
+	store, err := storage.OpenEmbedded(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	h := NewHandler(store, store, Config{})
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	sessionID := "550e8400-e29b-41d4-a716-446655440000"
+	triggerID := "evt-crash-m3-0001"
+	sha := strings.Repeat("ef", 32)
+	body := `{
+	  "schema_version": 1,
+	  "sent_at_ms": 1763540005000,
+	  "resource": {
+	    "app_id": "dev.caliper.demo",
+	    "platform": "android",
+	    "env": "prod",
+	    "app_version": "1.12.0",
+	    "build_number": "112",
+	    "adapter": "native",
+	    "sdk_name": "caliper-android",
+	    "sdk_version": "1.12.0",
+	    "install_hash": "0123456789abcdef"
+	  },
+	  "events": [
+	    {
+	      "event_id": "` + triggerID + `",
+	      "kind": "crash",
+	      "occurred_at_ms": 1763540000000,
+	      "contract_version": 1,
+	      "session_id": "` + sessionID + `",
+	      "scene": "home_feed",
+	      "payload": {
+	        "fingerprint": "fp-m3-session-link",
+	        "title": "OutOfMemoryError in Decoder",
+	        "fatal": true,
+	        "frames": [{"symbol": "com.example.Decoder.decode", "in_app": true}],
+	        "breadcrumbs": [
+	          {"timestamp_ms": 1763539998000, "category": "navigation", "message": "enter home_feed"}
+	        ]
+	      }
+	    },
+	    {
+	      "event_id": "evt-art-m3-0001",
+	      "kind": "diagnostic_artifact",
+	      "occurred_at_ms": 1763540000200,
+	      "contract_version": 1,
+	      "session_id": "` + sessionID + `",
+	      "scene": "home_feed",
+	      "payload": {
+	        "artifact_type": "screenshot",
+	        "trigger_event_id": "` + triggerID + `",
+	        "trigger_kind": "crash",
+	        "content_type": "image/webp",
+	        "size_bytes": 42000,
+	        "sha256": "` + sha + `",
+	        "masked": true,
+	        "width_px": 1080,
+	        "height_px": 2400
+	      }
+	    }
+	  ]
+	}`
+
+	respIng, err := http.Post(ts.URL+"/v1/ingest", "application/json", strings.NewReader(body))
+	if err != nil || respIng.StatusCode != http.StatusAccepted {
+		t.Fatalf("ingest failed: status=%v err=%v", respIng.StatusCode, err)
+	}
+	respIng.Body.Close()
+
+	// 1. Issue detail exposes sample_session_id and sample_event_id.
+	respIss, err := http.Get(ts.URL + "/v1/stability/issues/fp-m3-session-link?platform=android&env=prod")
+	if err != nil || respIss.StatusCode != http.StatusOK {
+		t.Fatalf("issue detail failed: status=%v err=%v", respIss.StatusCode, err)
+	}
+	var issOut struct {
+		SampleSessionID string `json:"sample_session_id"`
+		SampleEventID   string `json:"sample_event_id"`
+	}
+	if err := json.NewDecoder(respIss.Body).Decode(&issOut); err != nil {
+		t.Fatalf("decode issue detail: %v", err)
+	}
+	respIss.Body.Close()
+	if issOut.SampleSessionID != sessionID || issOut.SampleEventID != triggerID {
+		t.Fatalf("expected sample_session_id=%s sample_event_id=%s, got %+v", sessionID, triggerID, issOut)
+	}
+
+	// 2. Diagnostic artifacts endpoint filters by trigger_event_id and strips install_hash.
+	respArt, err := http.Get(ts.URL + "/v1/diagnostics/artifacts?platform=android&env=prod&trigger_event_id=" + triggerID)
+	if err != nil || respArt.StatusCode != http.StatusOK {
+		t.Fatalf("artifacts query failed: status=%v err=%v", respArt.StatusCode, err)
+	}
+	var artOut struct {
+		Artifacts []storage.DiagnosticArtifactRecord `json:"artifacts"`
+	}
+	if err := json.NewDecoder(respArt.Body).Decode(&artOut); err != nil {
+		t.Fatalf("decode artifacts: %v", err)
+	}
+	respArt.Body.Close()
+	if len(artOut.Artifacts) != 1 {
+		t.Fatalf("expected 1 artifact, got %+v", artOut.Artifacts)
+	}
+	a := artOut.Artifacts[0]
+	if !a.Masked || a.UploadStatus != "metadata_only" || a.TriggerEventID != triggerID || a.InstallHash != "" {
+		t.Fatalf("unexpected artifact response: %+v", a)
+	}
+
+	// 3. Invalid trigger_event_id returns 400.
+	respBad, err := http.Get(ts.URL + "/v1/diagnostics/artifacts?platform=android&env=prod&trigger_event_id=short")
+	if err != nil {
+		t.Fatalf("bad trigger_event_id request: %v", err)
+	}
+	respBad.Body.Close()
+	if respBad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for short trigger_event_id, got %d", respBad.StatusCode)
+	}
+}

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 
 /// Platform bridge abstraction connecting the Flutter Dart adapter to the
@@ -34,8 +36,20 @@ abstract class CaliperPlatformBridge {
     required String kind,
     required String scene,
     String? windowId,
+    String? eventId,
     required String payloadJson,
     bool bypassSampling = false,
+  });
+
+  Future<void> recordDiagnosticArtifact({
+    required String artifactType,
+    required String triggerEventId,
+    required String triggerKind,
+    required String contentType,
+    required Uint8List bytes,
+    int? widthPx,
+    int? heightPx,
+    String? scene,
   });
 
   Future<void> flush();
@@ -115,6 +129,7 @@ class MethodChannelCaliperBridge implements CaliperPlatformBridge {
     required String kind,
     required String scene,
     String? windowId,
+    String? eventId,
     required String payloadJson,
     bool bypassSampling = false,
   }) async {
@@ -122,9 +137,36 @@ class MethodChannelCaliperBridge implements CaliperPlatformBridge {
       'kind': kind,
       'scene': scene,
       'windowId': windowId,
+      if (eventId != null && eventId.isNotEmpty) 'eventId': eventId,
       'payloadJson': payloadJson,
       'bypassSampling': bypassSampling,
     });
+  }
+
+  @override
+  Future<void> recordDiagnosticArtifact({
+    required String artifactType,
+    required String triggerEventId,
+    required String triggerKind,
+    required String contentType,
+    required Uint8List bytes,
+    int? widthPx,
+    int? heightPx,
+    String? scene,
+  }) async {
+    await _channel.invokeMethod<void>(
+      'recordDiagnosticArtifact',
+      <String, Object?>{
+        'artifactType': artifactType,
+        'triggerEventId': triggerEventId,
+        'triggerKind': triggerKind,
+        'contentType': contentType,
+        'bytes': bytes,
+        if (widthPx != null) 'widthPx': widthPx,
+        if (heightPx != null) 'heightPx': heightPx,
+        if (scene != null && scene.isNotEmpty) 'scene': scene,
+      },
+    );
   }
 
   @override

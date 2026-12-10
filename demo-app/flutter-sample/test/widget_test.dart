@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:caliper_flutter/caliper_flutter.dart';
 import 'package:caliper_flutter_sample/main.dart';
@@ -41,16 +42,31 @@ class _RecordingBridge implements CaliperPlatformBridge {
     required String kind,
     required String scene,
     String? windowId,
+    String? eventId,
     required String payloadJson,
     bool bypassSampling = false,
   }) async {
     events.add(<String, Object?>{
       'kind': kind,
       'scene': scene,
+      'windowId': windowId,
+      'eventId': eventId,
       'payload': jsonDecode(payloadJson),
       'bypassSampling': bypassSampling,
     });
   }
+
+  @override
+  Future<void> recordDiagnosticArtifact({
+    required String artifactType,
+    required String triggerEventId,
+    required String triggerKind,
+    required String contentType,
+    required Uint8List bytes,
+    int? widthPx,
+    int? heightPx,
+    String? scene,
+  }) async {}
 
   @override
   Future<void> flush() async {}

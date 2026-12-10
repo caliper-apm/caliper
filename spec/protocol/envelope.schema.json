@@ -75,13 +75,17 @@
               "network_transport",
               "custom_scene",
               "cpu_profile",
-              "heap_snapshot"
+              "heap_snapshot",
+              "screen_load",
+              "span",
+              "diagnostic_artifact"
             ]
           },
           "occurred_at_ms": { "type": "integer", "minimum": 0 },
           "contract_version": { "type": "integer", "minimum": 1 },
           "scene": { "type": "string", "maxLength": 64 },
           "window_id": { "type": "string", "maxLength": 64 },
+          "session_id": { "type": "string", "pattern": "^[A-Za-z0-9-]{8,64}$" },
           "policy_id": { "type": "string", "maxLength": 64 },
           "sample_rate_ppm": { "type": "integer", "minimum": 0, "maximum": 1000000 },
           "payload": { "type": "object" }
