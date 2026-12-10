@@ -1,3 +1,8 @@
+analyzer:
+  errors:
+    # Flutter 3.47+ deprecated package:flutter/material.dart while this sample supports Flutter >= 3.16.
+    deprecated_member_use: ignore
+
 linter:
   rules:
     avoid_print: false

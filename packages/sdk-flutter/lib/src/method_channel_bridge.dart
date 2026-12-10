@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/services.dart';
 
 /// Platform bridge abstraction connecting the Flutter Dart adapter to the
