@@ -27,8 +27,10 @@
 
 ## Console 2.4 스크린샷 (100% 실제 수집 데이터)
 
-| **콜드 스타트 3단계 & 19버킷 지연 분포** | **네트워크 모니터링 (5대 실패 도메인 & 지연 분포)** |
+| **화면 로딩 성능 (Zero-Lie TTID / TTFD · v1.12)** | **범용 W3C Span 워터폴 & OTLP 내보내기 (v1.12)** |
 | :---: | :---: |
+| <img src="docs/assets/console-screen-load-dark.png" alt="화면별 TTID / TTFD Zero-Lie 분석" width="100%" /> | <img src="docs/assets/console-span-waterfall-dark.png" alt="범용 W3C Span 워터폴 및 실시간 OTLP Trace 내보내기" width="100%" /> |
+| **콜드 스타트 3단계 & 19버킷 지연 분포** | **네트워크 모니터링 (5대 실패 도메인 & 지연 분포)** |
 | <img src="docs/assets/console-fluency-dark.png" alt="콜드 스타트 3단계 분해 및 19버킷 히스토그램" width="100%" /> | <img src="docs/assets/console-network-dark.png" alt="논리 API 성공률, 5대 실패 도메인 및 지연 분포" width="100%" /> |
 | **심층 진단 (CPU 플레임그래프 & 힙 누수 비교)** | **크래시 · ANR 추이 및 이슈 관리 (라이트 모드)** |
 | <img src="docs/assets/console-diagnostics-dark.png" alt="온라인 CPU 플레임그래프 및 릴리즈 간 힙 Dominator 비교" width="100%" /> | <img src="docs/assets/console-stability-light.png" alt="일별 크래시·ANR 추이 및 이슈 탐색기 (라이트 모드)" width="100%" /> |
@@ -51,7 +53,8 @@
 
 | 영역 | Android SDK (Kotlin + C++ NDK · **RN/Flutter 의존성 0**) | iOS SDK (Swift SPM + `8.4 KiB` C/Mach · **RN/Flutter 의존성 0**) | Flutter 어댑터 (`caliper_flutter` · **외부 Dart 의존성 0**) | React Native 어댑터 (선택 TS) |
 |---|---|---|---|---|
-| **콜드 스타트 & 프레임** | 3단계 콜드 스타트, `FrameMetrics`(`DEADLINE`/`heuristic` 격리), `Looper` 지연 이력, `CaliperWatchdog` | 3단계 콜드 스타트, `CADisplayLink`(120Hz ProMotion), Mach `thread_suspend` Watchdog | Pure Flutter & Add-to-App, `flutter_frame_timings`(**UI vs Raster** 분해 · `max(build, raster)` 판정) | JS Event-Loop `LongTask`, 라우트 전환, Native / Flutter / RN 슬라이싱 |
+| **실행 · 화면 로딩 & 프레임** | 3단계 `cold` 스타트 + `warm`/`hot` 격리, `screen_load`(TTID/TTFD), `FrameMetrics`(`DEADLINE`/`heuristic` 격리), `Looper` 이력, `CaliperWatchdog` | 3단계 `cold` 스타트 + `warm`/`hot` 격리, `screen_load`(TTID/TTFD), `CADisplayLink`(120Hz ProMotion), Mach Watchdog | Pure Flutter & Add-to-App, `flutter_frame_timings`(**UI vs Raster** 분해), `CaliperNavigatorObserver` 자동 TTID | JS Event-Loop `LongTask`, `screen_load`(TTID/TTFD), Native / Flutter / RN 슬라이싱 |
+| **디버깅 컨텍스트 & W3C Span (`v1.12`)** | UUIDv4 `session_id`, 200건/32 KiB 브레드크럼, `startSpan()` + 체크포인트, 기본 OFF 마스킹 와이어프레임 PNG & 레이아웃 트리 | UUIDv4 `session_id`, 200건/32 KiB 브레드크럼, `startSpan()` + 체크포인트, 기본 OFF 마스킹 PNG & 레이아웃 트리 | Native `session_id` 공유, 200건 브레드크럼, `startSpan()`, 기본 OFF 마스킹 PNG & 레이아웃 트리 | Native `session_id` 공유, 200건 브레드크럼, `startSpan()` + 체크포인트 |
 | **크래시 · ANR · FOOM** | NDK `libcaliper_native.so`(`libc++_shared.so` 무의존, `SIGQUIT` ANR 전달) + `ApplicationExitInfo` | 순수 C Mach 예외 + `sigaltstack` + **9분기 FOOM 상태 머신** + `MetricKit` 파서 | `FlutterError` / `PlatformDispatcher` + 네이티브 NDK/Mach/ANR/FOOM 100% 재사용 + **Dart AOT DWARF** 복원 | 미처리 JS/Hermes 에러 + Hermes `SourceMap v3` 자동 심볼 복원 |
 | **네트워크 · CPU · 빌드** | `OkHttp` 5단계 워터폴 + W3C `traceparent` + Gradle ASM9/R8 플러그인, `CaliperCpuProfiler` | `CaliperAutoURLSessionDelegate` 투과 프록시, `CaliperIOSCPUProfiler`(Mach PC 샘플링), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA 플러그인 | `dart:io` `CaliperHttpOverrides`(5대 실패 도메인 · W3C `traceparent` · **~500× 압축**), `CaliperNavigatorObserver`, `--split-debug-info` 일괄 업로드 | `wrapFetchForDenominator`(5대 실패 도메인 분모 · **`42 ns` / 550× 브리지 압축**) |
 | **안전 가드 & 공존** | 위험한 전역 Hook 배제, `CaliperExternalProbeBridge`로 Matrix/KOOM 등 기존 프로브 연동, FNV-1a 리스 + 유한 디스크 큐 | 동일: `CaliperExternalProbeBridge` 내장, PII 자동 마스킹 링 로그 + 감사 원격 로그 수집 | Native `CaliperClient`의 샘플링 리스 · 디스크 큐 · `traceparent` 완전 공유 | Native `CaliperClient`의 샘플링 리스 · 디스크 큐 · `traceparent` 공유 |

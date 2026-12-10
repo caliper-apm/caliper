@@ -96,7 +96,67 @@ try {
 
 ---
 
-## 5. Upload Flutter `--split-debug-info` Symbols in CI
+## 5. Session Context, Screen Loads & Generic Spans (v1.12 M2)
+
+The Native Android (`CaliperAndroidAgent`) and iOS (`CaliperIOSAgent`) SDKs own `session_id` and attach it to every event routed over `dev.caliper.apm/flutter` — `caliper_flutter` never generates a separate `session_id` in Dart.
+
+### Bounded Breadcrumbs
+
+```dart
+// Normalizes category (<= 32 UTF-8 B, empty -> "custom") and message (<= 256 UTF-8 B),
+// buffers in a 200-item ring, and forwards normalized fields to Native.
+CaliperFlutter.addBreadcrumb('ui.tap', 'Submitted checkout');
+```
+
+Uncaught and manual `CaliperFlutter.captureException(...)` payloads attach the most recent breadcrumbs that fit within the exact 32 KiB Go `encoding/json` byte budget.
+
+### Screen Load Tracking (`screen_load`, TTID / optional TTFD)
+
+`CaliperNavigatorObserver` automatically tracks `screen_load` TTID on route `didPush` and `didReplace` via `SchedulerBinding.instance.addPostFrameCallback`, aborts unfinished screen loads on `didPop`/`didRemove`/`didReplace`, and enforces a 30 s timeout:
+
+```dart
+MaterialApp(
+  navigatorObservers: [
+    CaliperNavigatorObserver(
+      // Optional: routes that will explicitly call reportFullyDrawn() after data loads
+      waitForFullDisplayPredicate: (screen) => screen == 'checkout',
+    ),
+  ],
+  home: const HomeScreen(),
+);
+
+// Inside CheckoutScreen once primary content is rendered:
+CaliperFlutter.reportFullyDrawn(screenName: 'checkout');
+
+// Or track custom screens manually:
+final load = CaliperFlutter.startScreenLoad('product_modal');
+load.markInitialDisplay();
+```
+
+### Generic Parent/Child Spans (`span`)
+
+```dart
+final root = CaliperFlutter.startSpan(
+  'checkout_submit',
+  attributes: {'cart.items': 2, 'payment.provider': 'card'},
+);
+root.addCheckpoint('cart_validated');
+
+final child = CaliperFlutter.startSpan('payment_rpc', parent: root);
+child.end(status: 'ok');
+
+root.end(status: 'ok');
+```
+
+Spans reuse W3C non-zero lowercase hex `trace_id` (32 chars) and `span_id` (16 chars), sanitize attributes fail-closed (`^[a-z0-9_.]{1,32}$`, max 16 sorted keys, <= 128 UTF-8 B values), clamp up to 16 checkpoints into `[0, duration_ms]`, and measure duration with a monotonic `Stopwatch` clamped to `[0, 600000]`.
+
+### Opt-In Masked Post-Crash Layout Snapshots & Wireframes (Default OFF)
+
+Set `enableCrashDiagnosticArtifacts: true` in `CaliperFlutterConfig` (default `false`) AND enable `"diagnostic_artifact"` in the server's `/v1/policy` (default OFF). On fatal Dart exceptions, Caliper walks public `WidgetsBinding.instance.rootElement` bounds (`ValueKey<String>` IDs scrubbed, never reading `Text.data` / `RichText.text` / `EditableText` / raw pixels) to emit a bounded `caliper.layout_snapshot.v1` JSON tree (`maxDepth = 12`, `maxNodes = 128`) and a masked wireframe PNG (`<= 2 MiB`) via the native bridge (`recordDiagnosticArtifact`), which enforces remote policy gating, SHA-256 verification, and offline disk spooling.
+
+---
+
+## 6. Upload Flutter `--split-debug-info` Symbols in CI
 
 Pass the entire `--split-debug-info` output directory directly — `caliper-symbols` automatically uploads every ABI `.symbols` DWARF binary (`arm64`, `armeabi-v7a`, `x64`, or iOS `arm64`) with SHA-256 verification and Build-ID binding:
 
@@ -123,3 +183,10 @@ caliper-symbols upload \
   --kind flutter_dwarf \
   --file build/symbols/ios/
 ```
+
+---
+
+## 7. Verification Status (`AGENTS.md` §4)
+
+- **Pure-Dart Contract, Session Context & Masked Artifacts (`lib/src/session_context.dart`, `lib/src/diagnostic_artifact.dart`, `lib/src/contract.dart`)**: **Implemented + Contract-Verified** — passes `dart analyze` with zero issues and standalone pure-Dart verification harnesses asserting every `session_context` golden vector in `packages/sdk-core/fixtures/contract-vectors.json` plus FIPS 180-4 SHA-256 vectors, `caliper.layout_snapshot.v1` pruning/masking, and RFC 2083 masked wireframe PNG encoding (independently decoded via Python `zlib` + `sips`).
+- **Flutter Widget / Observer / Plugin Integration (`test/golden_contract_test.dart`, `test/session_context_test.dart`, `test/diagnostic_artifact_test.dart`, `CaliperFlutterPlugin.swift`, `CaliperFlutterPlugin.kt`)**: **Implemented** — `flutter test` execution is pending the Flutter SDK CI job (`sdk-flutter`); physical-device Release OFF-vs-ON benchmarks (**Benchmark-Verified**) are pending physical devices.

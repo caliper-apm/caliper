@@ -76,7 +76,44 @@ client.recordCustomJourney(
 
 ---
 
-## 4. Native `.dSYM` / `.dSYM.zip` DWARF Upload (CLI & Fastlane)
+## 4. Session Context, Breadcrumbs, Launch Types, Screen Loads & Spans (`v1.12`)
+
+Every event enqueued through `CaliperClient` carries a locally generated, Zero-PII lowercase UUIDv4 `session_id` (`CaliperSessionManager`) rotated on process start and when returning to foreground after `>= 30 min` (`1_800_000 ms`) in background using a monotonic clock (`CLOCK_MONOTONIC_RAW`).
+
+- **Bounded Breadcrumbs (200 items / 32 KiB Go JSON budget)**:
+  ```swift
+  CaliperIOSAgent.addBreadcrumb(category: "checkout", message: "tapped pay button")
+  ```
+  Breadcrumbs are PII-scrubbed off the main thread (`CaliperPIIScrubber`), normalized (`category` ≤ 32 UTF-8 bytes, empty → `"custom"`; `message` ≤ 256 UTF-8 bytes, code-point-safe), and attached chronologically within the exact 32 768-byte Go `encoding/json` budget to `crash`, `anr` (watchdog/hang), and `abnormal_exit` (FOOM) payloads.
+- **Cold / Warm / Hot Launch Types**:
+  `markFirstContentFrame(...)` emits `startup` with `cold_start: true` and `launch_type: "cold"`. Subsequent background → foreground transitions tracked by `CaliperIOSAgent` emit separate non-cold `startup` events (`cold_start: false`, `launch_type: "hot"` when the UI scene remained retained or `"warm"` after `UIScene.didDisconnectNotification`) without mixing them into cold-start distributions.
+- **Screen Load Tracking (`screen_load`, TTID / optional TTFD)**:
+  ```swift
+  let load = CaliperIOSAgent.startScreenLoad("product_detail", waitForFullDisplay: true)
+  // On first rendered frame (TTID):
+  load?.markFirstFrame()
+  // Optional, only when async content finishes rendering (TTFD >= TTID; never imputed):
+  load?.reportFullyDrawn()
+  // Or if the user leaves before first frame (emits result = "aborted"; auto-timeouts at 30 s):
+  // load?.abort()
+  ```
+- **Generic Parent / Child Spans (`span`)**:
+  ```swift
+  let root = CaliperIOSAgent.startSpan(name: "checkout_flow", attributes: ["payment.method": "card"])
+  root?.addCheckpoint("cart_validated")
+  let child = CaliperIOSAgent.startSpan(name: "authorize_payment", parent: root)
+  child?.end(status: .ok)
+  root?.end(status: .ok)
+  ```
+  Spans generate random non-zero W3C hex IDs (child inherits parent's `trace_id` with `parent_span_id != span_id`), sanitize attributes fail-closed (`^[a-z0-9_.]{1,32}$`, sorted ascending, first 16, values ≤ 128 UTF-8 bytes), and clamp up to 16 checkpoint offsets to `[0, duration_ms]`.
+
+> **Verification Status (`AGENTS.md` §4):**
+> - **Implemented & Contract-Verified**: Pure Foundation primitives, `CaliperClient` / `CaliperIOSAgent` emission, `ScreenLoadPayload` / `SpanPayload` Codable models, and all `session_context` vectors in `packages/sdk-core/fixtures/contract-vectors.json` (including all 8 `breadcrumb_attach_cases`) are verified on macOS via `swiftc`.
+> - **Pending Xcode / Physical Device Gates**: `#if canImport(UIKit) && os(iOS)` lifecycle observer wiring (`UIApplication` / `UIScene` notifications) requires Xcode / iOS Simulator CI validation; `E2E-Verified` (Chaos Lab) and `Benchmark-Verified` (physical iOS Release OFF-vs-ON overhead) gates remain pending M6/M4.
+
+---
+
+## 5. Native `.dSYM` / `.dSYM.zip` DWARF Upload (CLI & Fastlane)
 
 Caliper parses **native Mach-O DWARF binaries** (Thin, Universal/Fat arm64, and `.dSYM.zip`) in pure Go with zero external `llvm-symbolizer` dependency — extracting Mach-O `LC_UUID`, resolving both absolute virtual addresses and `__TEXT`-relative offsets, demangling **both Swift 5+ (`$s...` / `_$s...`) and Itanium C++ (`_Z...`)** symbols, and expanding `DW_TAG_inlined_subroutine` inline chains.
 
@@ -107,7 +144,24 @@ end
 
 ---
 
-## 5. Verified Physical-Device Release Overhead
+## 5b. Opt-In Masked Crash / Watchdog Diagnostic Artifacts (Default OFF)
+
+Caliper supports optional post-crash (`NSException`) and post-Watchdog-hang **Zero-PII** layout snapshots (`caliper.layout_snapshot.v1`) and masked wireframe PNG screenshots (`image/png`) using public UIKit geometry only — never reading `UILabel.text`, `UITextField.text`, `accessibilityLabel`, or raw screen pixels:
+
+```swift
+CaliperIOSAgent.install(
+    config: config,
+    options: CaliperIOSAgentOptions(
+        enableCrashDiagnosticArtifacts: true // default is false
+    )
+)
+```
+
+Capture activates **only** when BOTH `enableCrashDiagnosticArtifacts = true` locally AND the active remote `/v1/policy` lease includes `"diagnostic_artifact"` in `enabled_collectors` (default OFF). Watchdog hang captures never block on `DispatchQueue.main`; payloads are bounded (`maxDepth = 12`, `maxNodes = 128`, `<= 2 MiB`), disk-spooled under `<spoolDir>/artifacts/` (cap 8 files), and uploaded gzipped to `POST /v1/diagnostics/artifacts/{event_id}/upload` with SHA-256 verification right after `/v1/ingest` succeeds.
+
+---
+
+## 6. Verified Physical-Device Release Overhead
 
 Measured on **`iPhone 13 Pro Max` (A15 Bionic, 120 Hz ProMotion, iOS `27.2.1`, `-O wholemodule`)** — full report in [`benchmarks/REPORT.md`](../benchmarks/REPORT.md):
 - Cold Start Overhead (`n=18`): **`+3.98 ms` P50 / `+1.51 ms` P90** (gate ≤ 15 ms)

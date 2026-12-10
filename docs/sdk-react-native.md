@@ -1,13 +1,13 @@
 # React Native First-Class Hybrid Adapter Guide (`packages/sdk-react-native`)
 
-Caliper APM treats React Native as a **first-class adapter layer** attached directly to the Native `CaliperClient` — never duplicating transport queues, sampling leases, or device identity across JS and Native.
+Caliper APM treats React Native as a **first-class adapter layer** attached directly to the Native `CaliperClient` — never duplicating transport queues, sampling leases, `session_id` lifecycle, or device identity across JS and Native.
 
 ---
 
 ## 1. Architectural Highlights
 
-- **550× Bridge Traffic Reduction**: Instead of crossing the RN Bridge / JSI on every `fetch()` or frame event, `CaliperRNAdapter` aggregates logical API calls (into exact 19-bucket duration histograms + 5-domain failure counts) and JS LongTasks in JS memory, flushing **once per window** (`42 ns` measured per API call).
-- **Unified Native + RN Attribution**: Both Pure Native screens (`adapter=native`) and React Native screens (`adapter=react-native`) share the exact same `window_id`, breadcrumbs, device/OS tags, and single-user timeline, while remaining cleanly sliceable in Console 2.4.
+- **550× Bridge Traffic Reduction**: Instead of crossing the RN Bridge / JSI on every `fetch()` or frame event, `CaliperReactNativeAdapter` aggregates logical API calls (into exact 19-bucket duration histograms + 5-domain failure counts) and JS LongTasks in JS memory, flushing **once per window** (`42 ns` measured per API call).
+- **Unified Native + RN Attribution**: Both Pure Native screens (`adapter=native`) and React Native screens (`adapter=react-native`) share the exact same Native-owned `session_id`, `window_id`, breadcrumbs, device/OS tags, and single-user timeline, while remaining cleanly sliceable in Console.
 - **Built-In Hermes SourceMap v3 Symbolication**: Upload Hermes `.map` bundles with `--kind hermes_sourcemap` to automatically symbolicate JS crashes and Hermes CPU flamegraphs back to original TypeScript/TSX line numbers.
 
 ---
@@ -16,26 +16,28 @@ Caliper APM treats React Native as a **first-class adapter layer** attached dire
 
 ```ts
 import {
-  CaliperRNAdapter,
+  CaliperReactNativeAdapter,
+  createNavigationScreenLoadTracker,
+  resolveNativeBridge,
   wrapFetchForDenominator,
 } from '@caliper-apm/react-native';
-import { NativeModules } from 'react-native';
+import * as ReactNative from 'react-native';
 
-const nativeBridge = {
-  setScene: (scene: string) => NativeModules.CaliperRNBridge.setScene(scene),
-  enqueueEvent: (kind: string, scene: string, windowId: string | null, payloadJson: string) =>
-    NativeModules.CaliperRNBridge.enqueueEvent(kind, scene, windowId, payloadJson),
-};
+const nativeBridge = resolveNativeBridge(ReactNative);
+if (!nativeBridge) {
+  throw new Error('CaliperReactNativeBridge is not registered');
+}
 
-export const caliperRN = new CaliperRNAdapter(nativeBridge);
+export const caliperRN = new CaliperReactNativeAdapter(nativeBridge);
 
 // 1. Wrap global fetch with an allowlist for Zero-Lie logical API denominators
 globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, {
-  allowHosts: ['api.example.com'],
+  allowlist: ['api.example.com'],
+  tracePropagationTargets: ['api.example.com'],
 });
 
 // 2. Sync route/scene transitions with Native fluency & resource windows
-caliperRN.setScene('streaming_reader');
+caliperRN.setRouteScene('streaming_reader');
 
 // 3. Record custom multi-stage business journeys from JS
 caliperRN.recordCustomJourney({
@@ -55,15 +57,71 @@ setInterval(() => caliperRN.flushWindow(), 30_000);
 
 ---
 
-## 3. Native Bridge Registration
+## 3. Session Context, Screen Loads & Generic Spans (v1.12 M2)
 
-Drop the provided lightweight bridges directly into your host app (zero extra third-party pods/Gradle deps):
-- **Android Kotlin**: [`packages/sdk-react-native/android/src/main/kotlin/io/caliper/apm/rn/CaliperReactNativeBridge.kt`](../packages/sdk-react-native/android/src/main/kotlin/io/caliper/apm/rn/CaliperReactNativeBridge.kt)
-- **iOS Swift**: [`packages/sdk-react-native/ios/CaliperReactNativeBridge.swift`](../packages/sdk-react-native/ios/CaliperReactNativeBridge.swift)
+All events emitted by the React Native adapter are routed through `CaliperNativeBridgeSpec.enqueueEvent(...)` so the Native SDK attaches its authoritative `session_id` (the JS adapter never generates a separate `session_id`).
+
+### Bounded Breadcrumbs
+
+```ts
+// Normalizes category (<= 32 UTF-8 B, empty -> "custom") and message (<= 256 UTF-8 B)
+// before forwarding through nativeBridge.addBreadcrumb and buffering in a 200-item ring.
+caliperRN.addBreadcrumb('ui.tap', 'Pressed Checkout button');
+
+// Uncaught JS errors automatically attach the most recent breadcrumbs fitting the
+// exact 32 KiB Go encoding/json byte budget.
+```
+
+### Screen Load Tracking (`screen_load`, TTID / optional TTFD)
+
+```ts
+const navTracker = createNavigationScreenLoadTracker(caliperRN, {
+  // Optional: screens that explicitly report full display after async data renders
+  waitForFullDisplay: screen => screen === 'CheckoutScreen',
+});
+
+// On React Navigation state change:
+navTracker.onRouteChange('CheckoutScreen');
+
+// In the screen's first commit / layout callback (records monotonic TTID):
+navTracker.onFirstRender('CheckoutScreen');
+
+// Optional: once primary content is interactive (records TTFD >= TTID; never imputed):
+navTracker.reportFullyDrawn('CheckoutScreen');
+```
+
+- Navigating away before the first render emits `result: "aborted"` (without `ttid_ms`).
+- Failing to render within 30 s emits `result: "timeout"` (without `ttid_ms`).
+- Leaving or timing out *after* TTID on a `waitForFullDisplay` screen emits `result: "success"` with `ttid_ms` only.
+
+### Generic Parent/Child Spans (`span`)
+
+```ts
+const root = caliperRN.startSpan('checkout_submit', {
+  attributes: { 'cart.items': 3, 'payment.provider': 'card' },
+});
+root.addCheckpoint('cart_validated');
+
+const child = caliperRN.startSpan('payment_rpc', root); // inherits trace_id, sets parent_span_id
+child.end('ok');
+
+root.end('ok');
+```
+
+- Reuses W3C non-zero lowercase hex `trace_id` (32 chars) and `span_id` (16 chars), plus `span.toTraceparent()`.
+- Fail-closed sanitization drops attribute keys not matching `^[a-z0-9_.]{1,32}$`, keeps the first 16 sorted keys, truncates values to 128 UTF-8 bytes, caps checkpoints at 16 (names <= 48 UTF-8 bytes), and clamps `offset_ms` to `[0, duration_ms]` and `duration_ms` to `[0, 600000]`.
 
 ---
 
-## 4. Upload Hermes Source Maps in CI
+## 4. Native Bridge Registration
+
+Drop the provided lightweight bridges directly into your host app (zero extra third-party pods/Gradle deps):
+- **Android Kotlin**: [`packages/sdk-react-native/android/src/main/kotlin/io/caliper/apm/rn/CaliperReactNativeBridge.kt`](../packages/sdk-react-native/android/src/main/kotlin/io/caliper/apm/rn/CaliperReactNativeBridge.kt)
+- **iOS Swift**: [`packages/sdk-react-native/ios/CaliperReactNativeBridge.swift`](../packages/sdk-react-native/ios/CaliperReactNativeBridge.swift) — decodes `js_longtask_window`, `network_summary`, `crash`/`anr`/`abnormal_exit`, `custom_scene`, `screen_load`, and `span` onto `CaliperClient`.
+
+---
+
+## 5. Upload Hermes Source Maps in CI
 
 ```bash
 caliper-symbols upload \
@@ -74,3 +132,11 @@ caliper-symbols upload \
   --kind hermes_sourcemap \
   --file android/app/build/generated/sourcemaps/react/release/index.android.bundle.map
 ```
+
+---
+
+## 6. Verification Status (`AGENTS.md` §4)
+
+- **TypeScript Adapter & Session Context Contract**: **Implemented + Contract-Verified** — all `node --test` unit tests and `packages/sdk-core/fixtures/contract-vectors.json` vectors (including all 8 `session_context.breadcrumb_attach_cases`, normalization, capacity, span attribute sanitization, and `launch_type`) pass via `npm test`.
+- **Android / iOS Native Bridge Stubs**: **Implemented** — Swift bridge decodes `ScreenLoadPayload` and `SpanPayload` into `EventPayload.screenLoad` / `EventPayload.span`; Android bridge forwards raw JSON payloads to `CaliperClient.enqueue`.
+- **E2E & Device Overhead**: Pending React Native host app E2E verification (**E2E-Verified**) and physical Release OFF-vs-ON overhead measurement (**Benchmark-Verified**).

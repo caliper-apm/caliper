@@ -56,7 +56,9 @@ window.decorView.post {
 
 | Domain | Mechanism | Zero-Lie Guarantee |
 |---|---|---|
-| **Cold Start** | `Process.getStartElapsedRealtime()` -> `Application.onCreate` -> `markFirstContentFrame()` | Single monotonic anchor; `native_init + runtime + first_frame <= total` |
+| **Startup (`cold`/`warm`/`hot`)** | `Process.getStartElapsedRealtime()` -> `Application.onCreate` -> `markFirstContentFrame()` (cold) + Activity lifecycle foreground/background tracker (warm/hot) | Single monotonic anchor; `native_init + runtime + first_frame <= total`; `warm`/`hot` emitted with `cold_start=false` and explicit `launch_type` |
+| **Session & Breadcrumbs** | `CaliperSessionManager` (lowercase UUIDv4 `session_id`, 30-min background inactivity rotation) + 200-entry `BreadcrumbRingBuffer` | Monotonic clock rotation; PII-scrubbed; normalized UTF-8 bounds (`category <= 32 B`, `message <= 256 B`) & exact 32 KiB attachment cap on `crash`/`anr`/`abnormal_exit` |
+| **Screen Load (TTID/TTFD)** | `CaliperScreenLoadTracker` auto-wired on Activity create -> first frame (`enableAutoScreenLoad`), optional `reportFullyDrawn()` | `ttfd_ms` never imputed; explicit `aborted` and 30 s `timeout` outcomes |
 | **Fluency** | `Window.OnFrameMetricsAvailableListener` on background `HandlerThread` | API 31+ `FrameMetrics.DEADLINE` strictly separated from API 26–30 `heuristic`; zero-frame windows isolated |
 | **Crashes & Abnormal Exits** | Chained `UncaughtExceptionHandler` + **NDK C++ Signal Handler** (`libcaliper_native.so`: `sigaltstack`, `SIGSEGV`/`SIGABRT`/`SIGBUS`/`SIGFPE`/`SIGILL`, `_Unwind_Backtrace` + `/proc/self/maps` relative offsets) + API 30+ `ApplicationExitInfo` | Never swallows existing handlers; zero-malloc POSIX tombstone feeds directly into server `native_elf` DWARF symbolicator |
 | **ANR / Watchdog / Looper** | **NDK `SIGQUIT` ANR Interceptor** (forwards to ART Signal Catcher) + **Main-Thread `Looper` Message-Dispatch Latency & History Tracer** (`CaliperLooperMonitor`) + `CaliperWatchdog` (1000 ms poll) | Captures blocking `Handler`/`Runnable` + 20-message `MessageQueue` history without reflection or blocking UI |
@@ -83,6 +85,41 @@ CaliperAndroidAgent.client().recordCustomJourney(
     scene = "streaming_reader",
 )
 ```
+
+---
+
+## 3.5 Session Context, Breadcrumbs, Screen Load (TTID/TTFD) & Generic Spans (v1.12 · M2)
+
+Every enqueued event automatically carries the active lowercase UUIDv4 `session_id` (rotated on process start and after `>= 30 min` in background using a monotonic clock). Stability events (`crash`, `anr`, `abnormal_exit`) attach up to 200 chronological breadcrumbs capped to 32 KiB serialized JSON.
+
+```kotlin
+// 1. Inspect active session or append custom breadcrumbs (auto PII-scrubbed):
+val sessionId = CaliperAndroidAgent.currentSessionId()
+CaliperAndroidAgent.addBreadcrumb("checkout", "clicked pay button")
+
+// 2. Track screen load with optional Time to Full Display (TTFD):
+val trace = CaliperAndroidAgent.startScreenLoad("ArticleDetail", expectFullDisplay = true)
+// First frame is captured automatically for Activities (or manually via trace?.markFirstFrame()).
+// Once async content renders:
+CaliperAndroidAgent.reportFullyDrawn("ArticleDetail")
+// If the user leaves before first frame, call trace?.abort() (emits result="aborted").
+// No first frame within 30 s emits result="timeout".
+
+// 3. Emit generic parent/child spans reusing W3C trace_id / span_id:
+val root = CaliperAndroidAgent.startSpan("checkout_submit", scene = "checkout")
+root?.setAttribute("payment.method", "card")
+root?.addCheckpoint("cart_validated")
+
+val child = CaliperAndroidAgent.startSpan("tokenize_card", parent = root)
+// ... work ...
+child?.end(SpanStatus.OK)
+root?.end(SpanStatus.OK)
+```
+
+> **Verification Status (`AGENTS.md` §4):**
+> - `caliper-core` (session manager, 200-item/32 KiB breadcrumb buffer & exact Go-JSON budgeting, `launch_type` classifier/tracker, `screen_load`, generic `span`, batch `session_id` encoding): **Implemented + Contract-Verified** (JVM unit tests + shared `session_context` golden vectors in `packages/sdk-core/fixtures/contract-vectors.json`).
+> - `caliper-android` lifecycle wiring (`CaliperAndroidAgent`, `CaliperLooperMonitor`, `CaliperNativeBridge`): authored cleanly over `caliper-core`, **not compiled locally** (AGP module excluded from standalone `settings.gradle.kts`).
+> - **E2E-Verified** and **Benchmark-Verified** (physical-device Release OFF-vs-ON check for v1.12 collectors): **pending**.
 
 ---
 
@@ -121,6 +158,24 @@ caliper-symbols upload \
   --app-id com.example.app --platform android --version 1.6.0 --build 160 \
   --kind native_elf --file app/build/intermediates/merged_native_libs/release/out/lib/arm64-v8a/libengine.so
 ```
+
+---
+
+## 4b. Opt-In Masked Crash / ANR Diagnostic Artifacts (Default OFF)
+
+Caliper supports optional post-crash and post-ANR **Zero-PII** layout snapshots (`caliper.layout_snapshot.v1`) and masked wireframe PNG screenshots (`image/png`) without ever reading raw `TextView.text`, `contentDescription`, or framebuffer pixels:
+
+```kotlin
+CaliperAndroidAgent.install(
+    application = this,
+    config = config,
+    options = CaliperAndroidAgentOptions(
+        enableCrashDiagnosticArtifacts = true, // default is false
+    ),
+)
+```
+
+Capture activates **only** when BOTH `enableCrashDiagnosticArtifacts = true` locally AND the active remote `/v1/policy` lease includes `"diagnostic_artifact"` in `enabled_collectors` (default OFF). Artifacts are strictly bounded (`maxDepth = 12`, `maxNodes = 128`, `<= 2 MiB`), spooled to disk alongside offline batches (`spoolDir/artifacts`, cap 8 files), and uploaded via `POST /v1/diagnostics/artifacts/{event_id}/upload` with SHA-256 verification right after `/v1/ingest` succeeds.
 
 ---
 
