@@ -10,10 +10,11 @@
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
 [![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
+[![MCP: 24 Tools](https://img.shields.io/badge/MCP-24%20Audited%20Tools-722ed1)](#ki-coding-agent-anbindung-cursor--claude-code--codex--antigravity)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch**
 
-**[🚀 Interaktive Live-Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [Architektur](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter-Adapter](docs/sdk-flutter.md) · [RN-Adapter](docs/sdk-react-native.md) · [Benchmarks](benchmarks/REPORT.md) · [Changelog](CHANGELOG.md)
+**[🚀 Interaktive Live-Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [Architektur](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter-Adapter](docs/sdk-flutter.md) · [RN-Adapter](docs/sdk-react-native.md) · [Benchmarks](benchmarks/REPORT.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [Changelog](CHANGELOG.md)
 
 <br />
 
@@ -44,7 +45,7 @@ Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritis
 1. **Native-First-Kern + Erstklassige Flutter- & RN-Adapter**: `sdk-android` (Kotlin + NDK) und `sdk-ios` (Swift SPM + C/Mach) haben **null Flutter- oder React-Native-Abhängigkeiten**. Hybride und Cross-Platform-Apps binden `sdk-flutter` (`caliper_flutter`) und `sdk-react-native` nahtlos in denselben nativen Lebenszyklus, W3C-`traceparent` und dieselbe Symbolisierung ein.
 2. **Zero-Lie-Statistik-Engine**: Abhängigkeitsfreies Pure-Go **DDSketch ($\alpha = 2\%$)** für zusammenführbare `P50 / P90 / P95 / P99`-Quantile, **`DDSketchKSTest`**, fenstergeclusterte Z-Tests für Fluency sowie **Benjamini-Hochberg-FDR**-Korrektur. Keine Null-Auffüllung fehlender Tage, strikte Zero-Frame- & Algorithmus-Isolation (inkl. `flutter_frame_timings`) und explizite Stichprobengrenzen (`n >= 100`).
 3. **Integrierte Zero-CGO-Auto-Symbolisierung (6 Formate)**: Löst **R8/ProGuard**, **Source Map v3 (JS/Hermes)**, **Mach-O `.dSYM` / ELF `.so` DWARF (inkl. Inline-Expansion, Swift 5+ & Itanium-C++-Demangler)**, **Flutter Dart AOT DWARF (`--split-debug-info`, Multi-ABI Build-ID & `PC-1`)** und **Breakpad `.sym`** direkt im Go-Prozess auf — ohne externe Symbolicator-Dienste.
-4. **CI/CD-Release-Gate & AI-Nativer MCP-Server**: `caliper-gate` CLI / GitHub Action blockiert statistisch signifikante Regressionen automatisch (`PASS` / `BLOCK` / `GATED` + artefaktreiner Binary-Size-Vergleich), und der Pure-Go-MCP-Server (`POST /v1/mcp` + `caliper-mcp`) verbindet Cursor, Claude Code, Codex und Antigravity mit RBAC-Mandantentrennung und **ohne serverseitige LLM-Keys**.
+4. **CI/CD-Release-Gate & Auditierter 24-Tool-MCP-Server**: `caliper-gate` CLI / GitHub Action blockiert statistisch signifikante Regressionen automatisch (`PASS` / `BLOCK` / `GATED` + artefaktreiner Binary-Size-Vergleich), und der Pure-Go-MCP-Server mit **24 Nur-Lese-Tools** (`POST /v1/mcp` + `caliper-mcp`) verbindet Cursor, Claude Code, Codex und Antigravity mit RBAC-Mandantentrennung, unveränderlichem Audit-Log und **ohne serverseitige LLM-Keys** — ergänzt um isolierte Cold/Warm/Hot-Startanalysen und Span-Latenzmetriken (`GET /v1/analytics/spans`).
 5. **Single-Binary in 60s → Horizontaler Cluster**: Lokal in Sekunden mit einer Go-Binary (Embedded WAL mit automatischer Kompaktierung) starten und in Produktion ohne SDK-Änderung auf **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm** skalieren.
 
 ---

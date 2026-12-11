@@ -10,10 +10,11 @@
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
 [![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
+[![MCP: 24 Tools](https://img.shields.io/badge/MCP-24%20Audited%20Tools-722ed1)](#ai-코딩-에이전트-연동-cursor--claude-code--codex--antigravity)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 라이브 데모 콘솔 체험하기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · [아키텍처](docs/architecture.md) · [셀프 호스팅](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter 어댑터](docs/sdk-flutter.md) · [RN 어댑터](docs/sdk-react-native.md) · [실측 벤치마크](benchmarks/REPORT.md) · [변경 이력](CHANGELOG.md)
+**[🚀 라이브 데모 콘솔 체험하기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · [아키텍처](docs/architecture.md) · [셀프 호스팅](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter 어댑터](docs/sdk-flutter.md) · [RN 어댑터](docs/sdk-react-native.md) · [실측 벤치마크](benchmarks/REPORT.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [변경 이력](CHANGELOG.md)
 
 <br />
 
@@ -44,7 +45,7 @@
 1. **Native 우선 코어 + Flutter & RN 일급 어댑터**: `sdk-android`(Kotlin + NDK)와 `sdk-ios`(Swift SPM + C/Mach)는 **Flutter / React Native 의존성 0**. 하이브리드·크로스플랫폼 앱에서는 `sdk-flutter`(`caliper_flutter`)와 `sdk-react-native`를 동일한 Native 수명 주기, W3C `traceparent`, 심볼릭 타임라인에 통합합니다.
 2. **Zero-Lie 통계 엔진**: 순수 Go 무의존 **DDSketch($\alpha = 2\%$)** 기반 병합 가능 `P50 / P90 / P95 / P99`, **`DDSketchKSTest`** 버킷 내부 회귀 탐지, 프레임 자기상관 오탐 방지 **윈도우 클러스터 Z-검정**, **Benjamini-Hochberg FDR** 다중검정 보정을 내장했습니다. 누락일 0 보정 금지 · 제로프레임 및 알고리즘 격리(`flutter_frame_timings` 포함) · 최소 표본 게이트(`n >= 100`)를 엄격히 준수합니다.
 3. **순수 Go 제로 CGO 6종 내장 자동 심볼화**: 별도 Symbolicator 서버 없이 **R8/ProGuard**, **Source Map v3(JS/Hermes)**, **Mach-O `.dSYM` / Android ELF `.so` DWARF(인라인 전개 · Swift 5+ & Itanium C++ Demangler)**, **Flutter Dart AOT DWARF(`--split-debug-info` · 멀티 ABI Build-ID · `PC-1`)**, **Breakpad `.sym`**을 프로세스 내에서 즉시 복원합니다.
-4. **CI/CD 통계 릴리즈 게이트 & AI 네이티브 MCP Server**: `caliper-gate` CLI / GitHub Action으로 회귀 버전 배포를 자동 차단(`PASS` / `BLOCK` / `GATED` + 동일 포맷 바이너리 크기 비교)하며, **서버 측 LLM 키가 필요 없는** RBAC 멀티테넌트 격리 순수 Go MCP Server(`POST /v1/mcp` + `caliper-mcp`)를 제공합니다.
+4. **CI/CD 통계 릴리즈 게이트 & 24도구 감사형 AI MCP Server**: `caliper-gate` CLI / GitHub Action으로 회귀 버전 배포를 자동 차단(`PASS` / `BLOCK` / `GATED` + 동일 포맷 바이너리 크기 비교)하며, **서버 측 LLM 키가 필요 없는** RBAC 멀티테넌트 격리·불변 감사 로그 지원 **24개 도구** 순수 Go MCP Server(`POST /v1/mcp` + `caliper-mcp`), 격리된 Cold/Warm/Hot 실행 분석, Span 단위 P50–P99 지연 통계(`GET /v1/analytics/spans`)를 제공합니다.
 5. **1분 단일 바이너리 시작 → 클러스터 수평 확장**: 노트북에서는 단일 Go 바이너리(WAL 자동 압축)로 즉시 시작하고, 프로덕션에서는 SDK 수정 없이 **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm**으로 확장합니다.
 
 ---
