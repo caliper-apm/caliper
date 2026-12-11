@@ -72,7 +72,18 @@ type QueryFilter struct {
 	EndDayUTC   string // YYYY-MM-DD inclusive
 }
 
-// StartupAggregate holds mergeable cold-start histograms, DDSketches, and stage coverage counts.
+// LaunchTypeAggregate holds mergeable Zero-Lie duration histograms and DDSketches
+// for strictly isolated non-cold launch types ("warm" or "hot").
+type LaunchTypeAggregate struct {
+	SuccessCount int64
+	AbortedCount int64
+	TimeoutCount int64
+	TotalHist    contract.Histogram
+	TotalSketch  *contract.DDSketch
+}
+
+// StartupAggregate holds mergeable cold-start histograms, DDSketches, and stage coverage counts,
+// alongside strictly isolated optional Warm and Hot launch aggregates.
 type StartupAggregate struct {
 	TotalHist        contract.Histogram
 	NativeInitHist   contract.Histogram
@@ -88,6 +99,8 @@ type StartupAggregate struct {
 	StagedCount      int64
 	ContractVer      int
 	PolicyIDs        map[string]struct{}
+	Warm             *LaunchTypeAggregate
+	Hot              *LaunchTypeAggregate
 }
 
 // FluencyAggregate holds frame & zero-frame window rollups isolated by algorithm and scene.
@@ -308,6 +321,18 @@ type DiagnosticArtifactRecord struct {
 	UploadStatus   string `json:"upload_status"` // "metadata_only" | "uploaded"
 }
 
+// SpanMetricAggregate holds Zero-Lie duration distributions and status counts per generic span name.
+type SpanMetricAggregate struct {
+	Name           string
+	TotalCount     int64
+	RootCount      int64
+	OkCount        int64
+	ErrorCount     int64
+	CancelledCount int64
+	DurationHist   contract.Histogram
+	DurationSketch *contract.DDSketch
+}
+
 // TraceSummary summarizes one recent generic span trace for interactive waterfall discovery.
 type TraceSummary struct {
 	TraceID         string  `json:"trace_id"`
@@ -473,6 +498,7 @@ type AnalyticsStore interface {
 	GetCPUProfile(ctx context.Context, profileID string) (*CPUProfileRecord, bool, error)
 	QueryHeapSnapshots(ctx context.Context, f QueryFilter, limit int) ([]HeapSnapshotRecord, error)
 	QueryScreenLoads(ctx context.Context, f QueryFilter) ([]ScreenLoadAggregate, error)
+	QuerySpanMetrics(ctx context.Context, f QueryFilter, limit int) ([]SpanMetricAggregate, error)
 	QueryRecentTraces(ctx context.Context, f QueryFilter, limit int) ([]TraceSummary, error)
 	QueryTraceSpans(ctx context.Context, f QueryFilter, traceID string, limit int) ([]SpanRecord, error)
 	QueryDiagnosticArtifacts(ctx context.Context, f QueryFilter, triggerEventID string, limit int) ([]DiagnosticArtifactRecord, error)

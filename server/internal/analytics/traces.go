@@ -153,3 +153,54 @@ func (e *Engine) ScreenLoads(ctx context.Context, f storage.QueryFilter) ([]Scre
 	}
 	return out, nil
 }
+
+// SpanMetricReport exposes Zero-Lie duration quantiles and status breakdown per generic span name.
+type SpanMetricReport struct {
+	Name            string                  `json:"name"`
+	TotalCount      int64                   `json:"total_count"`
+	RootCount       int64                   `json:"root_count"`
+	OkCount         int64                   `json:"ok_count"`
+	ErrorCount      int64                   `json:"error_count"`
+	CancelledCount  int64                   `json:"cancelled_count"`
+	ErrorRatePct    *float64                `json:"error_rate_pct"`
+	MissingReason   string                  `json:"missing_reason,omitempty"`
+	DurationP50     contract.QuantileResult `json:"duration_p50_ms"`
+	DurationP90     contract.QuantileResult `json:"duration_p90_ms"`
+	DurationP95     contract.QuantileResult `json:"duration_p95_ms"`
+	DurationP99     contract.QuantileResult `json:"duration_p99_ms"`
+	DurationBuckets []HistogramBucket       `json:"duration_buckets,omitempty"`
+}
+
+// SpanMetrics computes Zero-Lie per-span-name latency and error rate rollups.
+func (e *Engine) SpanMetrics(ctx context.Context, f storage.QueryFilter, limit int) ([]SpanMetricReport, error) {
+	aggs, err := e.store.QuerySpanMetrics(ctx, f, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SpanMetricReport, 0, len(aggs))
+	for _, a := range aggs {
+		rep := SpanMetricReport{
+			Name:            a.Name,
+			TotalCount:      a.TotalCount,
+			RootCount:       a.RootCount,
+			OkCount:         a.OkCount,
+			ErrorCount:      a.ErrorCount,
+			CancelledCount:  a.CancelledCount,
+			DurationP50:     contract.QuantileDurationSketch(a.DurationSketch, a.DurationHist, 0.50, contract.DefaultDisplayMinSamples),
+			DurationP90:     contract.QuantileDurationSketch(a.DurationSketch, a.DurationHist, 0.90, contract.DefaultDisplayMinSamples),
+			DurationP95:     contract.QuantileDurationSketch(a.DurationSketch, a.DurationHist, 0.95, contract.DefaultDisplayMinSamples),
+			DurationP99:     contract.QuantileDurationSketch(a.DurationSketch, a.DurationHist, 0.99, contract.DefaultDisplayMinSamples),
+			DurationBuckets: DurationBucketsSlice(a.DurationHist),
+		}
+		if a.TotalCount == 0 {
+			rep.MissingReason = contract.MissingNoObservations
+		} else if a.TotalCount < contract.DefaultDisplayMinSamples {
+			rep.MissingReason = contract.MissingInsufficientSamples
+		} else {
+			er := (float64(a.ErrorCount) / float64(a.TotalCount)) * 100.0
+			rep.ErrorRatePct = &er
+		}
+		out = append(out, rep)
+	}
+	return out, nil
+}

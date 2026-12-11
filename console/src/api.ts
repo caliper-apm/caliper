@@ -33,6 +33,7 @@ import type {
   ScreenLoadReport,
   SessionLookupResponse,
   SourceHealthReport,
+  SpanMetricReport,
   SpanRecord,
   StartupReport,
   SymbolRecord,
@@ -181,6 +182,11 @@ const liveApi = {
 
   screenLoads: (f: GlobalFilters) =>
     requestJson<{ screens: ScreenLoadReport[] }>(`/v1/analytics/screen-loads${filterQuery(f)}`),
+
+  spanMetrics: (f: GlobalFilters, limit = 50) =>
+    requestJson<{ count: number; spans: SpanMetricReport[] }>(
+      `/v1/analytics/spans${filterQuery(f, { limit: String(limit) })}`,
+    ),
 
   traces: (f: GlobalFilters, limit = 50) =>
     requestJson<{ traces: TraceSummary[] }>(`/v1/analytics/traces${filterQuery(f, { limit: String(limit) })}`),

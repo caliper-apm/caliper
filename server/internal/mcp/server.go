@@ -16,7 +16,7 @@ const (
 	// ProtocolVersion is the default MCP JSON-RPC protocol revision negotiated during initialize.
 	ProtocolVersion = "2025-03-26"
 	ServerName      = "caliper-apm-mcp"
-	ServerVersion   = "1.10.0"
+	ServerVersion   = "1.12.1"
 
 	maxInspectFrames      = 32
 	maxInspectBreadcrumbs = 30
@@ -162,9 +162,9 @@ func (s *Server) HandleRequestWithPrincipal(ctx context.Context, req RPCRequest,
 	}
 }
 
-// Tools returns the full catalog of read-only Caliper APM MCP tools.
+// Tools returns the full catalog of 24 read-only Caliper APM MCP tools.
 func (s *Server) Tools() []ToolDefinition {
-	return []ToolDefinition{
+	core := []ToolDefinition{
 		{
 			Name:        "caliper_overview",
 			Description: "Fetch Zero-Lie mobile APM overview KPIs (DDSketch ±2% cold-start P50/P90/P95/P99, fluency jank rate with zero-frame isolation, per-scene CPU/memory peaks, network API denominator, and top stability issues).",
@@ -267,6 +267,7 @@ func (s *Server) Tools() []ToolDefinition {
 			},
 		},
 	}
+	return append(core, extendedToolDefinitions()...)
 }
 
 func (s *Server) callTool(ctx context.Context, principal auth.Principal, name string, rawArgs json.RawMessage) CallToolResult {
@@ -495,6 +496,9 @@ func (s *Server) callTool(ctx context.Context, principal auth.Principal, name st
 		return toolJSON(out)
 
 	default:
+		if res, ok := s.callExtendedTool(ctx, principal, name, rawArgs); ok {
+			return res
+		}
 		return toolErr(fmt.Sprintf("unknown tool: %s", name))
 	}
 }

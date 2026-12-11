@@ -1367,44 +1367,89 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 			},
 		},
 	}
-	for tIdx, tpl := range traceTemplates {
-		traceID := randomHex(rng, 16)
-		rootSpanID := randomHex(rng, 8)
-		startMS := baseTS + int64(200_000+tIdx*15_000)
-		rootDur := 620 * scale
-		rootStatus := "ok"
-		if prof.version == "1.1.0" && tIdx == 0 {
-			rootStatus = "error"
-		}
-		rootPayload, _ := json.Marshal(protocol.SpanPayload{
-			TraceID: traceID, SpanID: rootSpanID, Name: tpl.root,
-			StartTimeMS: startMS, DurationMS: rootDur, Status: rootStatus,
-			Attributes: map[string]string{"release": prof.version, "cache.warm": "true"},
-			Checkpoints: []protocol.SpanCheckpoint{
-				{Name: "ttid_frame", OffsetMS: 240 * scale},
-				{Name: "data_bound", OffsetMS: 490 * scale},
-			},
+	// Emit isolated warm & hot launches (strictly separated from cold-start distributions)
+	// so Startup analytics & Console 2.4 showcase real n>=10 Zero-Lie Cold / Warm / Hot metrics.
+	for i := 0; i < 12; i++ {
+		warmDur := (230.0 + float64(rng.Intn(130))) * scale
+		wPayload, _ := json.Marshal(protocol.StartupPayload{
+			TotalDurationMS: warmDur,
+			ColdStart:       false,
+			LaunchType:      "warm",
+			StartAnchor:     "activity_restart",
+			EndAnchor:       "first_content_frame",
+			Result:          "success",
 		})
 		events = append(events, protocol.Event{
-			EventID: fmt.Sprintf("sp-%s-%s-%d-root", platform, prof.version, tIdx),
-			Kind: protocol.KindSpan, OccurredAtMS: startMS + int64(rootDur), ContractVersion: 1,
-			Scene: tpl.scene, PolicyID: "default_v1", Payload: rootPayload,
+			EventID: fmt.Sprintf("warm-%s-%s-%02d", platform, prof.version, i),
+			Kind: protocol.KindStartup, OccurredAtMS: baseTS + int64(50_000+i*1_200),
+			ContractVersion: 1, Scene: "startup", PolicyID: "default_v1", Payload: wPayload,
 		})
-		for cIdx, ch := range tpl.child {
-			childSpanID := randomHex(rng, 8)
-			if childSpanID == rootSpanID {
-				childSpanID = "abcdef0123456789"
+	}
+	for i := 0; i < 12; i++ {
+		hotDur := (72.0 + float64(rng.Intn(55))) * scale
+		hPayload, _ := json.Marshal(protocol.StartupPayload{
+			TotalDurationMS: hotDur,
+			ColdStart:       false,
+			LaunchType:      "hot",
+			StartAnchor:     "activity_resume",
+			EndAnchor:       "first_content_frame",
+			Result:          "success",
+		})
+		events = append(events, protocol.Event{
+			EventID: fmt.Sprintf("hot-%s-%s-%02d", platform, prof.version, i),
+			Kind: protocol.KindStartup, OccurredAtMS: baseTS + int64(80_000+i*1_000),
+			ContractVersion: 1, Scene: "startup", PolicyID: "default_v1", Payload: hPayload,
+		})
+	}
+
+	// Emit 10 trace executions per template (with realistic jitter) so per-span-name
+	// Zero-Lie P50/P90/P95/P99 analytics pass the n >= 10 display gate cleanly while staying <= 200 events/batch.
+	for rep := 0; rep < 10; rep++ {
+		jitter := 0.88 + float64(rep%6)*0.05
+		for tIdx, tpl := range traceTemplates {
+			traceID := randomHex(rng, 16)
+			rootSpanID := randomHex(rng, 8)
+			startMS := baseTS + int64(200_000+rep*25_000+tIdx*10_000)
+			rootDur := 620 * scale * jitter
+			rootStatus := "ok"
+			if prof.version == "1.1.0" && tIdx == 0 && rep%3 == 0 {
+				rootStatus = "error"
 			}
-			chPayload, _ := json.Marshal(protocol.SpanPayload{
-				TraceID: traceID, SpanID: childSpanID, ParentSpanID: rootSpanID, Name: ch.name,
-				StartTimeMS: startMS + ch.offMS, DurationMS: ch.durMS, Status: ch.status,
-				Attributes: map[string]string{"stage.index": fmt.Sprintf("%d", cIdx+1)},
+			rootPayload, _ := json.Marshal(protocol.SpanPayload{
+				TraceID: traceID, SpanID: rootSpanID, Name: tpl.root,
+				StartTimeMS: startMS, DurationMS: rootDur, Status: rootStatus,
+				Attributes: map[string]string{"release": prof.version, "cache.warm": "true"},
+				Checkpoints: []protocol.SpanCheckpoint{
+					{Name: "ttid_frame", OffsetMS: 240 * scale * jitter},
+					{Name: "data_bound", OffsetMS: 490 * scale * jitter},
+				},
 			})
 			events = append(events, protocol.Event{
-				EventID: fmt.Sprintf("sp-%s-%s-%d-c%d", platform, prof.version, tIdx, cIdx),
-				Kind: protocol.KindSpan, OccurredAtMS: startMS + ch.offMS + int64(ch.durMS), ContractVersion: 1,
-				Scene: tpl.scene, PolicyID: "default_v1", Payload: chPayload,
+				EventID: fmt.Sprintf("sp-%s-%s-r%02d-%d-root", platform, prof.version, rep, tIdx),
+				Kind: protocol.KindSpan, OccurredAtMS: startMS + int64(rootDur), ContractVersion: 1,
+				Scene: tpl.scene, PolicyID: "default_v1", Payload: rootPayload,
 			})
+			for cIdx, ch := range tpl.child {
+				childSpanID := randomHex(rng, 8)
+				if childSpanID == rootSpanID {
+					childSpanID = "abcdef0123456789"
+				}
+				chStatus := ch.status
+				if chStatus == "error" && rep%3 != 0 {
+					chStatus = "ok"
+				}
+				chDur := ch.durMS * jitter
+				chPayload, _ := json.Marshal(protocol.SpanPayload{
+					TraceID: traceID, SpanID: childSpanID, ParentSpanID: rootSpanID, Name: ch.name,
+					StartTimeMS: startMS + ch.offMS, DurationMS: chDur, Status: chStatus,
+					Attributes: map[string]string{"stage.index": fmt.Sprintf("%d", cIdx+1)},
+				})
+				events = append(events, protocol.Event{
+					EventID: fmt.Sprintf("sp-%s-%s-r%02d-%d-c%d", platform, prof.version, rep, tIdx, cIdx),
+					Kind: protocol.KindSpan, OccurredAtMS: startMS + ch.offMS + int64(chDur), ContractVersion: 1,
+					Scene: tpl.scene, PolicyID: "default_v1", Payload: chPayload,
+				})
+			}
 		}
 	}
 

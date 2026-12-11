@@ -16,6 +16,7 @@ const STAGE_PALETTE = ['#165dff', '#0fc6c2', '#722ed1', '#ff7d00', '#00b42a', '#
 
 export function FluencyPage({ filters, refreshTick, lang }: Props) {
   const [startup, setStartup] = useState<StartupReport | null>(null);
+  const [launchTab, setLaunchTab] = useState<'cold' | 'warm' | 'hot'>('cold');
   const [scenes, setScenes] = useState<FluencySceneReport[]>([]);
   const [screenLoads, setScreenLoads] = useState<ScreenLoadReport[]>([]);
   const [journeys, setJourneys] = useState<CustomJourneyReport[]>([]);
@@ -52,14 +53,22 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
   const stageTotal = Math.max(nat + rt + ff, 1);
 
   const startupHistOption: ECBasicOption = useMemo(() => {
-    const buckets = (startup?.total_buckets ?? []).filter(b => b.count > 0 || (b.upper !== null && b.upper <= 5000));
+    const rawBuckets =
+      launchTab === 'warm'
+        ? (startup?.warm?.total_buckets ?? [])
+        : launchTab === 'hot'
+          ? (startup?.hot?.total_buckets ?? [])
+          : (startup?.total_buckets ?? []);
+    const buckets = rawBuckets.filter(b => b.count > 0 || (b.upper !== null && b.upper <= (launchTab === 'cold' ? 5000 : 1500)));
+    const warnMS = launchTab === 'cold' ? 750 : launchTab === 'warm' ? 400 : 150;
+    const critMS = launchTab === 'cold' ? 1500 : launchTab === 'warm' ? 750 : 300;
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       grid: { top: 24, right: 16, bottom: 42, left: 48 },
       xAxis: {
         type: 'category',
         data: buckets.map(b => b.label),
-        axisLabel: { color: '#86909c', fontSize: 10, rotate: 28 },
+        axisLabel: { interval: 0, color: '#86909c', fontSize: 10, rotate: 28 },
       },
       yAxis: { type: 'value', name: lang === 'zh' ? '启动次数' : 'Starts', splitLine: { lineStyle: { color: '#f2f3f5' } } },
       series: [
@@ -70,14 +79,14 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
           data: buckets.map(b => ({
             value: b.count,
             itemStyle: {
-              color: b.lower >= 1500 ? '#f53f3f' : b.lower >= 750 ? '#ff7d00' : '#165dff',
+              color: b.lower >= critMS ? '#f53f3f' : b.lower >= warnMS ? '#ff7d00' : '#165dff',
               borderRadius: [3, 3, 0, 0],
             },
           })),
         },
       ],
     };
-  }, [startup, lang]);
+  }, [startup, launchTab, lang]);
 
   const startupTrendOption: ECBasicOption = useMemo(() => ({
     tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
@@ -238,15 +247,71 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
           <span className="legend-item"><span className="swatch" style={{ background: '#722ed1' }} />Runtime / Bridge ({Math.round(rt)} ms)</span>
           <span className="legend-item"><span className="swatch" style={{ background: '#00b42a' }} />First Content Frame ({Math.round(ff)} ms)</span>
         </div>
+
+        {(startup?.warm || startup?.hot) && (
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+              <strong style={{ fontSize: 12.5 }}>{t(lang, 'launchWarmHotTitle')}</strong>
+              <span className="kpi-meta">
+                {lang === 'zh' ? '严格与冷启动分桶隔离（绝不混入冷启 P50/P90/P95/P99 与发布门禁）' : 'Strictly isolated from cold-start distributions and release gates'}
+              </span>
+            </div>
+            <div className="grid-2">
+              {(['warm', 'hot'] as const).map(kind => {
+                const rep = kind === 'warm' ? startup?.warm : startup?.hot;
+                if (!rep) return null;
+                return (
+                  <div key={kind} className="kpi-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                    <div>
+                      <div className="kpi-label" style={{ textTransform: 'uppercase' }}>{kind} Launch</div>
+                      <div className="kpi-value" style={{ fontSize: 18 }}>
+                        P50 {formatQuantile(rep.total_p50_ms, 'ms').main} · P90 {formatQuantile(rep.total_p90_ms, 'ms').main}
+                      </div>
+                      <div className="kpi-meta">
+                        P95 {formatQuantile(rep.total_p95_ms, 'ms').main} · P99 {formatQuantile(rep.total_p99_ms, 'ms').main}
+                      </div>
+                    </div>
+                    <span className={`badge ${kind === 'warm' ? 'amber' : 'green'}`}>
+                      n={rep.success_count.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
             <div>
-              <h2 className="card-title">{t(lang, 'startupDist')}</h2>
-              <p className="card-sub">{lang === 'zh' ? '固定边界可合并直方图（橙色 >750ms，红色 >1500ms 慢启动长尾）' : 'Fixed-bound mergeable duration histogram (>1500ms highlighted red)'}</p>
+              <h2 className="card-title">
+                {launchTab === 'cold'
+                  ? t(lang, 'startupDist')
+                  : launchTab === 'warm'
+                    ? (lang === 'zh' ? '温启动 19 桶耗时分布直方图' : 'Warm Launch 19-Bucket Histogram')
+                    : (lang === 'zh' ? '热启动 19 桶耗时分布直方图' : 'Hot Launch 19-Bucket Histogram')}
+              </h2>
+              <p className="card-sub">{lang === 'zh' ? '固定边界可合并直方图（冷 / 温 / 热严格隔离展示）' : 'Fixed-bound mergeable histogram (Cold / Warm / Hot strictly isolated)'}</p>
             </div>
+            {(startup?.warm || startup?.hot) && (
+              <div className="sub-tabs">
+                <button type="button" className={launchTab === 'cold' ? 'active' : ''} onClick={() => setLaunchTab('cold')}>
+                  Cold ({startup?.success_count ?? 0})
+                </button>
+                {startup?.warm && (
+                  <button type="button" className={launchTab === 'warm' ? 'active' : ''} onClick={() => setLaunchTab('warm')}>
+                    Warm ({startup.warm.success_count})
+                  </button>
+                )}
+                {startup?.hot && (
+                  <button type="button" className={launchTab === 'hot' ? 'active' : ''} onClick={() => setLaunchTab('hot')}>
+                    Hot ({startup.hot.success_count})
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <EChart option={startupHistOption} height={240} />
         </div>

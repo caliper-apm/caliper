@@ -86,6 +86,61 @@ func scopeConds(f storage.QueryFilter) []string {
 	return conds
 }
 
+// QuerySpanMetrics aggregates Zero-Lie duration distributions and status counts per span name.
+func (s *Store) QuerySpanMetrics(ctx context.Context, f storage.QueryFilter, limit int) ([]storage.SpanMetricAggregate, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	where := buildWhereClause(f, true, false)
+	q := fmt.Sprintf(`
+SELECT
+    name,
+    count() AS total_count,
+    countIf(parent_span_id = '') AS root_count,
+    countIf(status = 'ok') AS ok_count,
+    countIf(status = 'error') AS error_count,
+    countIf(status = 'cancelled') AS cancelled_count,
+    sumForEach(duration_buckets) AS duration_buckets,
+    sumMapIf(map(duration_sketch_bin, toUInt64(1)), duration_sketch_bin != -2147483648) AS duration_sketch_bins
+FROM %s.caliper_spans FINAL
+WHERE %s
+GROUP BY name
+ORDER BY total_count DESC, name ASC
+LIMIT %d
+FORMAT JSON`, s.database, where, limit)
+
+	var resp chJSONResp[struct {
+		Name               string               `json:"name"`
+		TotalCount         flexInt64            `json:"total_count"`
+		RootCount          flexInt64            `json:"root_count"`
+		OkCount            flexInt64            `json:"ok_count"`
+		ErrorCount         flexInt64            `json:"error_count"`
+		CancelledCount     flexInt64            `json:"cancelled_count"`
+		DurationBuckets    []flexInt64          `json:"duration_buckets"`
+		DurationSketchBins map[string]flexInt64 `json:"duration_sketch_bins"`
+	}]
+	if err := s.queryJSON(ctx, q, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]storage.SpanMetricAggregate, 0, len(resp.Data))
+	for _, r := range resp.Data {
+		out = append(out, storage.SpanMetricAggregate{
+			Name:           r.Name,
+			TotalCount:     int64(r.TotalCount),
+			RootCount:      int64(r.RootCount),
+			OkCount:        int64(r.OkCount),
+			ErrorCount:     int64(r.ErrorCount),
+			CancelledCount: int64(r.CancelledCount),
+			DurationHist:   toHistogram(r.DurationBuckets),
+			DurationSketch: toDDSketch(r.DurationSketchBins),
+		})
+	}
+	return out, nil
+}
+
 // QueryRecentTraces summarizes recent generic span traces ordered by newest start time.
 func (s *Store) QueryRecentTraces(ctx context.Context, f storage.QueryFilter, limit int) ([]storage.TraceSummary, error) {
 	if limit <= 0 {

@@ -178,17 +178,18 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 
 		switch p := parsed.(type) {
 		case protocol.StartupPayload:
-			// Zero-Lie: warm/hot launches (launch_type) are never mixed into cold-start distributions.
-			if p.ColdStart {
-				var tot, nat, rt, ff contract.Histogram
-				totBin := contract.SketchBinAbsent
-				natBin := contract.SketchBinAbsent
-				rtBin := contract.SketchBinAbsent
-				ffBin := contract.SketchBinAbsent
-				staged := uint8(0)
-				if p.Result == "success" {
-					tot[contract.DurationBucketIndex(p.TotalDurationMS)] = 1
-					totBin = contract.DDSketchBinForValue(p.TotalDurationMS, contract.DefaultSketchAlpha)
+			// Zero-Lie: cold, warm, and hot launches are tagged with launch_type and strictly isolated on query.
+			lt := p.EffectiveLaunchType()
+			var tot, nat, rt, ff contract.Histogram
+			totBin := contract.SketchBinAbsent
+			natBin := contract.SketchBinAbsent
+			rtBin := contract.SketchBinAbsent
+			ffBin := contract.SketchBinAbsent
+			staged := uint8(0)
+			if p.Result == "success" {
+				tot[contract.DurationBucketIndex(p.TotalDurationMS)] = 1
+				totBin = contract.DDSketchBinForValue(p.TotalDurationMS, contract.DefaultSketchAlpha)
+				if lt == "cold" {
 					if p.NativeInitMS != nil {
 						nat[contract.DurationBucketIndex(*p.NativeInitMS)] = 1
 						natBin = contract.DDSketchBinForValue(*p.NativeInitMS, contract.DefaultSketchAlpha)
@@ -205,33 +206,34 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 						staged = 1
 					}
 				}
-				tableRows["caliper_startup_events"] = append(tableRows["caliper_startup_events"], map[string]any{
-					"event_id":               ev.EventID,
-					"ingested_at_ms":         nowMS,
-					"occurred_at_ms":         uint64(ev.OccurredAtMS),
-					"day_utc":                dayUTC,
-					"app_id":                 batch.Resource.AppID,
-					"platform":               batch.Resource.Platform,
-					"env":                    batch.Resource.Env,
-					"app_version":            batch.Resource.AppVersion,
-					"build_number":           batch.Resource.BuildNumber,
-					"adapter":                adapter,
-					"device_model":           batch.Resource.DeviceModel,
-					"os_version":             batch.Resource.OSVersion,
-					"policy_id":              ev.PolicyID,
-					"contract_version":       ev.ContractVersion,
-					"result":                 p.Result,
-					"staged":                 staged,
-					"total_buckets":          tot[:],
-					"native_buckets":         nat[:],
-					"runtime_buckets":        rt[:],
-					"first_frame_buckets":    ff[:],
-					"total_sketch_bin":       totBin,
-					"native_sketch_bin":      natBin,
-					"runtime_sketch_bin":     rtBin,
-					"first_frame_sketch_bin": ffBin,
-				})
 			}
+			tableRows["caliper_startup_events"] = append(tableRows["caliper_startup_events"], map[string]any{
+				"event_id":               ev.EventID,
+				"ingested_at_ms":         nowMS,
+				"occurred_at_ms":         uint64(ev.OccurredAtMS),
+				"day_utc":                dayUTC,
+				"app_id":                 batch.Resource.AppID,
+				"platform":               batch.Resource.Platform,
+				"env":                    batch.Resource.Env,
+				"app_version":            batch.Resource.AppVersion,
+				"build_number":           batch.Resource.BuildNumber,
+				"adapter":                adapter,
+				"device_model":           batch.Resource.DeviceModel,
+				"os_version":             batch.Resource.OSVersion,
+				"policy_id":              ev.PolicyID,
+				"contract_version":       ev.ContractVersion,
+				"launch_type":            lt,
+				"result":                 p.Result,
+				"staged":                 staged,
+				"total_buckets":          tot[:],
+				"native_buckets":         nat[:],
+				"runtime_buckets":        rt[:],
+				"first_frame_buckets":    ff[:],
+				"total_sketch_bin":       totBin,
+				"native_sketch_bin":      natBin,
+				"runtime_sketch_bin":     rtBin,
+				"first_frame_sketch_bin": ffBin,
+			})
 
 		case protocol.FluencyWindowPayload:
 			var fb contract.Histogram
@@ -584,29 +586,36 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				cps = []protocol.SpanCheckpoint{}
 			}
 			cpsJSON, _ := json.Marshal(cps)
+			var durH contract.Histogram
+			durH[contract.DurationBucketIndex(p.DurationMS)] = 1
+			durBin := contract.DDSketchBinForValue(p.DurationMS, contract.DefaultSketchAlpha)
 			tableRows["caliper_spans"] = append(tableRows["caliper_spans"], map[string]any{
-				"event_id":         ev.EventID,
-				"ingested_at_ms":   nowMS,
-				"occurred_at_ms":   uint64(ev.OccurredAtMS),
-				"day_utc":          dayUTC,
-				"app_id":           batch.Resource.AppID,
-				"platform":         batch.Resource.Platform,
-				"env":              batch.Resource.Env,
-				"app_version":      batch.Resource.AppVersion,
-				"build_number":     batch.Resource.BuildNumber,
-				"adapter":          adapter,
-				"policy_id":        ev.PolicyID,
-				"scene":            scene,
-				"session_id":       ev.SessionID,
-				"trace_id":         p.TraceID,
-				"span_id":          p.SpanID,
-				"parent_span_id":   p.ParentSpanID,
-				"name":             p.Name,
-				"status":           p.Status,
-				"start_time_ms":    uint64(p.StartTimeMS),
-				"duration_ms":      p.DurationMS,
-				"attributes_json":  string(attrsJSON),
-				"checkpoints_json": string(cpsJSON),
+				"event_id":            ev.EventID,
+				"ingested_at_ms":      nowMS,
+				"occurred_at_ms":      uint64(ev.OccurredAtMS),
+				"day_utc":             dayUTC,
+				"app_id":              batch.Resource.AppID,
+				"platform":            batch.Resource.Platform,
+				"env":                 batch.Resource.Env,
+				"app_version":         batch.Resource.AppVersion,
+				"build_number":        batch.Resource.BuildNumber,
+				"adapter":             adapter,
+				"device_model":        batch.Resource.DeviceModel,
+				"os_version":          batch.Resource.OSVersion,
+				"policy_id":           ev.PolicyID,
+				"scene":               scene,
+				"session_id":          ev.SessionID,
+				"trace_id":            p.TraceID,
+				"span_id":             p.SpanID,
+				"parent_span_id":      p.ParentSpanID,
+				"name":                p.Name,
+				"status":              p.Status,
+				"start_time_ms":       uint64(p.StartTimeMS),
+				"duration_ms":         p.DurationMS,
+				"duration_buckets":    durH[:],
+				"duration_sketch_bin": durBin,
+				"attributes_json":     string(attrsJSON),
+				"checkpoints_json":    string(cpsJSON),
 			})
 
 		case protocol.DiagnosticArtifactPayload:
@@ -688,18 +697,28 @@ func (s *Store) QueryStartup(ctx context.Context, f storage.QueryFilter) (storag
 	where := buildWhereClause(f, false, false)
 	q := fmt.Sprintf(`
 SELECT
-    countIf(result = 'success') AS success_count,
-    countIf(result = 'aborted') AS aborted_count,
-    countIf(result = 'timeout') AS timeout_count,
-    sum(staged) AS staged_count,
-    sumForEach(total_buckets) AS total_buckets,
-    sumForEach(native_buckets) AS native_buckets,
-    sumForEach(runtime_buckets) AS runtime_buckets,
-    sumForEach(first_frame_buckets) AS first_frame_buckets,
-    sumMapIf(map(total_sketch_bin, toUInt64(1)), total_sketch_bin != -2147483648) AS total_sketch_bins,
-    sumMapIf(map(native_sketch_bin, toUInt64(1)), native_sketch_bin != -2147483648) AS native_sketch_bins,
-    sumMapIf(map(runtime_sketch_bin, toUInt64(1)), runtime_sketch_bin != -2147483648) AS runtime_sketch_bins,
-    sumMapIf(map(first_frame_sketch_bin, toUInt64(1)), first_frame_sketch_bin != -2147483648) AS first_frame_sketch_bins,
+    countIf((launch_type = 'cold' OR launch_type = '') AND result = 'success') AS success_count,
+    countIf((launch_type = 'cold' OR launch_type = '') AND result = 'aborted') AS aborted_count,
+    countIf((launch_type = 'cold' OR launch_type = '') AND result = 'timeout') AS timeout_count,
+    sumIf(staged, launch_type = 'cold' OR launch_type = '') AS staged_count,
+    sumForEachIf(total_buckets, launch_type = 'cold' OR launch_type = '') AS total_buckets,
+    sumForEachIf(native_buckets, launch_type = 'cold' OR launch_type = '') AS native_buckets,
+    sumForEachIf(runtime_buckets, launch_type = 'cold' OR launch_type = '') AS runtime_buckets,
+    sumForEachIf(first_frame_buckets, launch_type = 'cold' OR launch_type = '') AS first_frame_buckets,
+    sumMapIf(map(total_sketch_bin, toUInt64(1)), (launch_type = 'cold' OR launch_type = '') AND total_sketch_bin != -2147483648) AS total_sketch_bins,
+    sumMapIf(map(native_sketch_bin, toUInt64(1)), (launch_type = 'cold' OR launch_type = '') AND native_sketch_bin != -2147483648) AS native_sketch_bins,
+    sumMapIf(map(runtime_sketch_bin, toUInt64(1)), (launch_type = 'cold' OR launch_type = '') AND runtime_sketch_bin != -2147483648) AS runtime_sketch_bins,
+    sumMapIf(map(first_frame_sketch_bin, toUInt64(1)), (launch_type = 'cold' OR launch_type = '') AND first_frame_sketch_bin != -2147483648) AS first_frame_sketch_bins,
+    countIf(launch_type = 'warm' AND result = 'success') AS warm_success_count,
+    countIf(launch_type = 'warm' AND result = 'aborted') AS warm_aborted_count,
+    countIf(launch_type = 'warm' AND result = 'timeout') AS warm_timeout_count,
+    sumForEachIf(total_buckets, launch_type = 'warm') AS warm_total_buckets,
+    sumMapIf(map(total_sketch_bin, toUInt64(1)), launch_type = 'warm' AND total_sketch_bin != -2147483648) AS warm_sketch_bins,
+    countIf(launch_type = 'hot' AND result = 'success') AS hot_success_count,
+    countIf(launch_type = 'hot' AND result = 'aborted') AS hot_aborted_count,
+    countIf(launch_type = 'hot' AND result = 'timeout') AS hot_timeout_count,
+    sumForEachIf(total_buckets, launch_type = 'hot') AS hot_total_buckets,
+    sumMapIf(map(total_sketch_bin, toUInt64(1)), launch_type = 'hot' AND total_sketch_bin != -2147483648) AS hot_sketch_bins,
     groupUniqArray(policy_id) AS policy_ids
 FROM %s.caliper_startup_events FINAL
 WHERE %s
@@ -718,6 +737,16 @@ FORMAT JSON`, s.database, where)
 		NativeSketchBins     map[string]flexInt64 `json:"native_sketch_bins"`
 		RuntimeSketchBins    map[string]flexInt64 `json:"runtime_sketch_bins"`
 		FirstFrameSketchBins map[string]flexInt64 `json:"first_frame_sketch_bins"`
+		WarmSuccessCount     flexInt64            `json:"warm_success_count"`
+		WarmAbortedCount     flexInt64            `json:"warm_aborted_count"`
+		WarmTimeoutCount     flexInt64            `json:"warm_timeout_count"`
+		WarmTotalBuckets     []flexInt64          `json:"warm_total_buckets"`
+		WarmSketchBins       map[string]flexInt64 `json:"warm_sketch_bins"`
+		HotSuccessCount      flexInt64            `json:"hot_success_count"`
+		HotAbortedCount      flexInt64            `json:"hot_aborted_count"`
+		HotTimeoutCount      flexInt64            `json:"hot_timeout_count"`
+		HotTotalBuckets      []flexInt64          `json:"hot_total_buckets"`
+		HotSketchBins        map[string]flexInt64 `json:"hot_sketch_bins"`
 		PolicyIDs            []string             `json:"policy_ids"`
 	}]
 	if err := s.queryJSON(ctx, q, &resp); err != nil {
@@ -740,6 +769,24 @@ FORMAT JSON`, s.database, where)
 	agg.NativeInitSketch = toDDSketch(row.NativeSketchBins)
 	agg.RuntimeSketch = toDDSketch(row.RuntimeSketchBins)
 	agg.FirstFrameSketch = toDDSketch(row.FirstFrameSketchBins)
+	if row.WarmSuccessCount > 0 || row.WarmAbortedCount > 0 || row.WarmTimeoutCount > 0 {
+		agg.Warm = &storage.LaunchTypeAggregate{
+			SuccessCount: int64(row.WarmSuccessCount),
+			AbortedCount: int64(row.WarmAbortedCount),
+			TimeoutCount: int64(row.WarmTimeoutCount),
+			TotalHist:    toHistogram(row.WarmTotalBuckets),
+			TotalSketch:  toDDSketch(row.WarmSketchBins),
+		}
+	}
+	if row.HotSuccessCount > 0 || row.HotAbortedCount > 0 || row.HotTimeoutCount > 0 {
+		agg.Hot = &storage.LaunchTypeAggregate{
+			SuccessCount: int64(row.HotSuccessCount),
+			AbortedCount: int64(row.HotAbortedCount),
+			TimeoutCount: int64(row.HotTimeoutCount),
+			TotalHist:    toHistogram(row.HotTotalBuckets),
+			TotalSketch:  toDDSketch(row.HotSketchBins),
+		}
+	}
 	for _, pid := range row.PolicyIDs {
 		if pid != "" {
 			agg.PolicyIDs[pid] = struct{}{}
@@ -1343,7 +1390,7 @@ SELECT
     sumForEach(total_buckets) AS total_buckets,
     sumMapIf(map(total_sketch_bin, toUInt64(1)), total_sketch_bin != -2147483648) AS total_sketch_bins
 FROM %s.caliper_startup_events FINAL
-WHERE %s
+WHERE %s AND (launch_type = 'cold' OR launch_type = '')
 GROUP BY day_utc
 ORDER BY day_utc ASC
 FORMAT JSON`, s.database, where)

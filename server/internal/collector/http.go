@@ -364,7 +364,7 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	resp, isNotif := h.mcpServer.HandleRequestWithPrincipal(r.Context(), req, principal)
+	resp, isNotif := h.mcpServer.HandleRequestWithPrincipal(mcp.WithRemoteIP(r.Context(), r.RemoteAddr), req, principal)
 	if isNotif || resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return

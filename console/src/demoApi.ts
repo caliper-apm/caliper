@@ -32,6 +32,7 @@ import type {
   ScreenLoadReport,
   SessionLookupResponse,
   SourceHealthReport,
+  SpanMetricReport,
   SpanRecord,
   StartupReport,
   SymbolRecord,
@@ -49,6 +50,7 @@ interface DemoSlice {
   networkSamplesIssues: { samples: NetworkTransportSample[] };
   customJourneys: { journeys: CustomJourneyReport[] };
   screenLoads?: { screens: ScreenLoadReport[] };
+  spanMetrics?: { count: number; spans: SpanMetricReport[] };
   traces?: { traces: TraceSummary[] };
   issues: { issues: IssueSummary[] };
   sourceHealth: SourceHealthReport;
@@ -296,6 +298,13 @@ export const demoApi = {
   screenLoads: async (f: GlobalFilters): Promise<{ screens: ScreenLoadReport[] }> => {
     const snap = await loadSnapshot();
     return pickSlice(snap.platforms[f.platform], f).screenLoads ?? { screens: [] };
+  },
+
+  spanMetrics: async (f: GlobalFilters, limit = 50): Promise<{ count: number; spans: SpanMetricReport[] }> => {
+    const snap = await loadSnapshot();
+    const list = pickSlice(snap.platforms[f.platform], f).spanMetrics?.spans ?? [];
+    const sliced = list.slice(0, limit);
+    return { count: sliced.length, spans: sliced };
   },
 
   traces: async (f: GlobalFilters, limit = 50): Promise<{ traces: TraceSummary[] }> => {

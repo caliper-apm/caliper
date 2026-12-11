@@ -27,8 +27,9 @@ func (h *Handler) registerV1DiagnosticsRoutes() {
 	h.mux.HandleFunc("POST /v1/diagnostics/artifacts/{event_id}/upload", h.withPerm(auth.PermIngest, h.handleUploadDiagnosticArtifact))
 	h.mux.HandleFunc("GET /v1/diagnostics/artifacts/{event_id}/content", h.handleGetDiagnosticArtifactContent)
 
-	// Screen Load (TTID/TTFD) & Generic Span Waterfall Analytics (v1.12 M5)
+	// Screen Load (TTID/TTFD), Aggregated Span Metrics & Generic Span Waterfall Analytics
 	h.mux.HandleFunc("GET /v1/analytics/screen-loads", h.withPerm(auth.PermReadAnalytics, h.handleScreenLoads))
+	h.mux.HandleFunc("GET /v1/analytics/spans", h.withPerm(auth.PermReadAnalytics, h.handleSpanMetrics))
 	h.mux.HandleFunc("GET /v1/analytics/traces", h.withPerm(auth.PermReadAnalytics, h.handleListTraces))
 	h.mux.HandleFunc("GET /v1/analytics/traces/{trace_id}", h.withPerm(auth.PermReadAnalytics, h.handleGetTraceSpans))
 
@@ -490,6 +491,25 @@ func (h *Handler) handleScreenLoads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"screens": screens})
 }
 
+func (h *Handler) handleSpanMetrics(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	spans, err := h.engine.SpanMetrics(r.Context(), f, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"count": len(spans), "spans": spans})
+}
+
 func (h *Handler) handleListTraces(w http.ResponseWriter, r *http.Request) {
 	f, ok := h.parseFilterOrWriteError(w, r)
 	if !ok {
@@ -625,6 +645,10 @@ func (h *Handler) handleGetDiagnosticArtifactContent(w http.ResponseWriter, r *h
 	}
 	if !found || art == nil {
 		writeError(w, http.StatusNotFound, "artifact_not_found", "diagnostic artifact not found")
+		return
+	}
+	if _, appStatus, appCode, appMsg := auth.ResolveAppScope(principal, art.AppID); appStatus != 0 {
+		writeError(w, appStatus, appCode, appMsg)
 		return
 	}
 	if !art.Masked {

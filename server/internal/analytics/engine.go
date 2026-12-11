@@ -19,7 +19,21 @@ func New(store storage.AnalyticsStore) *Engine {
 	return &Engine{store: store}
 }
 
-// StartupReport breaks down multi-stage cold start with DDSketch / mergeable histogram quantiles.
+// LaunchTypeReport exposes Zero-Lie duration quantiles for an isolated non-cold launch type ("warm" or "hot").
+type LaunchTypeReport struct {
+	LaunchType   string                  `json:"launch_type"` // "warm" | "hot"
+	SuccessCount int64                   `json:"success_count"`
+	AbortedCount int64                   `json:"aborted_count"`
+	TimeoutCount int64                   `json:"timeout_count"`
+	TotalP50     contract.QuantileResult `json:"total_p50_ms"`
+	TotalP90     contract.QuantileResult `json:"total_p90_ms"`
+	TotalP95     contract.QuantileResult `json:"total_p95_ms"`
+	TotalP99     contract.QuantileResult `json:"total_p99_ms"`
+	TotalBuckets []HistogramBucket       `json:"total_buckets,omitempty"`
+}
+
+// StartupReport breaks down multi-stage cold start with DDSketch / mergeable histogram quantiles,
+// alongside strictly isolated optional Warm and Hot launch summaries.
 type StartupReport struct {
 	Platform       string                  `json:"platform"`
 	AppVersion     string                  `json:"app_version,omitempty"`
@@ -35,6 +49,8 @@ type StartupReport struct {
 	RuntimeInitP90 contract.QuantileResult `json:"runtime_init_p90_ms"`
 	FirstFrameP90  contract.QuantileResult `json:"first_frame_p90_ms"`
 	TotalBuckets   []HistogramBucket       `json:"total_buckets,omitempty"`
+	Warm           *LaunchTypeReport       `json:"warm,omitempty"`
+	Hot            *LaunchTypeReport       `json:"hot,omitempty"`
 }
 
 // FluencySceneReport exposes Zero-Lie frame smoothness per (scene, algorithm).
@@ -153,7 +169,7 @@ func (e *Engine) Startup(ctx context.Context, f storage.QueryFilter) (StartupRep
 		v := (float64(agg.StagedCount) / float64(agg.SuccessCount)) * 100.0
 		stagedCov = &v
 	}
-	return StartupReport{
+	rep := StartupReport{
 		Platform:       f.Platform,
 		AppVersion:     f.AppVersion,
 		SuccessCount:   agg.SuccessCount,
@@ -168,7 +184,31 @@ func (e *Engine) Startup(ctx context.Context, f storage.QueryFilter) (StartupRep
 		RuntimeInitP90: contract.QuantileDurationSketch(agg.RuntimeSketch, agg.RuntimeHist, 0.90, contract.DefaultDisplayMinSamples),
 		FirstFrameP90:  contract.QuantileDurationSketch(agg.FirstFrameSketch, agg.FirstFrameHist, 0.90, contract.DefaultDisplayMinSamples),
 		TotalBuckets:   DurationBucketsSlice(agg.TotalHist),
-	}, nil
+	}
+	if agg.Warm != nil {
+		rep.Warm = buildLaunchTypeReport("warm", agg.Warm)
+	}
+	if agg.Hot != nil {
+		rep.Hot = buildLaunchTypeReport("hot", agg.Hot)
+	}
+	return rep, nil
+}
+
+func buildLaunchTypeReport(kind string, agg *storage.LaunchTypeAggregate) *LaunchTypeReport {
+	if agg == nil {
+		return nil
+	}
+	return &LaunchTypeReport{
+		LaunchType:   kind,
+		SuccessCount: agg.SuccessCount,
+		AbortedCount: agg.AbortedCount,
+		TimeoutCount: agg.TimeoutCount,
+		TotalP50:     contract.QuantileDurationSketch(agg.TotalSketch, agg.TotalHist, 0.50, contract.DefaultDisplayMinSamples),
+		TotalP90:     contract.QuantileDurationSketch(agg.TotalSketch, agg.TotalHist, 0.90, contract.DefaultDisplayMinSamples),
+		TotalP95:     contract.QuantileDurationSketch(agg.TotalSketch, agg.TotalHist, 0.95, contract.DefaultDisplayMinSamples),
+		TotalP99:     contract.QuantileDurationSketch(agg.TotalSketch, agg.TotalHist, 0.99, contract.DefaultDisplayMinSamples),
+		TotalBuckets: DurationBucketsSlice(agg.TotalHist),
+	}
 }
 
 func (e *Engine) Fluency(ctx context.Context, f storage.QueryFilter) ([]FluencySceneReport, error) {

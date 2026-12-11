@@ -145,6 +145,18 @@ export interface QuantileResult {
   missing_reason?: string;
 }
 
+export interface LaunchTypeReport {
+  launch_type: 'warm' | 'hot';
+  success_count: number;
+  aborted_count: number;
+  timeout_count: number;
+  total_p50_ms: QuantileResult;
+  total_p90_ms: QuantileResult;
+  total_p95_ms: QuantileResult;
+  total_p99_ms: QuantileResult;
+  total_buckets?: HistogramBucket[];
+}
+
 export interface StartupReport {
   platform: Platform;
   app_version?: string;
@@ -160,6 +172,8 @@ export interface StartupReport {
   runtime_init_p90_ms: QuantileResult;
   first_frame_p90_ms: QuantileResult;
   total_buckets?: HistogramBucket[];
+  warm?: LaunchTypeReport;
+  hot?: LaunchTypeReport;
 }
 
 export interface FluencySceneReport {
@@ -329,6 +343,22 @@ export interface SpanRecord {
   duration_ms: number;
   attributes?: Record<string, string>;
   checkpoints?: SpanCheckpoint[];
+}
+
+export interface SpanMetricReport {
+  name: string;
+  total_count: number;
+  root_count: number;
+  ok_count: number;
+  error_count: number;
+  cancelled_count: number;
+  error_rate_pct: number | null;
+  missing_reason?: string;
+  duration_p50_ms: QuantileResult;
+  duration_p90_ms: QuantileResult;
+  duration_p95_ms: QuantileResult;
+  duration_p99_ms: QuantileResult;
+  duration_buckets?: HistogramBucket[];
 }
 
 export interface TraceSummary {

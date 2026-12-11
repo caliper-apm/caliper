@@ -512,11 +512,13 @@ crash_ev = next(ev for ev in tl["events"] if ev["event_id"] == "chaos-android-r8
 assert len(crash_ev.get("breadcrumbs", [])) == 3, crash_ev
 print(f"  PASS v1.12 Session Timeline: {len(tl['events'])} events, kinds={sorted(tl_kinds)}, crash breadcrumbs=3")
 
-# 8. v1.12 Launch-Type Isolation (cold-only aggregation; warm/hot never pollute cold stats)
+# 8. v1.12 Launch-Type Isolation & Standalone Warm/Hot Analytics (warm/hot never pollute cold stats)
 st = get_json("/v1/analytics/startup?app_id=dev.caliper.demo&platform=android&app_version=1.1.0&adapter=react-native")
 assert st["success_count"] == 10, st
 assert st["total_p50_ms"]["value"] is not None and st["total_p50_ms"]["value"] >= 580.0, st
-print(f"  PASS v1.12 Launch-type isolation: cold success_count={st['success_count']}, P50={st['total_p50_ms']['value']:.1f}ms (warm/hot excluded)")
+assert st.get("warm") is not None and st["warm"]["success_count"] >= 1, st
+assert st.get("hot") is not None and st["hot"]["success_count"] >= 1, st
+print(f"  PASS v1.12 Launch-type isolation + Warm/Hot: cold={st['success_count']} (P50={st['total_p50_ms']['value']:.1f}ms), warm={st['warm']['success_count']}, hot={st['hot']['success_count']}")
 
 # 9. v1.12 Screen Load TTID/TTFD Zero-Lie Analytics (TTID computed from 10 successes; TTFD gated at 6 < 10)
 sl = get_json("/v1/analytics/screen-loads?app_id=dev.caliper.demo&platform=android&app_version=1.1.0")
@@ -527,7 +529,9 @@ assert abs(hf["ttfd_coverage_pct"] - 60.0) < 1e-6, hf
 assert hf["ttfd_p90_ms"]["value"] is None and hf["ttfd_p90_ms"]["missing_reason"] == "insufficient_samples", hf
 print(f"  PASS v1.12 Screen Load Zero-Lie: TTID P90={hf['ttid_p90_ms']['value']:.1f}ms, TTFD cov=60% gated (n=6 < 10)")
 
-# 10. v1.12 Generic Span Waterfall & OTLP Trace Export
+# 10. v1.12 Generic Span Metrics, Waterfall & OTLP Trace Export
+span_metrics = get_json("/v1/analytics/spans?app_id=dev.caliper.demo&platform=android&app_version=1.1.0")
+assert span_metrics["count"] >= 2 and any(s["name"] == "home_feed.cold_hydrate" and s["root_count"] >= 1 for s in span_metrics["spans"]), span_metrics
 traces = get_json("/v1/analytics/traces?app_id=dev.caliper.demo&platform=android&app_version=1.1.0")["traces"]
 tr = next(t for t in traces if t["trace_id"] == "aa11bb22cc33dd44ee55ff6677889900")
 assert tr["span_count"] == 2 and tr["error_count"] == 2, tr
@@ -538,7 +542,7 @@ otlp_spans = [s for rs in otlp.get("resourceSpans", []) for ss in rs.get("scopeS
 assert len(otlp_spans) == 2, otlp
 root_otlp = next(s for s in otlp_spans if s["name"] == "home_feed.cold_hydrate")
 assert [e["name"] for e in root_otlp.get("events", [])] == ["ttid_frame", "data_bound"], root_otlp
-print("  PASS v1.12 Span Waterfall & OTLP Trace Export: 2 spans + 2 checkpoint events")
+print("  PASS v1.12 Span Metrics, Waterfall & OTLP Trace Export: aggregated metrics + 2 spans + 2 checkpoint events")
 
 # 11. v1.12 Default-OFF Policy + Masked Artifact Serve + Audit Trail
 pol = get_json("/v1/policy?app_id=dev.caliper.demo&platform=android&env=prod")
@@ -556,7 +560,43 @@ aud_actions = {entry["action"] for entry in aud}
 assert {"session_lookup", "artifact_view"}.issubset(aud_actions), aud_actions
 print("  PASS v1.12 Default-OFF Policy + Masked Artifacts (JSON + PNG) + Immutable Audit Trail")
 
+# 12. 24-Tool RBAC-Hardened MCP Server (end-to-end Streamable HTTP + audited session/layout reads)
+def post_mcp(payload, auth=True):
+    headers = {"Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
+    if auth:
+        headers["X-Caliper-Key"] = api_key
+    req = urllib.request.Request(base + "/v1/mcp", data=json.dumps(payload).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        assert r.status == 200
+        return json.loads(r.read())
+
+mcp_tools = post_mcp({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+assert len(mcp_tools) == 24, f"expected 24 MCP tools, got {len(mcp_tools)}"
+# Anonymous viewer in single_api_key mode MUST be blocked from audited session timeline
+unauth_tl = post_mcp({
+    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    "params": {"name": "caliper_get_session_timeline", "arguments": {"session_id": "c4a05e2e-1112-4112-8112-000000000001", "reason": "CHAOS-MCP-ANON"}},
+}, auth=False)["result"]
+assert unauth_tl.get("isError") is True and "forbidden" in unauth_tl["content"][0]["text"], unauth_tl
+# Authenticated admin/operator succeeds for audited timeline, layout snapshot, startup warm/hot, and span metrics
+mcp_tl = post_mcp({
+    "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+    "params": {"name": "caliper_get_session_timeline", "arguments": {"session_id": "c4a05e2e-1112-4112-8112-000000000001", "reason": "CHAOS-MCP-TIMELINE"}},
+}, auth=True)["result"]
+assert not mcp_tl.get("isError") and "chaos-android-r8-crash" in mcp_tl["content"][0]["text"], mcp_tl
+mcp_lay = post_mcp({
+    "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+    "params": {"name": "caliper_inspect_layout_snapshot", "arguments": {"event_id": "chaos-art-layout-01", "reason": "CHAOS-MCP-LAYOUT"}},
+}, auth=True)["result"]
+assert not mcp_lay.get("isError") and "caliper.layout_snapshot.v1" in mcp_lay["content"][0]["text"], mcp_lay
+mcp_spans = post_mcp({
+    "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+    "params": {"name": "caliper_span_metrics", "arguments": {"app_id": "dev.caliper.demo", "platform": "android", "app_version": "1.1.0"}},
+}, auth=True)["result"]
+assert not mcp_spans.get("isError") and "home_feed.cold_hydrate" in mcp_spans["content"][0]["text"], mcp_spans
+print("  PASS 24-Tool RBAC MCP Server: tools/list=24, anon blocked, audited timeline + layout snapshot + span metrics")
+
 elapsed_s = (int(time.time() * 1000) - int(sys.argv[4])) / 1000.0
 assert elapsed_s < 15.0, f"exceeded 15s E2E gate: {elapsed_s:.2f}s"
-print(f"  ALL 11 CHAOS E2E ASSERTIONS PASSED in {elapsed_s:.2f}s!")
+print(f"  ALL 12 CHAOS E2E ASSERTIONS PASSED in {elapsed_s:.2f}s!")
 PY

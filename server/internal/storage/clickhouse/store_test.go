@@ -77,13 +77,15 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(sqlText, "caliper_startup_events"):
-			_, _ = w.Write([]byte(`{"data":[{"success_count":"150","aborted_count":"2","timeout_count":"1","staged_count":"140","total_buckets":["0","0","0","0","0","100","50","0","0","0","0","0","0","0","0","0","0","0","0"],"native_buckets":["0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"runtime_buckets":["0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"first_frame_buckets":["0","0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"policy_ids":["pol-prod"]}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"success_count":"150","aborted_count":"2","timeout_count":"1","staged_count":"140","total_buckets":["0","0","0","0","0","100","50","0","0","0","0","0","0","0","0","0","0","0","0"],"native_buckets":["0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"runtime_buckets":["0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"first_frame_buckets":["0","0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"warm_success_count":"40","warm_total_buckets":["0","0","0","40","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"hot_success_count":"60","hot_total_buckets":["0","60","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"policy_ids":["pol-prod"]}]}`))
 		case strings.Contains(sqlText, "caliper_fluency_events"):
 			_, _ = w.Write([]byte(`{"data":[{"scene":"home_feed","algorithm":"android_frame_metrics_deadline","total_windows":"120","valid_windows":"118","zero_frame_windows":"2","total_frames":"7080","jank_frames":"212","severe_jank_frames":"18","stall_window_count":"5","frame_buckets":["6800","200","80","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"sample_stall_stacks":[["FeedImageDecoder.decodeSync"]],"policy_ids":["pol-prod"]}]}`))
 		case strings.Contains(sqlText, "caliper_session_timeline"):
 			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-000001","occurred_at_ms":"1763540000000","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","adapter":"native","install_hash":"0123456789abcdef","user_hash":"fedcba9876543210","session_id":"sess-abcdef12","kind":"startup","scene":"home_feed","summary":"launch=cold total=640ms result=success","breadcrumbs_json":"[{\"timestamp_ms\":1763539999000,\"category\":\"nav\",\"message\":\"opened feed\"}]"}]}`))
 		case strings.Contains(sqlText, "caliper_screen_load_events"):
 			_, _ = w.Write([]byte(`{"data":[{"screen_name":"product_detail","total_count":"40","success_count":"36","aborted_count":"3","timeout_count":"1","ttid_buckets":["0","0","0","0","20","16","0","0","0","0","0","0","0","0","0","0","0","0","0"],"ttid_sketch_bins":{},"ttfd_count":"12","ttfd_buckets":["0","0","0","0","0","0","12","0","0","0","0","0","0","0","0","0","0","0","0"],"ttfd_sketch_bins":{}}]}`))
+		case strings.Contains(sqlText, "caliper_spans") && strings.Contains(sqlText, "GROUP BY name"):
+			_, _ = w.Write([]byte(`{"data":[{"name":"feed.load","total_count":"12","root_count":"12","ok_count":"10","error_count":"2","cancelled_count":"0","duration_buckets":["0","0","0","0","12","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"duration_sketch_bins":{}}]}`))
 		case strings.Contains(sqlText, "caliper_spans"):
 			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-ch-span-1","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","adapter":"native","scene":"home_feed","session_id":"sess-abcdef12","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","parent_span_id":"","name":"feed.load","status":"ok","start_time_ms":"1763540000000","duration_ms":420,"attributes_json":"{\"cache.hit\":\"true\"}","checkpoints_json":"[{\"name\":\"first_paint\",\"offset_ms\":200}]"}]}`))
 		case strings.Contains(sqlText, "caliper_diagnostic_artifacts"):
@@ -213,6 +215,14 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	}
 	if st.SuccessCount != 150 || st.TotalHist[5] != 100 || st.TotalHist[6] != 50 {
 		t.Fatalf("unexpected startup aggregate: %+v", st)
+	}
+	if st.Warm == nil || st.Warm.SuccessCount != 40 || st.Hot == nil || st.Hot.SuccessCount != 60 {
+		t.Fatalf("expected isolated warm/hot launch aggregates, got warm=%+v hot=%+v", st.Warm, st.Hot)
+	}
+
+	sm, err := store.QuerySpanMetrics(ctx, storage.QueryFilter{Platform: "android", AppVersion: "1.1.0"}, 20)
+	if err != nil || len(sm) != 1 || sm[0].Name != "feed.load" || sm[0].ErrorCount != 2 {
+		t.Fatalf("unexpected clickhouse span metrics: err=%v got=%+v", err, sm)
 	}
 
 	fl, err := store.QueryFluency(ctx, storage.QueryFilter{Platform: "android", Scene: "home' OR '1'='1"})

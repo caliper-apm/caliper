@@ -802,10 +802,6 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 
 	switch p := parsed.(type) {
 	case protocol.StartupPayload:
-		// Zero-Lie: warm/hot launches (launch_type) are never mixed into cold-start distributions.
-		if !p.ColdStart {
-			return
-		}
 		agg := s.startups[baseKey]
 		if agg == nil {
 			agg = &StartupAggregate{ContractVer: e.ContractVersion, PolicyIDs: map[string]struct{}{}}
@@ -814,31 +810,46 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		if e.PolicyID != "" {
 			agg.PolicyIDs[e.PolicyID] = struct{}{}
 		}
-		switch p.Result {
-		case "success":
-			agg.SuccessCount++
-			agg.TotalHist[contract.DurationBucketIndex(p.TotalDurationMS)]++
-			contract.AddToDDSketch(&agg.TotalSketch, p.TotalDurationMS)
-			if p.NativeInitMS != nil && p.FirstFrameMS != nil {
-				agg.StagedCount++
-				agg.NativeInitHist[contract.DurationBucketIndex(*p.NativeInitMS)]++
-				contract.AddToDDSketch(&agg.NativeInitSketch, *p.NativeInitMS)
-				agg.FirstFrameHist[contract.DurationBucketIndex(*p.FirstFrameMS)]++
-				contract.AddToDDSketch(&agg.FirstFrameSketch, *p.FirstFrameMS)
-				rt := p.TotalDurationMS - *p.NativeInitMS - *p.FirstFrameMS
-				if p.RuntimeInitMS != nil {
-					rt = *p.RuntimeInitMS
-				}
-				if rt < 0 {
-					rt = 0
-				}
-				agg.RuntimeHist[contract.DurationBucketIndex(rt)]++
-				contract.AddToDDSketch(&agg.RuntimeSketch, rt)
+		// Zero-Lie: cold, warm, and hot launches are accumulated into strictly isolated distributions
+		// so warm/hot resumes never pollute cold-start histograms, DDSketches, or release gates.
+		switch p.EffectiveLaunchType() {
+		case "warm":
+			if agg.Warm == nil {
+				agg.Warm = &LaunchTypeAggregate{}
 			}
-		case "aborted":
-			agg.AbortedCount++
-		case "timeout":
-			agg.TimeoutCount++
+			applyLaunchTypeOutcome(agg.Warm, p)
+		case "hot":
+			if agg.Hot == nil {
+				agg.Hot = &LaunchTypeAggregate{}
+			}
+			applyLaunchTypeOutcome(agg.Hot, p)
+		default:
+			switch p.Result {
+			case "success":
+				agg.SuccessCount++
+				agg.TotalHist[contract.DurationBucketIndex(p.TotalDurationMS)]++
+				contract.AddToDDSketch(&agg.TotalSketch, p.TotalDurationMS)
+				if p.NativeInitMS != nil && p.FirstFrameMS != nil {
+					agg.StagedCount++
+					agg.NativeInitHist[contract.DurationBucketIndex(*p.NativeInitMS)]++
+					contract.AddToDDSketch(&agg.NativeInitSketch, *p.NativeInitMS)
+					agg.FirstFrameHist[contract.DurationBucketIndex(*p.FirstFrameMS)]++
+					contract.AddToDDSketch(&agg.FirstFrameSketch, *p.FirstFrameMS)
+					rt := p.TotalDurationMS - *p.NativeInitMS - *p.FirstFrameMS
+					if p.RuntimeInitMS != nil {
+						rt = *p.RuntimeInitMS
+					}
+					if rt < 0 {
+						rt = 0
+					}
+					agg.RuntimeHist[contract.DurationBucketIndex(rt)]++
+					contract.AddToDDSketch(&agg.RuntimeSketch, rt)
+				}
+			case "aborted":
+				agg.AbortedCount++
+			case "timeout":
+				agg.TimeoutCount++
+			}
 		}
 
 	case protocol.FluencyWindowPayload:
@@ -1338,8 +1349,41 @@ func (s *EmbeddedStore) QueryStartup(_ context.Context, f QueryFilter) (StartupA
 		for pid := range agg.PolicyIDs {
 			out.PolicyIDs[pid] = struct{}{}
 		}
+		if agg.Warm != nil {
+			if out.Warm == nil {
+				out.Warm = &LaunchTypeAggregate{}
+			}
+			mergeLaunchTypeAggregate(out.Warm, agg.Warm)
+		}
+		if agg.Hot != nil {
+			if out.Hot == nil {
+				out.Hot = &LaunchTypeAggregate{}
+			}
+			mergeLaunchTypeAggregate(out.Hot, agg.Hot)
+		}
 	}
 	return out, nil
+}
+
+func applyLaunchTypeOutcome(dst *LaunchTypeAggregate, p protocol.StartupPayload) {
+	switch p.Result {
+	case "success":
+		dst.SuccessCount++
+		dst.TotalHist[contract.DurationBucketIndex(p.TotalDurationMS)]++
+		contract.AddToDDSketch(&dst.TotalSketch, p.TotalDurationMS)
+	case "aborted":
+		dst.AbortedCount++
+	case "timeout":
+		dst.TimeoutCount++
+	}
+}
+
+func mergeLaunchTypeAggregate(dst, src *LaunchTypeAggregate) {
+	dst.SuccessCount += src.SuccessCount
+	dst.AbortedCount += src.AbortedCount
+	dst.TimeoutCount += src.TimeoutCount
+	dst.TotalHist.Add(src.TotalHist)
+	contract.MergeDDSketch(&dst.TotalSketch, src.TotalSketch)
 }
 
 func (s *EmbeddedStore) QueryFluency(_ context.Context, f QueryFilter) ([]FluencyAggregate, error) {
@@ -2253,6 +2297,85 @@ func (s *EmbeddedStore) QueryScreenLoads(_ context.Context, f QueryFilter) ([]Sc
 	return out, nil
 }
 
+// QuerySpanMetrics aggregates Zero-Lie duration distributions and status counts per span name.
+func (s *EmbeddedStore) QuerySpanMetrics(_ context.Context, f QueryFilter, limit int) ([]SpanMetricAggregate, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	byName := make(map[string]*SpanMetricAggregate)
+	for _, sp := range s.spans {
+		if f.AppID != "" && sp.AppID != f.AppID {
+			continue
+		}
+		if f.Platform != "" && sp.Platform != f.Platform {
+			continue
+		}
+		if f.Env != "" && sp.Env != f.Env {
+			continue
+		}
+		if f.AppVersion != "" && sp.AppVersion != f.AppVersion {
+			continue
+		}
+		if f.BuildNumber != "" && sp.BuildNumber != f.BuildNumber {
+			continue
+		}
+		if f.Adapter != "" && sp.Adapter != f.Adapter {
+			continue
+		}
+		if f.Scene != "" && sp.Scene != f.Scene {
+			continue
+		}
+		if f.StartDayUTC != "" || f.EndDayUTC != "" {
+			dayUTC := time.UnixMilli(sp.StartTimeMS).UTC().Format("2006-01-02")
+			if f.StartDayUTC != "" && dayUTC < f.StartDayUTC {
+				continue
+			}
+			if f.EndDayUTC != "" && dayUTC > f.EndDayUTC {
+				continue
+			}
+		}
+		agg := byName[sp.Name]
+		if agg == nil {
+			agg = &SpanMetricAggregate{Name: sp.Name}
+			byName[sp.Name] = agg
+		}
+		agg.TotalCount++
+		if sp.ParentSpanID == "" {
+			agg.RootCount++
+		}
+		switch sp.Status {
+		case "error":
+			agg.ErrorCount++
+		case "cancelled":
+			agg.CancelledCount++
+		default:
+			agg.OkCount++
+		}
+		agg.DurationHist[contract.DurationBucketIndex(sp.DurationMS)]++
+		contract.AddToDDSketch(&agg.DurationSketch, sp.DurationMS)
+	}
+	out := make([]SpanMetricAggregate, 0, len(byName))
+	for _, agg := range byName {
+		out = append(out, *agg)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TotalCount != out[j].TotalCount {
+			return out[i].TotalCount > out[j].TotalCount
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // QueryRecentTraces summarizes recent generic span traces, newest first.
 func (s *EmbeddedStore) QueryRecentTraces(_ context.Context, f QueryFilter, limit int) ([]TraceSummary, error) {
 	if limit <= 0 {
@@ -2758,6 +2881,10 @@ func (s *EmbeddedStore) QueryDailyTrends(_ context.Context, f QueryFilter) ([]Da
 
 	for k, agg := range s.startups {
 		if !matchesFilter(k, f) {
+			continue
+		}
+		// Zero-Lie: days with only warm/hot launches must not create empty cold-start points.
+		if agg.SuccessCount == 0 && agg.AbortedCount == 0 && agg.TimeoutCount == 0 {
 			continue
 		}
 		acc := getDay(k.DayUTC)

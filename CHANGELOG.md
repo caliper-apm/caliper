@@ -2,6 +2,17 @@
 
 All notable releases of **Caliper APM** are documented here.
 
+## Unreleased (post-`v1.12.0`) — 24-Tool Audited MCP Server, Isolated Warm/Hot Launch Analytics & Per-Span Latency Metrics
+- **AI-Native MCP Server Expanded (`6` → `24` Read-Only Tools, `P2-8b`)**:
+  - Extended `server/internal/mcp/` (`ServerVersion = "1.12.1"`) with 18 new single-purpose read-only tools covering the full debugging & observability loop: RBAC-audited `caliper_get_session_timeline` and `caliper_inspect_layout_snapshot` (enforcing `PermSessionLookup` so `viewer` keys are rejected, validating tenant `app_id` scope, requiring audit `reason` ≥ 4 chars, and persisting immutable `session_lookup`/`artifact_view` audit logs), `caliper_list_artifacts`, `caliper_startup_report`, `caliper_fluency_report`, `caliper_resource_report`, `caliper_screen_loads`, `caliper_span_metrics`, `caliper_list_traces`, `caliper_inspect_trace`, `caliper_network_report`, `caliper_network_samples`, `caliper_custom_journeys`, `caliper_timeseries`, `caliper_breakdown`, `caliper_list_releases`, `caliper_list_symbols`, and `caliper_ops_status` (with alert webhook secrets redacted) — still with **zero server-side LLM API keys**.
+  - Hardened `GET /v1/diagnostics/artifacts/{event_id}/content` with artifact-level `art.AppID` tenant scope validation.
+- **Zero-Lie Isolated Warm & Hot Launch Analytics**:
+  - Extended `storage.StartupAggregate` (Embedded WAL + snapshot compaction and ClickHouse `caliper_startup_events.launch_type`) and `analytics.StartupReport` with additive, strictly isolated `warm` and `hot` `LaunchTypeReport` distributions (`DDSketch ±2%` P50/P90/P95/P99 + `n >= 10` gate) while guaranteeing warm/hot launches never enter cold-start histograms, daily trends, or release gates.
+  - Added Cold / Warm / Hot launch summaries & histogram tab switcher in Console 2.4 (`FluencyPage.tsx`) and realistic warm/hot seeding in `seed-replay`.
+- **Zero-Lie Per-Span-Name Performance Analytics (`GET /v1/analytics/spans`)**:
+  - Added `QuerySpanMetrics` (`EmbeddedStore` + `ClickHouseStore` `caliper_spans` `duration_buckets`/`duration_sketch_bin`), `analytics.Engine.SpanMetrics`, and `GET /v1/analytics/spans` returning per-span-name `DDSketch ±2%` P50/P90/P95/P99 quantiles, root counts, and sample-gated error rates.
+  - Added the interactive **Span Operation Latency** ECharts bar chart + per-span table to `DiagnosticsPage.tsx` (6-language i18n, `demoApi.ts`, and `export-demo-snapshot.mjs`), extended `demo-app/chaos-lab/run-chaos-e2e.sh` to 12 live assertions, and refreshed [`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md) to 2026-12-10.
+
 ## v1.12.0 — Session Timelines, Screen Load (TTID/TTFD), Generic Span Waterfalls & Opt-In Masked Crash Artifacts
 - **M1a · Server-Side Session Timeline, Breadcrumb Bounds & Startup `launch_type` (Server-Only; SDK Emission Pending M2)**:
   - Added optional envelope `session_id` (`^[A-Za-z0-9-]{8,64}$`, `protocol.ValidSessionID`) across `server/internal/protocol/types.go` and `spec/protocol/envelope.schema.json`.

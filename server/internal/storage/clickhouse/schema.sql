@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS caliper_startup_events (
     os_version          LowCardinality(String) DEFAULT '',
     policy_id           LowCardinality(String),
     contract_version    UInt16,
+    launch_type         LowCardinality(String) DEFAULT 'cold',
     result              LowCardinality(String),
     staged              UInt8,
     total_buckets          Array(UInt64),
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS caliper_startup_events (
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, app_version, day_utc, event_id)
 TTL day_utc + INTERVAL 90 DAY;
+ALTER TABLE caliper_startup_events ADD COLUMN IF NOT EXISTS launch_type LowCardinality(String) DEFAULT 'cold';
 
 CREATE TABLE IF NOT EXISTS caliper_fluency_events (
     event_id               String,
@@ -338,12 +340,16 @@ CREATE TABLE IF NOT EXISTS caliper_spans (
     status            LowCardinality(String),
     start_time_ms     UInt64,
     duration_ms       Float64,
+    duration_buckets  Array(UInt64),
+    duration_sketch_bin Int32 DEFAULT -2147483648,
     attributes_json   String DEFAULT '{}',
     checkpoints_json  String DEFAULT '[]'
 ) ENGINE = ReplacingMergeTree(ingested_at_ms)
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, trace_id, start_time_ms, span_id)
 TTL day_utc + INTERVAL 30 DAY;
+ALTER TABLE caliper_spans ADD COLUMN IF NOT EXISTS duration_buckets Array(UInt64);
+ALTER TABLE caliper_spans ADD COLUMN IF NOT EXISTS duration_sketch_bin Int32 DEFAULT -2147483648;
 
 CREATE TABLE IF NOT EXISTS caliper_diagnostic_artifacts (
     event_id          String,

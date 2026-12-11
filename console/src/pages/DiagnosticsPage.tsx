@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 import { api } from '../api.ts';
 import { EChart } from '../components/EChart.tsx';
-import { formatTime } from '../format.ts';
+import { formatQuantile, formatTime, formatValue, missingLabel } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
 import type {
   CPUProfileRecord,
@@ -13,6 +13,7 @@ import type {
   ReleaseRecord,
   RemoteLogTask,
   SessionLookupResponse,
+  SpanMetricReport,
   SpanRecord,
   TraceSummary,
 } from '../types.ts';
@@ -122,7 +123,8 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
   const [zoomRoot, setZoomRoot] = useState<FlameNode | null>(null);
   const [hoveredNode, setHoveredNode] = useState<FlameNode | null>(null);
 
-  // Generic Span Waterfall Explorer (v1.12 M5)
+  // Generic Span Metrics & Waterfall Explorer (v1.12 M5+)
+  const [spanMetrics, setSpanMetrics] = useState<SpanMetricReport[]>([]);
   const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [selectedTraceId, setSelectedTraceId] = useState('');
   const [traceSpans, setTraceSpans] = useState<SpanRecord[]>([]);
@@ -177,12 +179,18 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
   useEffect(() => {
     let active = true;
     setError('');
-    Promise.all([api.cpuProfiles(filters), api.remoteLogTasks(filters.platform), api.traces(filters, 40)])
-      .then(([pRes, tRes, trRes]) => {
+    Promise.all([
+      api.cpuProfiles(filters),
+      api.remoteLogTasks(filters.platform),
+      api.traces(filters, 40),
+      api.spanMetrics(filters, 40),
+    ])
+      .then(([pRes, tRes, trRes, smRes]) => {
         if (!active) return;
         const pList = pRes.profiles ?? [];
         setProfiles(pList);
         setTasks(tRes.tasks ?? []);
+        setSpanMetrics(smRes.spans ?? []);
         if (pList.length > 0) {
           // Prefer regressed v1.1.0 profile by default for immediate symbolicated demo!
           const preferred = pList.find(p => p.app_version === '1.1.0') ?? pList[0];
@@ -336,6 +344,50 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
   const waterfall = useMemo(() => buildWaterfallTree(traceSpans), [traceSpans]);
   const activeTrace = useMemo(() => traces.find(tr => tr.trace_id === selectedTraceId) ?? null, [traces, selectedTraceId]);
 
+  const spanMetricsChartOption: ECBasicOption = useMemo(() => {
+    const top = [...spanMetrics].slice(0, 8);
+    return {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { top: 0, right: 10, textStyle: { fontSize: 11, color: '#86909c' } },
+      grid: { top: 30, right: 18, bottom: 38, left: 52 },
+      xAxis: {
+        type: 'category',
+        data: top.map(s => s.name),
+        axisLabel: { interval: 0, color: '#86909c', fontSize: 10.5, rotate: top.length > 5 ? 16 : 0 },
+      },
+      yAxis: {
+        type: 'value',
+        name: 'ms',
+        nameTextStyle: { color: '#86909c' },
+        axisLabel: { color: '#86909c', fontSize: 11 },
+        splitLine: { lineStyle: { color: 'rgba(134, 144, 156, 0.18)' } },
+      },
+      series: [
+        {
+          name: 'P50',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: top.map(s => (s.duration_p50_ms.value != null ? Math.round(s.duration_p50_ms.value) : null)),
+          itemStyle: { color: '#0fc6c2', borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: 'P90',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: top.map(s => (s.duration_p90_ms.value != null ? Math.round(s.duration_p90_ms.value) : null)),
+          itemStyle: { color: '#165dff', borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: 'P95',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: top.map(s => (s.duration_p95_ms.value != null ? Math.round(s.duration_p95_ms.value) : null)),
+          itemStyle: { color: '#ff7d00', borderRadius: [3, 3, 0, 0] },
+        },
+      ],
+    };
+  }, [spanMetrics]);
+
   const activeRoot = zoomRoot ?? flamegraph?.root ?? null;
   const flameLayout = activeRoot ? flattenFlame(activeRoot) : null;
 
@@ -428,6 +480,62 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
         )}
       </div>
 
+      {spanMetrics.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">{t(lang, 'spanMetricsTitle')}</h2>
+              <p className="card-sub">
+                {lang === 'zh'
+                  ? '按通用 Span 名称聚合 Zero-Lie P50/P90/P95/P99 分位与错误率（n ≥ 10 展示门禁）'
+                  : 'Zero-Lie per-span-name P50/P90/P95/P99 quantiles & error rates (n ≥ 10 display gate)'}
+              </p>
+            </div>
+            <span className="badge blue">{spanMetrics.length} {lang === 'zh' ? '类操作' : 'operations'}</span>
+          </div>
+          <EChart option={spanMetricsChartOption} height={225} />
+          <div className="table-wrap" style={{ marginTop: 12, maxHeight: 300, overflowY: 'auto' }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Span</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Samples</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Error %</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>P50</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>P90</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>P95 / P99</th>
+                </tr>
+              </thead>
+              <tbody>
+                {spanMetrics.map(sp => (
+                  <tr key={sp.name}>
+                    <td className="mono">
+                      <strong>{sp.name}</strong>
+                      {sp.root_count > 0 && <span className="badge slate" style={{ marginLeft: 6 }}>root</span>}
+                    </td>
+                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>{sp.total_count}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {sp.error_rate_pct != null ? (
+                        <span className={`badge ${sp.error_rate_pct > 5 ? 'red' : sp.error_rate_pct > 0 ? 'amber' : 'green'}`}>
+                          {formatValue(sp.error_rate_pct, '%')}
+                        </span>
+                      ) : (
+                        <span className="kpi-meta">{missingLabel(sp.missing_reason)}</span>
+                      )}
+                    </td>
+                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>{formatQuantile(sp.duration_p50_ms, 'ms').main}</td>
+                    <td className="mono" style={{ whiteSpace: 'nowrap' }}><strong>{formatQuantile(sp.duration_p90_ms, 'ms').main}</strong></td>
+                    <td className="mono kpi-meta" style={{ whiteSpace: 'nowrap' }}>
+                      {formatQuantile(sp.duration_p95_ms, 'ms').main} / {formatQuantile(sp.duration_p99_ms, 'ms').main}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div className="card">
         <div className="card-header">
           <div>
@@ -476,9 +584,9 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
                           <div className="kpi-meta">{tr.trace_id.slice(0, 16)}…</div>
                         </td>
                         <td className="mono">{tr.scene || '—'}</td>
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
                           <span className="badge blue">{tr.span_count}</span>
-                          {tr.error_count > 0 && <span className="badge red" style={{ marginLeft: 4 }}>{tr.error_count} err</span>}
+                          {tr.error_count > 0 && <span className="badge red" style={{ marginLeft: 4, whiteSpace: 'nowrap' }}>{tr.error_count} err</span>}
                         </td>
                         <td className="mono"><strong>{Math.round(tr.total_duration_ms)} ms</strong></td>
                         <td><span className="badge slate">v{tr.app_version}</span></td>
