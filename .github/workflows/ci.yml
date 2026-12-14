@@ -121,7 +121,13 @@ jobs:
         run: gradle test
       - name: Build release AAR and a minified host with native crash reporting
         run: |
-          sdkmanager 'platforms;android-35' 'cmake;3.22.1' 'ndk;24.0.8215888'
+          # Hosted runners can have the SDK installed without sdkmanager on PATH.
+          sdk_manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdk_manager" ]]; then
+            sdk_manager="$(find -L "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print -quit)"
+          fi
+          test -x "$sdk_manager" || { echo "::error::Android command-line tools missing in $ANDROID_HOME"; exit 1; }
+          "$sdk_manager" 'platforms;android-35' 'cmake;3.22.1' 'ndk;24.0.8215888'
           bash scripts/check-android-consumer.sh -PcaliperNdkVersion=24.0.8215888
 
   ci-build-plugins:
