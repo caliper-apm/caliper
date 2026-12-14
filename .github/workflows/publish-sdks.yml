@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "SemVer release version without leading v (e.g. 1.12.0)"
+        description: "SemVer release version without leading v (e.g. 1.12.1)"
         required: true
-        default: "1.12.0"
+        default: "1.12.1"
       dry_run:
         description: "Validate & stage artifacts without uploading to public registries"
         type: boolean
@@ -22,8 +22,8 @@ on:
         type: boolean
         required: true
         default: true
-      publish_pubdev:
-        description: "Validate / publish caliper_flutter to pub.dev"
+      verify_pubdev:
+        description: "Check caliper_flutter for pub.dev (publishing uses a separate tag)"
         type: boolean
         required: true
         default: true
@@ -35,7 +35,9 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+
+env:
+  SDK_VERSION: ${{ inputs.version }}
 
 jobs:
   verify-swiftpm:
@@ -71,44 +73,59 @@ jobs:
           "$sdk_manager" 'platforms;android-35' 'cmake;3.22.1' 'ndk;24.0.8215888'
       - name: Stage Maven Central bundle (caliper-core, caliper-android, gradle-plugin)
         env:
-          CALIPER_SIGNING_KEY: ${{ secrets.CALIPER_SIGNING_KEY }}
-          CALIPER_SIGNING_PASSWORD: ${{ secrets.CALIPER_SIGNING_PASSWORD }}
+          CALIPER_SIGNING_KEY: ${{ !inputs.dry_run && secrets.CALIPER_SIGNING_KEY || '' }}
+          CALIPER_SIGNING_PASSWORD: ${{ !inputs.dry_run && secrets.CALIPER_SIGNING_PASSWORD || '' }}
         run: |
+          [[ "$SDK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "${{ inputs.dry_run }}" == false ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/v$SDK_VERSION" ]]
+            : "${CALIPER_SIGNING_KEY:?Missing Maven signing key}"
+            : "${CALIPER_SIGNING_PASSWORD:?Missing signing password}"
+          fi
           STAGING="$RUNNER_TEMP/maven-staging"
           mkdir -p "$STAGING"
           (
             cd packages/sdk-android
             gradle -PwithAndroid=true -PcaliperNdkVersion=24.0.8215888 \
-              -PcaliperVersion="${{ inputs.version }}" -PcaliperMavenStagingDir="$STAGING" \
+              -PcaliperVersion="${SDK_VERSION}" -PcaliperMavenStagingDir="$STAGING" \
               :caliper-core:test :caliper-core:publishAllPublicationsToStagingDirRepository \
               :caliper-android:publishReleasePublicationToStagingDirRepository
           )
           (
             cd packages/gradle-plugin
-            gradle -PcaliperVersion="${{ inputs.version }}" -PcaliperMavenStagingDir="$STAGING" \
+            gradle -PcaliperVersion="${SDK_VERSION}" -PcaliperMavenStagingDir="$STAGING" \
               test publishAllPublicationsToStagingDirRepository
           )
+          # Central generates its own repository metadata.
+          find "$STAGING" -name 'maven-metadata.xml*' -delete
           # Generate MD5/SHA1 checksums required by Sonatype Central Portal bundle upload.
           find "$STAGING" -type f \( -name '*.jar' -o -name '*.aar' -o -name '*.pom' -o -name '*.module' \) | while read -r f; do
+            if [[ "${{ inputs.dry_run }}" == false ]]; then
+              test -s "${f}.asc"
+            fi
             md5sum "$f" | awk '{print $1}' > "${f}.md5"
             sha1sum "$f" | awk '{print $1}' > "${f}.sha1"
           done
-          (cd "$STAGING" && zip -r "$RUNNER_TEMP/caliper-maven-bundle-${{ inputs.version }}.zip" io/)
-          ls -lh "$RUNNER_TEMP/caliper-maven-bundle-${{ inputs.version }}.zip"
+          (cd "$STAGING" && zip -r "$RUNNER_TEMP/caliper-maven-bundle-${SDK_VERSION}.zip" io/)
+          ls -lh "$RUNNER_TEMP/caliper-maven-bundle-${SDK_VERSION}.zip"
       - name: Upload bundle to Sonatype Central Portal
         if: ${{ !inputs.dry_run }}
         env:
           CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
           CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
         run: |
-          test -n "$CENTRAL_PORTAL_USERNAME" && test -n "$CENTRAL_PORTAL_PASSWORD"
+          : "${CENTRAL_PORTAL_USERNAME:?Missing Central Portal username}"
+          : "${CENTRAL_PORTAL_PASSWORD:?Missing Central Portal password}"
           AUTH_B64="$(printf '%s:%s' "$CENTRAL_PORTAL_USERNAME" "$CENTRAL_PORTAL_PASSWORD" | base64 -w0)"
           curl -fsS --request POST \
             --header "Authorization: Bearer ${AUTH_B64}" \
-            --form "bundle=@${RUNNER_TEMP}/caliper-maven-bundle-${{ inputs.version }}.zip" \
-            "https://central.sonatype.com/api/v1/publisher/upload?name=caliper-apm-${{ inputs.version }}&publishingType=USER_MANAGED"
+            --form "bundle=@${RUNNER_TEMP}/caliper-maven-bundle-${SDK_VERSION}.zip" \
+            "https://central.sonatype.com/api/v1/publisher/upload?name=caliper-apm-${SDK_VERSION}&publishingType=USER_MANAGED"
 
   publish-npm:
+    permissions:
+      contents: read
+      id-token: write
     if: ${{ inputs.publish_npm }}
     runs-on: ubuntu-latest
     steps:
@@ -120,6 +137,7 @@ jobs:
       - name: Test & pack @caliper-apm/react-native
         working-directory: packages/sdk-react-native
         run: |
+          test "$(node -p 'require("./package.json").version')" = "$SDK_VERSION"
           node --test tests/*.test.ts
           npm pack --dry-run
       - name: Publish @caliper-apm/react-native to npm
@@ -127,10 +145,12 @@ jobs:
         working-directory: packages/sdk-react-native
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public --provenance
+        run: |
+          [[ "$GITHUB_REF" == "refs/tags/v$SDK_VERSION" ]]
+          npm publish --access public --provenance
 
-  publish-pubdev:
-    if: ${{ inputs.publish_pubdev }}
+  verify-pubdev:
+    if: ${{ inputs.verify_pubdev }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,11 +161,8 @@ jobs:
       - name: Analyze, test & dry-run pub.dev publish
         working-directory: packages/sdk-flutter
         run: |
+          grep -Fxq "version: $SDK_VERSION" pubspec.yaml
           flutter pub get
           flutter analyze
           flutter test
           dart pub publish --dry-run
-      - name: Publish caliper_flutter to pub.dev
-        if: ${{ !inputs.dry_run }}
-        working-directory: packages/sdk-flutter
-        run: dart pub publish --force

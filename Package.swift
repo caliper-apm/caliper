@@ -1,6 +1,6 @@
 // swift-tools-version: 5.10
 // Root Swift Package manifest so iOS apps can depend directly on:
-//   .package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.0")
+//   .package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.1")
 // The nested packages/sdk-ios/Package.swift remains intact for standalone subpackage builds.
 import PackageDescription
 

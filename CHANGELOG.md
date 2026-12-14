@@ -2,7 +2,9 @@
 
 All notable releases of **Caliper APM** are documented here.
 
-## Unreleased (post-`v1.12.0`) — 24-Tool Audited MCP Server, Isolated Warm/Hot Launch Analytics & Per-Span Latency Metrics
+## v1.12.1 — 24-Tool Audited MCP Server, Isolated Warm/Hot Launch Analytics & Per-Span Latency Metrics
+- SwiftPM now resolves `CaliperSDK` from the repository root. Use the tag `v1.12.1` or a newer compatible release. Availability on npm, Maven Central and pub.dev is tracked separately.
+- The release gate can now flag a recurring new fatal crash even when the aggregate crash rate is stable. See [release safety](docs/release-safety.md) for thresholds and migration guidance.
 - **AI-Native MCP Server Expanded (`6` → `24` Read-Only Tools, `P2-8b`)**:
   - Extended `server/internal/mcp/` (`ServerVersion = "1.12.1"`) with 18 new single-purpose read-only tools covering the full debugging & observability loop: RBAC-audited `caliper_get_session_timeline` and `caliper_inspect_layout_snapshot` (enforcing `PermSessionLookup` so `viewer` keys are rejected, validating tenant `app_id` scope, requiring audit `reason` ≥ 4 chars, and persisting immutable `session_lookup`/`artifact_view` audit logs), `caliper_list_artifacts`, `caliper_startup_report`, `caliper_fluency_report`, `caliper_resource_report`, `caliper_screen_loads`, `caliper_span_metrics`, `caliper_list_traces`, `caliper_inspect_trace`, `caliper_network_report`, `caliper_network_samples`, `caliper_custom_journeys`, `caliper_timeseries`, `caliper_breakdown`, `caliper_list_releases`, `caliper_list_symbols`, and `caliper_ops_status` (with alert webhook secrets redacted) — still with **zero server-side LLM API keys**.
   - Hardened `GET /v1/diagnostics/artifacts/{event_id}/content` with artifact-level `art.AppID` tenant scope validation.

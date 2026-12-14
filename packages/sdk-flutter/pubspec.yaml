@@ -4,7 +4,7 @@ description: >-
   timings (UI + Raster), Dart AOT obfuscated stack traces, dart:io HTTP
   monitoring with W3C traceparent, route scenes, and 3-stage cold start onto
   Caliper Native Android & iOS SDKs without duplicating queues or crash cores.
-version: 1.12.0
+version: 1.12.1
 homepage: https://github.com/caliper-apm/caliper
 repository: https://github.com/caliper-apm/caliper/tree/main/packages/sdk-flutter
 issue_tracker: https://github.com/caliper-apm/caliper/issues

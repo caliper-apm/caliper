@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "io.caliper.apm"
-version = providers.gradleProperty("caliperVersion").orElse("1.12.0").get()
+version = providers.gradleProperty("caliperVersion").orElse("1.12.1").get()
 
 java {
     withSourcesJar()

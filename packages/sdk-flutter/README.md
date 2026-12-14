@@ -14,7 +14,7 @@ First-class Flutter adapter plugin for [Caliper APM](https://github.com/caliper-
 
 ```yaml
 dependencies:
-  caliper_flutter: ^1.12.0
+  caliper_flutter: ^1.12.1
 ```
 
 ```dart

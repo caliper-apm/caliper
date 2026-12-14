@@ -8,15 +8,20 @@
 
 ## 1. Installation (Swift Package Manager)
 
-`CaliperSDK` lives as a standalone SwiftPM package at `packages/sdk-ios` inside this monorepo. Add it as a local package (via git submodule or vendored checkout) in `Package.swift` or Xcode (`File → Add Package Dependencies → Add Local...` pointing to `packages/sdk-ios`):
+In Xcode, choose **File → Add Package Dependencies**, enter
+`https://github.com/caliper-apm/caliper.git`, choose version **1.12.1** or later, and add **CaliperSDK** to the app target.
+In a Swift package, use these dependency declarations.
 
 ```swift
-dependencies: [
-    .package(path: "../caliper-apm/packages/sdk-ios")
-]
+// Package.dependencies
+.package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.1")
+
+// Target.dependencies
+.product(name: "CaliperSDK", package: "caliper")
 ```
 
-Then add `.product(name: "CaliperSDK", package: "sdk-ios")` to your app target's `dependencies`.
+For a local checkout, use `.package(path: "../caliper-apm/packages/sdk-ios")` with
+`.product(name: "CaliperSDK", package: "sdk-ios")` instead. Choose one source to avoid duplicate targets.
 
 ---
 

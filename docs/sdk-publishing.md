@@ -32,16 +32,16 @@ This checks:
 
 ### A. SwiftPM (Zero External Account Needed)
 SwiftPM resolves packages directly from GitHub tags using the repository root [`Package.swift`](../Package.swift).
-Once `v1.12.0` (or later) is pushed, iOS consumers immediately add:
+The first tag with a root manifest is `v1.12.1`. Add the following dependency in a Swift package.
 ```swift
 dependencies: [
-    .package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.0"),
+    .package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.1"),
 ]
 ```
-*(Optional CocoaPods Trunk)*: Update `s.source` in `packages/sdk-ios/CaliperSDK.podspec` to `:git => 'https://github.com/caliper-apm/caliper.git', :tag => "v#{s.version}"` and run `pod trunk push packages/sdk-ios/CaliperSDK.podspec`.
+The iOS podspec targets a local checkout. CocoaPods Trunk distribution requires separate source and path configuration. Prefer the [SwiftPM instructions](sdk-ios.md).
 
 ### B. Maven Central Portal (`io.caliper.apm`)
-1. Register at https://central.sonatype.com/ and verify ownership of the `io.caliper.apm` namespace (DNS TXT record on `caliper-apm.io` or verified GitHub org namespace `io.github.caliper-apm` if preferred).
+1. Verify `io.caliper.apm` (DNS for `apm.caliper.io`) or a covering parent namespace in [Central Portal](https://central.sonatype.org/register/namespace/). Neither `caliper-apm.io` nor the GitHub organization grants this namespace. A different namespace needs corresponding changes to the Maven coordinates and consumers before release.
 2. Generate an ASCII-armored GPG signing key and publish the public key to `keys.openpgp.org` / `keyserver.ubuntu.com`.
 3. Add these GitHub Actions repository secrets:
    - `CENTRAL_PORTAL_USERNAME` / `CENTRAL_PORTAL_PASSWORD` (Central Portal user token)
@@ -49,18 +49,17 @@ dependencies: [
 
 ### C. npm (`@caliper-apm/react-native`)
 1. Create the `@caliper-apm` organization on https://www.npmjs.com/ (free for public packages).
-2. Generate a Granular Access Token with publish permission to `@caliper-apm/react-native` and store it as GitHub Actions secret `NPM_TOKEN`.
+2. For the first release, publish from `packages/sdk-react-native` with `npm publish --access public` using an authorized npm login. Alternatively, configure the repository secret `NPM_TOKEN` with a scoped granular automation token. For subsequent releases, prefer [trusted publishing](https://docs.npmjs.com/trusted-publishers/) from `caliper-apm/caliper`, workflow `publish-sdks.yml`.
 
 ### D. pub.dev (`caliper_flutter`)
-1. Publish the initial version once interactively (`cd packages/sdk-flutter && dart pub publish`) to claim `caliper_flutter` under your verified publisher.
-2. Enable **Automated publishing from GitHub Actions** in pub.dev package Admin settings for `caliper-apm/caliper` (uses GitHub OIDC `id-token: write` — no long-lived token required).
+1. Verify the native dependencies, including the Android AAR on Maven Central. Test a Flutter host outside this checkout. For iOS, prefer SwiftPM or provide the native pod locally.
+2. From `packages/sdk-flutter`, run `dart pub publish --dry-run`, then `dart pub publish` with the owner's Google account for the first release.
+3. Enable [automated publishing](https://dart.dev/tools/pub/automated-publishing) in the pub.dev package Admin tab for `caliper-apm/caliper` and the tag pattern `caliper_flutter-v{{version}}`. Only push this separate tag for subsequent releases. The [Flutter workflow](../.github/workflows/publish-flutter.yml) validates the package and uses OIDC. A normal `v*` tag only releases the server, container and Swift package.
 
 ---
 
 ## 3. Running a Release via GitHub Actions
 
-Use [`.github/workflows/publish-sdks.yml`](../.github/workflows/publish-sdks.yml) from the GitHub Actions tab:
-
-1. **First run with `dry_run = true`** (default) and `version = 1.12.0` to validate SwiftPM, Maven bundle staging + checksums, `npm pack --dry-run`, and `dart pub publish --dry-run`.
-2. **Re-run with `dry_run = false`** for the registries whose credentials/publishers are configured.
-3. For Maven Central (`publishingType=USER_MANAGED`), review the uploaded deployment in the Sonatype Central Portal UI and click **Publish** (or switch to `AUTOMATIC` once verified).
+1. Run [Publish Mobile SDKs](../.github/workflows/publish-sdks.yml) on the candidate commit with `dry_run = true` and `version = 1.12.1`. Check all four jobs. The version must match the npm and Flutter manifests.
+2. After tagging, target the matching release tag (`gh workflow run publish-sdks.yml --ref v1.12.1`). For a live upload select `dry_run = false` and **only** the configured npm or Maven destinations. The Flutter checkbox always performs validation only.
+3. For Maven Central (`publishingType=USER_MANAGED`), review and publish the signed deployment in Central Portal. Verify public availability and build a fresh consumer before announcing any registry package.

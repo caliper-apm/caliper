@@ -1,3 +1,8 @@
+## 1.12.1
+
+- Align Android and iOS dependencies with Caliper 1.12.1. SwiftPM now fetches the tagged native SDK when the plugin is installed outside the monorepo.
+- Keep the Swift plugin source inside the package for both Flutter SwiftPM and CocoaPods builds.
+
 ## 1.12.0
 
 - Added shared native `session_id` propagation, 200-item / 32 KiB Go-JSON PII-scrubbed breadcrumbs, `screen_load` TTID/TTFD tracking (`CaliperNavigatorObserver` auto TTID + explicit `reportFullyDrawn` TTFD), and generic parent/child W3C `startSpan()` with checkpoints.
