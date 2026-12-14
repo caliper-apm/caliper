@@ -1,0 +1,12 @@
+# Local tools and test outputs must stay out of the archive even outside Git.
+.dart_tool/
+.flutter-plugins*
+.pub/
+build/
+.gradle/
+.kotlin/
+.cxx/
+local.properties
+Pods/
+DerivedData/
+.DS_Store

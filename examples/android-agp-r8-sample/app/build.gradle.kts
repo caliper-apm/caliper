@@ -1,7 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("io.caliper.apm.autoinstrument")
+    id("io.github.caliper-apm.autoinstrument")
 }
 
 android {

@@ -5,7 +5,7 @@ plugins {
     signing
 }
 
-group = "io.caliper.apm"
+group = "io.github.caliper-apm"
 version = providers.gradleProperty("caliperVersion").orElse("1.12.1").get()
 
 java {
@@ -22,13 +22,13 @@ gradlePlugin {
     vcsUrl.set("https://github.com/caliper-apm/caliper.git")
     plugins {
         create("caliperSymbols") {
-            id = "io.caliper.apm.symbols"
+            id = "io.github.caliper-apm.symbols"
             displayName = "Caliper APM Symbols & Release Registration Plugin"
             description = "Automatically registers Android releases and uploads R8/Hermes/Flutter symbol maps to Caliper APM."
             implementationClass = "io.caliper.apm.gradle.CaliperSymbolsPlugin"
         }
         create("caliperAutoInstrument") {
-            id = "io.caliper.apm.autoinstrument"
+            id = "io.github.caliper-apm.autoinstrument"
             displayName = "Caliper APM Zero-Boilerplate ASM Auto-Instrumentation Plugin"
             description = "Compile-time allowlisted ASM bytecode weaving for OkHttp, @CaliperTrace, and Activity lifecycle TTID."
             implementationClass = "io.caliper.apm.gradle.CaliperAutoInstrumentPlugin"

@@ -6,7 +6,7 @@ plugins {
     signing
 }
 
-group = "io.caliper.apm"
+group = "io.github.caliper-apm"
 version = providers.gradleProperty("caliperVersion").orElse("1.12.1").get()
 
 java {

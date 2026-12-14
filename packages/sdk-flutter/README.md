@@ -12,6 +12,8 @@ First-class Flutter adapter plugin for [Caliper APM](https://github.com/caliper-
 
 ## Quickstart
 
+Android requires minSdk 26 and `io.github.caliper-apm:caliper-android:1.12.1` via Maven Central or an included native project. On iOS 15 and later, use SwiftPM. CocoaPods users must also provide a local `CaliperSDK` pod from the native SDK checkout.
+
 ```yaml
 dependencies:
   caliper_flutter: ^1.12.1

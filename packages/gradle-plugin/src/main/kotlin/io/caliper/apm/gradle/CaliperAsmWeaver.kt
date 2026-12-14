@@ -22,7 +22,7 @@ import org.objectweb.asm.Type
 import org.objectweb.asm.commons.AdviceAdapter
 
 /**
- * Gradle DSL for `io.caliper.apm.autoinstrument`:
+ * Gradle DSL for `io.github.caliper-apm.autoinstrument`:
  * ```kotlin
  * caliperAutoInstrument {
  *     enabled.set(true)
@@ -67,7 +67,7 @@ data class CaliperAsmConfig(
 )
 
 /**
- * Gradle plugin `io.caliper.apm.autoinstrument` registering an AGP 8.x `AsmClassVisitorFactory`
+ * Gradle plugin `io.github.caliper-apm.autoinstrument` registering an AGP 8.x `AsmClassVisitorFactory`
  * for safe allowlisted OkHttp + `@CaliperTrace` bytecode weaving.
  */
 class CaliperAutoInstrumentPlugin : Plugin<Project> {

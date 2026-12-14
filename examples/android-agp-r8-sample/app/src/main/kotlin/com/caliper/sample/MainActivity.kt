@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private val httpClient: OkHttpClient by lazy {
-        // Woven automatically by `io.caliper.apm.autoinstrument` ASM9 plugin ->
+        // Woven automatically by `io.github.caliper-apm.autoinstrument` ASM9 plugin ->
         // injects CaliperAutoInstrumentHooks.onOkHttpBuilder(builder) before .build()!
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)

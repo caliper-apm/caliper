@@ -45,7 +45,7 @@ class CaliperSymbolsPluginTest {
 
         try {
             val project = ProjectBuilder.builder().build()
-            project.plugins.apply("io.caliper.apm.symbols")
+            project.plugins.apply("io.github.caliper-apm.symbols")
 
             val task = project.tasks.findByName("caliperUploadSymbols") as? CaliperUploadSymbolsTask
             assertNotNull("caliperUploadSymbols task must be registered", task)
@@ -103,7 +103,7 @@ class CaliperSymbolsPluginTest {
 
         try {
             val project = ProjectBuilder.builder().build()
-            project.plugins.apply("io.caliper.apm.symbols")
+            project.plugins.apply("io.github.caliper-apm.symbols")
             val task = project.tasks.findByName("caliperUploadSymbols") as CaliperUploadSymbolsTask
 
             val symDir = File(project.projectDir, "flutter-symbols").apply { mkdirs() }

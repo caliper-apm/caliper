@@ -19,7 +19,7 @@ data class ResourceIdentity(
     val symbolId: String? = null,
     val adapter: String = "native",
     val sdkName: String = "caliper-android",
-    val sdkVersion: String = "1.1.0",
+    val sdkVersion: String = "1.12.1",
     val installHash: String,
     val userHash: String? = null,
     val osVersion: String? = null,

@@ -56,7 +56,7 @@ abstract class CaliperSymbolsExtension {
 }
 
 /**
- * Gradle plugin `io.caliper.apm.symbols` wiring automatic Android release registration and
+ * Gradle plugin `io.github.caliper-apm.symbols` wiring automatic Android release registration and
  * R8 / Hermes SourceMap symbol upload with zero external runtime dependencies.
  */
 class CaliperSymbolsPlugin : Plugin<Project> {

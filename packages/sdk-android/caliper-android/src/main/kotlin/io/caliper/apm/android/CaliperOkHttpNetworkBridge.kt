@@ -23,7 +23,7 @@ import java.util.WeakHashMap
  * Production OkHttp 4.x W3C `traceparent` injector & transport waterfall instrumentation bridge.
  *
  * Automatically installed on every `OkHttpClient.Builder.build()` when the
- * `io.caliper.apm.autoinstrument` Gradle ASM9 plugin is applied (or manually via
+ * `io.github.caliper-apm.autoinstrument` Gradle ASM9 plugin is applied (or manually via
  * [installOnBuilder]). Preserves host interceptors and existing `EventListener.Factory`.
  */
 object CaliperOkHttpNetworkBridge {

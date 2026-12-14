@@ -205,8 +205,8 @@ caliperRN.setRouteScene('streaming_reader');
 **Android Gradle ASM9 字节码插桩 + R8 符号自动上传（`app/build.gradle.kts`）：**
 ```kotlin
 plugins {
-    id("io.caliper.apm.autoinstrument")
-    id("io.caliper.apm.symbols")
+    id("io.github.caliper-apm.autoinstrument")
+    id("io.github.caliper-apm.symbols")
 }
 caliperAutoInstrument {
     enabled.set(true)

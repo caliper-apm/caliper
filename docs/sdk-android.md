@@ -8,6 +8,16 @@
 
 ## 1. Quickstart (`Application.onCreate`)
 
+For Maven Central, add `mavenCentral()` to the repositories in your settings and use the following coordinate in your Android module (minSdk 26).
+
+```kotlin
+dependencies {
+    implementation("io.github.caliper-apm:caliper-android:1.12.1")
+}
+```
+
+The original v1.12.1 GitHub release ZIP is a local Maven repository under `io.caliper.apm`. It uses the old plugin IDs. Choose one distribution per build. The source imports are identical for both. The Central build also sets the default SDK version to `1.12.1` and uses 16 KiB ELF segment alignment for its native library.
+
 ```kotlin
 import android.app.Application
 import android.os.Build
@@ -133,12 +143,12 @@ The Looper tracker retains up to 20 dispatch start lines by default. Each line i
 
 ## 4. Zero-Boilerplate ASM Auto-Instrumentation & R8/NDK Symbol Upload
 
-Apply both Gradle plugins from [`packages/gradle-plugin`](../packages/gradle-plugin) in your `app/build.gradle.kts`:
+For Maven Central, include `mavenCentral()` in `pluginManagement.repositories`. For a composite build from [`packages/gradle-plugin`](../packages/gradle-plugin), omit the plugin versions.
 
 ```kotlin
 plugins {
-    id("io.caliper.apm.symbols")
-    id("io.caliper.apm.autoinstrument")
+    id("io.github.caliper-apm.symbols") version "1.12.1"
+    id("io.github.caliper-apm.autoinstrument") version "1.12.1"
 }
 
 caliperAutoInstrument {

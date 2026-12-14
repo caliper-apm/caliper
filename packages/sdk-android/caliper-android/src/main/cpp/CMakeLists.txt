@@ -25,6 +25,9 @@ target_compile_options(caliper_native PRIVATE
 target_link_options(caliper_native PRIVATE
     -nostdlib++
     -Wl,--build-id=sha1
+    # Keep NDK r24 release builds loadable on Android devices with 16 KiB pages.
+    -Wl,-z,max-page-size=16384
+    -Wl,-z,common-page-size=16384
 )
 
 target_link_libraries(caliper_native

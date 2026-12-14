@@ -72,22 +72,22 @@ if command -v "${GRADLE_BIN:-gradle}" >/dev/null 2>&1; then
     "${GRADLE_BIN:-gradle}" -PcaliperVersion="$VERSION" -PcaliperMavenStagingDir="$STAGING" \
       :caliper-core:test :caliper-core:publishAllPublicationsToStagingDirRepository
   )
-  CORE_POM="$STAGING/io/caliper/apm/caliper-core/$VERSION/caliper-core-$VERSION.pom"
+  CORE_POM="$STAGING/io/github/caliper-apm/caliper-core/$VERSION/caliper-core-$VERSION.pom"
   test -s "$CORE_POM"
-  test -s "$STAGING/io/caliper/apm/caliper-core/$VERSION/caliper-core-$VERSION-sources.jar"
-  test -s "$STAGING/io/caliper/apm/caliper-core/$VERSION/caliper-core-$VERSION-javadoc.jar"
+  test -s "$STAGING/io/github/caliper-apm/caliper-core/$VERSION/caliper-core-$VERSION-sources.jar"
+  test -s "$STAGING/io/github/caliper-apm/caliper-core/$VERSION/caliper-core-$VERSION-javadoc.jar"
   grep -q "<name>The Apache License, Version 2.0</name>" "$CORE_POM"
-  echo "  [OK] io.caliper.apm:caliper-core:$VERSION staged (jar + sources + javadoc + POM)"
+  echo "  [OK] io.github.caliper-apm:caliper-core:$VERSION staged (jar + sources + javadoc + POM)"
 
   (
     cd "$ROOT_DIR/packages/gradle-plugin"
     "${GRADLE_BIN:-gradle}" -PcaliperVersion="$VERSION" -PcaliperMavenStagingDir="$STAGING" \
       test publishAllPublicationsToStagingDirRepository
   )
-  PLUGIN_POM="$STAGING/io/caliper/apm/caliper-gradle-plugin/$VERSION/caliper-gradle-plugin-$VERSION.pom"
+  PLUGIN_POM="$STAGING/io/github/caliper-apm/caliper-gradle-plugin/$VERSION/caliper-gradle-plugin-$VERSION.pom"
   test -s "$PLUGIN_POM"
   grep -q "<name>The Apache License, Version 2.0</name>" "$PLUGIN_POM"
-  echo "  [OK] io.caliper.apm:caliper-gradle-plugin:$VERSION staged (jar + marker POMs + sources + javadoc)"
+  echo "  [OK] io.github.caliper-apm:caliper-gradle-plugin:$VERSION staged (jar + marker POMs + sources + javadoc)"
 
   ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
   if [[ -n "$ANDROID_SDK_DIR" ]]; then
@@ -105,10 +105,10 @@ if command -v "${GRADLE_BIN:-gradle}" >/dev/null 2>&1; then
       "${GRADLE_BIN:-gradle}" -PwithAndroid=true "${NDK_ARGS[@]}" -PcaliperVersion="$VERSION" -PcaliperMavenStagingDir="$STAGING" \
         :caliper-android:publishReleasePublicationToStagingDirRepository
     )
-    test -s "$STAGING/io/caliper/apm/caliper-android/$VERSION/caliper-android-$VERSION.aar"
-    test -s "$STAGING/io/caliper/apm/caliper-android/$VERSION/caliper-android-$VERSION.pom"
-    grep -q "<name>The Apache License, Version 2.0</name>" "$STAGING/io/caliper/apm/caliper-android/$VERSION/caliper-android-$VERSION.pom"
-    echo "  [OK] io.caliper.apm:caliper-android:$VERSION staged (release AAR + sources + javadoc + POM)"
+    test -s "$STAGING/io/github/caliper-apm/caliper-android/$VERSION/caliper-android-$VERSION.aar"
+    test -s "$STAGING/io/github/caliper-apm/caliper-android/$VERSION/caliper-android-$VERSION.pom"
+    grep -q "<name>The Apache License, Version 2.0</name>" "$STAGING/io/github/caliper-apm/caliper-android/$VERSION/caliper-android-$VERSION.pom"
+    echo "  [OK] io.github.caliper-apm:caliper-android:$VERSION staged (release AAR + sources + javadoc + POM)"
   else
     echo "  [INFO] ANDROID_HOME not set; skipped :caliper-android AAR staging (runs in CI publish-sdks.yml)"
   fi

@@ -10,7 +10,7 @@ Layers React Native logical API denominator aggregation (`42 ns/call`, **550×**
 npm install @caliper-apm/react-native
 ```
 
-Ensure the native host integrates `io.caliper.apm:caliper-android` (Android) and `CaliperSDK` (iOS).
+Ensure the native host integrates `io.github.caliper-apm:caliper-android` (Android) and `CaliperSDK` (iOS).
 
 ## Quickstart
 

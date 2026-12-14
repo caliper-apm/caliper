@@ -1,5 +1,6 @@
 ## 1.12.1
 
+- Resolve the Android SDK from `io.github.caliper-apm` and align the minimum Android API level with the native library (26).
 - Align Android and iOS dependencies with Caliper 1.12.1. SwiftPM now fetches the tagged native SDK when the plugin is installed outside the monorepo.
 - Keep the Swift plugin source inside the package for both Flutter SwiftPM and CocoaPods builds.
 

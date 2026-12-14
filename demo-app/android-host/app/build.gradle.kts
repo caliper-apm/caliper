@@ -27,6 +27,6 @@ android {
 }
 
 dependencies {
-    implementation("io.caliper.apm:caliper-core:1.1.0")
+    implementation("io.github.caliper-apm:caliper-core:1.12.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

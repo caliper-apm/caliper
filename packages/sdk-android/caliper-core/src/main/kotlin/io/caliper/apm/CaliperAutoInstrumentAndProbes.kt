@@ -3,7 +3,7 @@ package io.caliper.apm
 import java.io.File
 
 /**
- * Compile-time annotation recognized by the `io.caliper.apm.autoinstrument` Gradle ASM plugin.
+ * Compile-time annotation recognized by the `io.github.caliper-apm.autoinstrument` Gradle ASM plugin.
  * Methods annotated with [@CaliperTrace] are automatically wrapped with [CaliperAutoInstrumentHooks.beginTrace]
  * and [CaliperAutoInstrumentHooks.endTrace] (covering both normal returns and uncaught exceptions).
  */
@@ -15,7 +15,7 @@ annotation class CaliperTrace(
 )
 
 /**
- * Reflection-free static hook entrypoints invoked by ASM-woven bytecode (`io.caliper.apm.autoinstrument`).
+ * Reflection-free static hook entrypoints invoked by ASM-woven bytecode (`io.github.caliper-apm.autoinstrument`).
  * Wired automatically by `CaliperAndroidAgent.install(...)`; no-op when unconfigured.
  */
 object CaliperAutoInstrumentHooks {

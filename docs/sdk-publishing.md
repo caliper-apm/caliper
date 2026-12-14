@@ -5,7 +5,7 @@ This runbook documents the minimal, reproducible release pipeline (`P2-8a`) for 
 | Platform | Registry | Package / Coordinate | Source Directory |
 |---|---|---|---|
 | **iOS (Swift)** | Swift Package Manager (GitHub Tag) + optional CocoaPods Trunk | `https://github.com/caliper-apm/caliper.git` (`CaliperSDK`) | Root [`Package.swift`](../Package.swift) & [`packages/sdk-ios/`](../packages/sdk-ios) |
-| **Android (Kotlin + NDK)** | Maven Central Portal (`central.sonatype.com`) | `io.caliper.apm:caliper-core`, `io.caliper.apm:caliper-android`, `io.caliper.apm:caliper-gradle-plugin` | [`packages/sdk-android/`](../packages/sdk-android) & [`packages/gradle-plugin/`](../packages/gradle-plugin) |
+| **Android (Kotlin + NDK)** | Maven Central Portal (`central.sonatype.com`) | `io.github.caliper-apm:caliper-core`, `io.github.caliper-apm:caliper-android`, `io.github.caliper-apm:caliper-gradle-plugin` | [`packages/sdk-android/`](../packages/sdk-android) & [`packages/gradle-plugin/`](../packages/gradle-plugin) |
 | **React Native (TS)** | npm (`npmjs.com`) | `@caliper-apm/react-native` | [`packages/sdk-react-native/`](../packages/sdk-react-native) |
 | **Flutter (Dart)** | pub.dev (`pub.dev`) | `caliper_flutter` | [`packages/sdk-flutter/`](../packages/sdk-flutter) |
 
@@ -40,8 +40,8 @@ dependencies: [
 ```
 The iOS podspec targets a local checkout. CocoaPods Trunk distribution requires separate source and path configuration. Prefer the [SwiftPM instructions](sdk-ios.md).
 
-### B. Maven Central Portal (`io.caliper.apm`)
-1. Verify `io.caliper.apm` (DNS for `apm.caliper.io`) or a covering parent namespace in [Central Portal](https://central.sonatype.org/register/namespace/). Neither `caliper-apm.io` nor the GitHub organization grants this namespace. A different namespace needs corresponding changes to the Maven coordinates and consumers before release.
+### B. Maven Central Portal (`io.github.caliper-apm`)
+1. The project has verified `io.github.caliper-apm` in [Central Portal](https://central.sonatype.org/register/namespace/) using the `caliper-apm` GitHub organization. Use that namespace for the Maven group and plugin markers. Java and Kotlin imports still begin with `io.caliper.apm`.
 2. Generate an ASCII-armored GPG signing key and publish the public key to `keys.openpgp.org` / `keyserver.ubuntu.com`.
 3. Add these GitHub Actions repository secrets:
    - `CENTRAL_PORTAL_USERNAME` / `CENTRAL_PORTAL_PASSWORD` (Central Portal user token)
