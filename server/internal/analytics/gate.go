@@ -11,18 +11,21 @@ import (
 
 // ReleaseGateRequest evaluates whether a candidate release is statistically safe to promote.
 type ReleaseGateRequest struct {
-	AppID               string `json:"app_id"`
-	Platform            string `json:"platform"`
-	Env                 string `json:"env"`
-	BaselineVersion     string `json:"baseline_version"`
-	CandidateVersion    string `json:"candidate_version"`
-	Adapter             string `json:"adapter,omitempty"`
-	Scene               string `json:"scene,omitempty"`
-	StartDayUTC         string `json:"start_day_utc,omitempty"`
-	EndDayUTC           string `json:"end_day_utc,omitempty"`
-	MinSamples          int64  `json:"min_samples,omitempty"`
-	MaxRegressedMetrics int    `json:"max_regressed_metrics,omitempty"`
-	RequireSymbolBound  bool   `json:"require_symbol_bound,omitempty"`
+	RequireDeviceMix    bool     `json:"require_device_mix,omitempty"`
+	RequiredMetrics     []string `json:"required_metrics,omitempty"`
+	CriticalScenes      []string `json:"critical_scenes,omitempty"`
+	AppID               string   `json:"app_id"`
+	Platform            string   `json:"platform"`
+	Env                 string   `json:"env"`
+	BaselineVersion     string   `json:"baseline_version"`
+	CandidateVersion    string   `json:"candidate_version"`
+	Adapter             string   `json:"adapter,omitempty"`
+	Scene               string   `json:"scene,omitempty"`
+	StartDayUTC         string   `json:"start_day_utc,omitempty"`
+	EndDayUTC           string   `json:"end_day_utc,omitempty"`
+	MinSamples          int64    `json:"min_samples,omitempty"`
+	MaxRegressedMetrics int      `json:"max_regressed_metrics,omitempty"`
+	RequireSymbolBound  bool     `json:"require_symbol_bound,omitempty"`
 }
 
 // BinarySizeComparison reports optional Zero-Lie release binary size deltas.
@@ -41,13 +44,23 @@ type BinarySizeComparison struct {
 
 // ReleaseGateReport is the Zero-Lie CI/CD canary promotion decision artifact.
 type ReleaseGateReport struct {
+	ScoreValid           bool                        `json:"score_valid"`
+	ModelDistance        *float64                    `json:"device_mix_distance_pct,omitempty"`
+	NewFatalCount        *int                        `json:"new_fatal_issues,omitempty"`
+	MaxNewFatalInstalls  *int64                      `json:"max_new_fatal_installs,omitempty"`
+	Scene                string                      `json:"scene,omitempty"`
+	RequiredMetrics      []string                    `json:"required_metrics"`
+	MissingRequired      []string                    `json:"missing_required"`
+	BaselineCohort       storage.Cohort              `json:"baseline_cohort"`
+	CandidateCohort      storage.Cohort              `json:"candidate_cohort"`
+	CriticalScenes       []ReleaseGateReport         `json:"critical_scenes,omitempty"`
 	Platform             string                      `json:"platform"`
 	Env                  string                      `json:"env"`
 	BaselineVersion      string                      `json:"baseline_version"`
 	CandidateVersion     string                      `json:"candidate_version"`
 	Verdict              string                      `json:"verdict"`   // "pass" | "block" | "gated"
 	ExitCode             int                         `json:"exit_code"` // 0=pass, 2=block, 3=gated
-	HealthScore          int                         `json:"health_score"`
+	HealthScore          *int                        `json:"health_score"`
 	ScoreFormula         string                      `json:"score_formula"`
 	CandidateSymbolBound bool                        `json:"candidate_symbol_bound"`
 	BinarySize           *BinarySizeComparison       `json:"binary_size,omitempty"`
@@ -64,10 +77,14 @@ type ReleaseGateReport struct {
 // EvaluateReleaseGate turns Caliper's Zero-Lie statistical comparison and per-scene scan
 // into a deterministic CI/CD release promotion gate (pass / block / gated).
 func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore, req ReleaseGateRequest) (ReleaseGateReport, error) {
+	if err := req.Validate(); err != nil {
+		return ReleaseGateReport{}, err
+	}
 	if req.Env == "" {
 		req.Env = "prod"
 	}
 	cmpReq := CompareRequest{
+		forGate:          true,
 		AppID:            req.AppID,
 		Platform:         req.Platform,
 		Env:              req.Env,
@@ -83,28 +100,47 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 	if err != nil {
 		return ReleaseGateReport{}, err
 	}
-	scan, err := e.ScanRegressions(ctx, cmpReq)
-	if err != nil {
-		return ReleaseGateReport{}, err
+	mix := modelDistance(cmp.baseCohorts, cmp.candCohorts)
+	mixReason := ""
+	if mix == nil && (req.RequireDeviceMix || len(cmp.baseCohorts.Models)+len(cmp.candCohorts.Models) > 0) {
+		mixReason = "missing_device_mix"
+	} else if mix != nil && *mix > 20+1e-9 {
+		mixReason = "device_mix_changed"
+	}
+	if mixReason != "" {
+		for i, m := range cmp.Metrics {
+			cmp.Metrics[i] = gateMetric(m, mixReason)
+		}
+		cmp.RegressedCount, cmp.GatedCount, cmp.Verdict = 0, len(cmp.Metrics), "inconclusive"
+	}
+	var scan RegressionScanReport
+	if req.Scene == "" && mixReason == "" && incompatible(cmp.baseCohorts.Total, cmp.candCohorts.Total, true) == "" {
+		scan, err = e.scan(ctx, cmpReq, cmp)
+		if err != nil {
+			return ReleaseGateReport{}, err
+		}
 	}
 
 	symbolBound := false
 	var binarySize *BinarySizeComparison
+	build := cmp.candCohorts.Total.Build
 	if meta != nil {
-		if syms, symErr := meta.ListSymbols(ctx, req.AppID, req.Platform, req.CandidateVersion, ""); symErr == nil && len(syms) > 0 {
-			symbolBound = true
+		if syms, symErr := meta.ListSymbols(ctx, req.AppID, req.Platform, req.CandidateVersion, build); symErr == nil && build != "" && !cmp.candCohorts.Total.Mixed {
+			for _, sym := range syms {
+				if sym.BuildNumber == build && sym.Env == req.Env && sym.AppID == cmp.candCohorts.Total.AppID {
+					symbolBound = true
+				}
+			}
 		}
-		if rels, relErr := meta.ListReleases(ctx, req.AppID, req.Platform, req.Env); relErr == nil {
+		if rels, relErr := meta.ListReleases(ctx, req.AppID, req.Platform, req.Env); relErr == nil && !cmp.baseCohorts.Total.Mixed && !cmp.candCohorts.Total.Mixed {
 			var baseRel, candRel *storage.ReleaseRecord
 			for i := range rels {
 				r := &rels[i]
-				if r.AppVersion == req.CandidateVersion && r.SymbolID != "" {
-					symbolBound = true
-				}
-				if r.AppVersion == req.BaselineVersion && r.BinarySizeBytes > 0 && baseRel == nil {
+
+				if r.AppVersion == req.BaselineVersion && (cmp.baseCohorts.Total.Installs == 0 || (r.AppID == cmp.baseCohorts.Total.AppID && r.BuildNumber == cmp.baseCohorts.Total.Build)) && r.BinarySizeBytes > 0 && baseRel == nil {
 					baseRel = r
 				}
-				if r.AppVersion == req.CandidateVersion && r.BinarySizeBytes > 0 && candRel == nil {
+				if r.AppVersion == req.CandidateVersion && (cmp.candCohorts.Total.Installs == 0 || (r.AppID == cmp.candCohorts.Total.AppID && r.BuildNumber == build)) && r.BinarySizeBytes > 0 && candRel == nil {
 					candRel = r
 				}
 			}
@@ -112,6 +148,17 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 		}
 	}
 
+	required := req.RequiredMetrics
+	if len(required) == 0 {
+		if req.Scene != "" {
+			required = []string{"fluency_jank_rate_pct", fullDisplay, displayCoverage}
+		} else {
+			for _, m := range cmp.Metrics {
+				required = append(required, m.MetricID)
+			}
+		}
+	}
+	covered := map[string]bool{}
 	evaluated := 0
 	blocking := make([]string, 0)
 	warnings := make([]string, 0)
@@ -121,6 +168,7 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 				m.MetricID, m.GateReason, m.BaselineN, m.CandidateN))
 			continue
 		}
+		covered[m.MetricID] = true
 		evaluated++
 		if m.Status == "regressed" {
 			bVal := fmtOptFloat(m.BaselineValue)
@@ -134,13 +182,69 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 		}
 	}
 
+	if mix == nil && mixReason == "" {
+		warnings = append(warnings, "device model unavailable on both versions; use require_device_mix for strict comparison")
+	}
+	// This is an explicit safety rule, independent of aggregate significance:
+	// a newly observed fatal fingerprint can replace an existing one at the same rate.
+	var newCount *int
+	var maxAffected *int64
+	newFatalBlock := false
+	if covered[fatalRate] {
+		count := 0
+		var most int64
+		for fp, n := range cmp.candCohorts.FatalIssues {
+			if cmp.baseCohorts.FatalIssues[fp] == 0 {
+				count++
+				if n > most {
+					most = n
+				}
+			}
+		}
+		newCount, maxAffected = &count, &most
+		if most >= 3 {
+			newFatalBlock = true
+			blocking = append(blocking, fmt.Sprintf("new fatal issue affected %d distinct installs (limit 3)", most))
+		} else if most > 0 {
+			warnings = append(warnings, fmt.Sprintf("%d new fatal issue(s), each affecting fewer than 3 installs", count))
+		}
+	}
+	missing := []string{}
+	for _, k := range required {
+		if !covered[k] {
+			missing = append(missing, k)
+		}
+	}
 	sceneFindings := make([]RegressionFinding, 0)
 	for _, f := range scan.Findings {
-		if f.Scope != "global" && f.Comparison.Status == "regressed" {
+		if req.Scene == "" && f.Scope != "global" && f.Comparison.Status == "regressed" {
+			blocking = append(blocking, fmt.Sprintf("%s %s regressed after FDR correction", f.Scope, f.Comparison.MetricID))
 			sceneFindings = append(sceneFindings, f)
 		}
 	}
 
+	var critical []ReleaseGateReport
+	criticalBlock, criticalGated := false, false
+	for _, name := range req.CriticalScenes {
+		scoped := req
+		scoped.Scene = name
+		scoped.CriticalScenes = nil
+		scoped.RequiredMetrics = nil
+		scoped.RequireSymbolBound = false
+		sub, err := e.EvaluateReleaseGate(ctx, meta, scoped)
+		if err != nil {
+			return ReleaseGateReport{}, err
+		}
+		critical = append(critical, sub)
+		switch sub.Verdict {
+		case "block":
+			criticalBlock = true
+			blocking = append(blocking, "critical scene "+name+" regressed")
+		case "gated":
+			criticalGated = true
+			warnings = append(warnings, "critical scene "+name+" lacks comparable evidence")
+		}
+	}
 	if !symbolBound {
 		msg := fmt.Sprintf("candidate v%s (%s) has no bound build symbol archive (R8/dSYM/SourceMap)", req.CandidateVersion, req.Platform)
 		if req.RequireSymbolBound {
@@ -160,10 +264,10 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 
 	verdict := "pass"
 	exitCode := 0
-	if cmp.RegressedCount > req.MaxRegressedMetrics || (req.RequireSymbolBound && !symbolBound) {
+	if newFatalBlock || criticalBlock || len(sceneFindings) > 0 || cmp.RegressedCount > req.MaxRegressedMetrics || (req.RequireSymbolBound && !symbolBound) {
 		verdict = "block"
 		exitCode = 2
-	} else if evaluated == 0 || cmp.Verdict == "inconclusive" {
+	} else if criticalGated || len(missing) > 0 || evaluated == 0 || cmp.Verdict == "inconclusive" {
 		verdict = "gated"
 		exitCode = 3
 		if len(warnings) == 0 {
@@ -171,14 +275,27 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 		}
 	}
 
+	if len(missing) > 0 {
+		warnings = append(warnings, "missing required metrics: "+strings.Join(missing, ", "))
+	}
 	rep := ReleaseGateReport{
+		Scene:                req.Scene,
+		RequiredMetrics:      required,
+		MissingRequired:      missing,
+		CriticalScenes:       critical,
+		BaselineCohort:       cmp.baseCohorts.Total,
+		CandidateCohort:      cmp.candCohorts.Total,
+		ModelDistance:        mix,
+		NewFatalCount:        newCount,
+		MaxNewFatalInstalls:  maxAffected,
+		ScoreValid:           verdict != "gated" && !newFatalBlock && !criticalBlock && len(missing) == 0 && !criticalGated,
 		Platform:             req.Platform,
 		Env:                  req.Env,
 		BaselineVersion:      req.BaselineVersion,
 		CandidateVersion:     req.CandidateVersion,
 		Verdict:              verdict,
 		ExitCode:             exitCode,
-		HealthScore:          score,
+		HealthScore:          &score,
 		ScoreFormula:         "100 - 18*global_regressions - 6*scene_regressions - 10*(missing_symbols)",
 		CandidateSymbolBound: symbolBound,
 		BinarySize:           binarySize,
@@ -189,6 +306,9 @@ func (e *Engine) EvaluateReleaseGate(ctx context.Context, meta storage.MetaStore
 		Warnings:             warnings,
 		Metrics:              cmp.Metrics,
 		SceneFindings:        sceneFindings,
+	}
+	if !rep.ScoreValid {
+		rep.HealthScore = nil
 	}
 	rep.MarkdownSummary = renderGateMarkdown(rep)
 	return rep, nil
@@ -244,12 +364,25 @@ func renderGateMarkdown(r ReleaseGateReport) string {
 	case "block":
 		badge = "BLOCK"
 	case "gated":
-		badge = "GATED (Insufficient Samples)"
+		badge = "GATED (Incomplete or incompatible evidence)"
 	}
 	fmt.Fprintf(&b, "### Caliper Release Quality Gate: **%s**\n\n", badge)
 	fmt.Fprintf(&b, "- **Platform / Env**: `%s` / `%s`\n", r.Platform, r.Env)
 	fmt.Fprintf(&b, "- **Comparison**: `v%s` -> `v%s`\n", r.BaselineVersion, r.CandidateVersion)
-	fmt.Fprintf(&b, "- **Health Score**: **%d / 100** (`%s`)\n", r.HealthScore, r.ScoreFormula)
+	if r.ScoreValid && r.HealthScore != nil {
+		fmt.Fprintf(&b, "- **Health Score**: **%d / 100** (`%s`)\n", *r.HealthScore, r.ScoreFormula)
+	} else {
+		b.WriteString("- **Health Score** withheld. Use the gate verdict.\n")
+	}
+	if r.ModelDistance != nil {
+		fmt.Fprintf(&b, "- **Device mix distance** %.2f pp\n", *r.ModelDistance)
+	}
+	if r.NewFatalCount != nil {
+		fmt.Fprintf(&b, "- **New fatal issues** %d, most affected installs %d\n", *r.NewFatalCount, *r.MaxNewFatalInstalls)
+	}
+	for _, sub := range r.CriticalScenes {
+		fmt.Fprintf(&b, "- **Critical scene** %s · %s\n", sub.Scene, sub.Verdict)
+	}
 	fmt.Fprintf(&b, "- **Symbols Bound**: `%v` | **Regressed**: `%d` | **Gated**: `%d`\n",
 		r.CandidateSymbolBound, r.RegressedCount, r.GatedCount)
 	if r.BinarySize != nil {

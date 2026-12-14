@@ -57,19 +57,20 @@ type IngestResult struct {
 
 // QueryFilter scopes analytical reads by app, platform, release, date range, and scene.
 type QueryFilter struct {
-	AppID       string
-	Platform    string // "android" | "ios"
-	Env         string // default "prod"
-	AppVersion  string // optional
-	BuildNumber string // optional
-	Adapter     string // optional: "native" | "react-native" | "flutter"
-	Scene       string // optional
-	DeviceModel string // optional
-	OSVersion   string // optional
-	PolicyID    string // optional
-	Algorithm   string // optional fluency algorithm filter
-	StartDayUTC string // YYYY-MM-DD inclusive
-	EndDayUTC   string // YYYY-MM-DD inclusive
+	GateBreakdown bool // request distinct model and fatal issue counts for a release gate
+	AppID         string
+	Platform      string // "android" | "ios"
+	Env           string // default "prod"
+	AppVersion    string // optional
+	BuildNumber   string // optional
+	Adapter       string // optional: "native" | "react-native" | "flutter"
+	Scene         string // optional
+	DeviceModel   string // optional
+	OSVersion     string // optional
+	PolicyID      string // optional
+	Algorithm     string // optional fluency algorithm filter
+	StartDayUTC   string // YYYY-MM-DD inclusive
+	EndDayUTC     string // YYYY-MM-DD inclusive
 }
 
 // LaunchTypeAggregate holds mergeable Zero-Lie duration histograms and DDSketches
@@ -483,6 +484,7 @@ type DailyTrendPoint struct {
 
 // AnalyticsStore is the pluggable OLAP ingestion and query interface.
 type AnalyticsStore interface {
+	QueryCohorts(ctx context.Context, f QueryFilter) (Cohorts, error)
 	IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) (IngestResult, error)
 	QueryStartup(ctx context.Context, f QueryFilter) (StartupAggregate, error)
 	QueryFluency(ctx context.Context, f QueryFilter) ([]FluencyAggregate, error)

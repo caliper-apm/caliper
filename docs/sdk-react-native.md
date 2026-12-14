@@ -32,7 +32,7 @@ export const caliperRN = new CaliperReactNativeAdapter(nativeBridge);
 
 // 1. Wrap global fetch with an allowlist for Zero-Lie logical API denominators
 globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, {
-  allowlist: ['api.example.com'],
+  allowlist: [/^https:\/\/api\.example\.com\//],
   tracePropagationTargets: ['api.example.com'],
 });
 

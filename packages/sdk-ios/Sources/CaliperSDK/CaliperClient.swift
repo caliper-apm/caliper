@@ -14,7 +14,7 @@ public struct CaliperConfig: Sendable {
         endpointURL: URL,
         apiKey: String? = nil,
         resource: ResourceIdentity,
-        installSeed: String = UUID().uuidString.lowercased(),
+        installSeed: String? = nil,
         maxQueueSize: Int = 200,
         maxConsecutiveFailures: Int = 5,
         spoolDirectoryURL: URL? = nil,
@@ -23,7 +23,7 @@ public struct CaliperConfig: Sendable {
         self.endpointURL = endpointURL
         self.apiKey = apiKey
         self.resource = resource
-        self.installSeed = installSeed
+        self.installSeed = installSeed ?? resource.installHash
         self.maxQueueSize = max(1, min(maxQueueSize, 200))
         self.maxConsecutiveFailures = max(1, maxConsecutiveFailures)
         self.spoolDirectoryURL = spoolDirectoryURL
@@ -91,22 +91,179 @@ public final class CaliperClient: @unchecked Sendable {
 
     @discardableResult
     public func onForeground(atMS: Int64? = nil) -> String {
-        sessionManager.onForeground(atMS: atMS)
+        worker.sync {
+            let previous = sessionManager.currentSessionID
+            let id = sessionManager.onForeground(atMS: atMS)
+            if id != previous { breadcrumbs = BreadcrumbRingBuffer(capacity: CaliperSessionContext.maxBreadcrumbsCapacity) }
+            persistContext()
+            return id
+        }
+    }
+
+    private let persistence = DispatchQueue(label: "dev.caliper.apm.policy", qos: .utility)
+    private var managed = false
+    private var restoringQuota = false
+    private var pendingStartup: (StartupPayload, Int64, String)?
+    private var stats = DeliveryStats()
+    private var ledgerURL: URL? { config.spoolDirectoryURL?.appendingPathComponent("quota-v1") }
+
+    private var contextPending = false
+    private var quotaWritePending = false
+
+    // Called only on worker. Coalesce updates and keep disk I/O on persistence.
+    private func persistContext() {
+        guard managed, !contextPending, let dir = config.spoolDirectoryURL else { return }
+        contextPending = true
+        persistence.async { [weak self] in
+            guard let self else { return }
+            let snapshot = self.worker.sync {
+                self.contextPending = false
+                return CrashContext(session: self.currentSessionID(), resource: self.config.resource,
+                    policy: self.lease?.policyID, rate: self.lease.map { Int($0.ratePPM) },
+                    crumbs: Array(self.breadcrumbs.attachSnapshot().suffix(16)))
+            }
+            try? snapshot.save(to: dir)
+        }
+    }
+
+    func importFault(_ event: TelemetryEvent, context: CrashContext?) -> Bool {
+        if let context, let diskSpool {
+            guard let data = try? JSONEncoder().encode(BatchEnvelope(
+                sentAtMS: Int64(Date().timeIntervalSince1970 * 1000),
+                resource: context.resource, events: [event])) else { return false }
+            return diskSpool.enqueue(data)
+        }
+        return worker.sync {
+            guard queue.count < config.maxQueueSize else { return false }
+            queue.append(event)
+            scheduleUpload()
+            return true
+        }
+    }
+
+    public func deliveryStats() -> DeliveryStats {
+        var result = worker.sync { stats }
+        result.evictedBatches = diskSpool?.evictedBatches ?? 0
+        return result
+    }
+
+    private var uploadPending = false
+    private var flushing = false
+
+    private func scheduleUpload() {
+        guard managed, !uploadPending else { return }
+        uploadPending = true
+        worker.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self else { return }
+            self.uploadPending = false
+            guard !self.queue.isEmpty, !self.circuitTripped else { return }
+            Task(priority: .utility) { _ = try? await self.flush() }
+        }
+    }
+
+    /// Only the platform agent opts into automatic refresh. Standalone clients
+    /// retain manual policy control and never fetch on construction.
+    public func startPolicyRefresh() {
+        let start = worker.sync {
+            guard !managed else { return false }
+            managed = true
+            restoringQuota = true
+            return true
+        }
+        guard start else { return }
+        persistence.async { [weak self] in
+            guard let self else { return }
+            do {
+                var times: [Int64] = []
+                if let url = self.ledgerURL, FileManager.default.fileExists(atPath: url.path) {
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    guard data.count <= 2_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
+                    times = try JSONDecoder().decode([Int64].self, from: data)
+                }
+                let saved = times.sorted()
+                let initial = self.worker.sync {
+                    self.quota.timestamps = saved
+                    self.restoringQuota = false
+                    self.persistContext()
+                    return self.lease
+                }
+                if let initial { self.applyLease(initial) }
+                self.refreshPolicy()
+            } catch {
+                self.worker.sync { self.circuitTripped = true }
+            }
+        }
+    }
+
+    private func refreshPolicy() {
+        Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            var delay: Int64 = 30_000
+            do {
+                let next = try await config.fetchPolicy(session: session)
+                applyLease(next)
+                delay = max(1000, min(next.leaseTTLMS, 86_400_000) * 4 / 5)
+            } catch {
+                worker.sync { self.stats.refreshFailures += 1 }
+            }
+            persistence.asyncAfter(deadline: .now() + .milliseconds(Int(delay))) { [weak self] in
+                self?.refreshPolicy()
+            }
+        }
     }
 
     public func applyLease(_ nextLease: PolicyLease) {
-        worker.sync {
-            self.lease = nextLease
-            self.quota = SlidingQuota(windowMS: 86_400_000, cap: nextLease.maxEvents24h)
+        let deferred = worker.sync { () -> (StartupPayload, Int64, String)? in
+            lease = nextLease
+            quota.cap = nextLease.maxEvents24h
+            persistContext()
+            guard !restoringQuota else { return nil }
+            defer { pendingStartup = nil }
+            return pendingStartup
+        }
+        if let (payload, ts, sid) = deferred {
+            let age = Int64(Date().timeIntervalSince1970 * 1000) - ts
+            guard (0...60_000).contains(age) else { worker.sync { stats.dropped += 1 }; return }
+            enqueue(kind: "startup", payload: .startup(payload), scene: "startup", sessionID: sid, occurredAtMS: ts)
         }
     }
 
-    /// Thread-safe check returning `true` only when the active remote policy lease explicitly
-    /// enables `collector` (e.g. `"diagnostic_artifact"`). Fail-closed when no lease is present.
+    func recordFirstStartup(_ payload: StartupPayload) {
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let sid = currentSessionID()
+        let deferred = worker.sync {
+            guard managed && (restoringQuota || lease == nil) else { return false }
+            if pendingStartup == nil {
+                pendingStartup = (payload, ts, sid)
+                worker.asyncAfter(deadline: .now() + 60) { [weak self] in
+                    guard let self, self.pendingStartup?.1 == ts else { return }
+                    self.pendingStartup = nil
+                    self.stats.dropped += 1
+                }
+            }
+            return true
+        }
+        if !deferred { enqueue(kind: "startup", payload: .startup(payload), scene: "startup", sessionID: sid, occurredAtMS: ts) }
+    }
+
     public func isCollectorEnabled(_ collector: String) -> Bool {
         worker.sync {
-            lease?.enabledCollectors.contains(collector) == true
+            guard let lease, !circuitTripped else { return false }
+            return lease.permits(collector) && lease.isActive(
+                nowMS: Int64(Date().timeIntervalSince1970 * 1000), installSeed: config.installSeed)
         }
+    }
+
+    /// Pass a static control identifier, never user text, URLs or accessibility labels.
+    @discardableResult
+    public func recordAction(gesture: String, control: String) -> Bool {
+        guard isCollectorEnabled("ui_action"), isCollectorEnabled("span"),
+              ["tap", "submit", "scroll", "back", "swipe"].contains(gesture),
+              control.range(of: #"^[a-z][a-z_.-]{0,47}\z"#, options: .regularExpression) != nil else { return false }
+        guard let payload = CaliperSpan(name: "ui." + gesture + "." + control).end(),
+              enqueue(kind: "span", payload: .span(payload)) else { return false }
+        addBreadcrumb(category: "ui_action", message: gesture + ":" + control)
+        return true
     }
 
     public func setScene(_ scene: String) {
@@ -118,6 +275,7 @@ public final class CaliperClient: @unchecked Sendable {
                 category: "navigation",
                 message: CaliperPIIScrubber.scrub("scene:\(scene)")
             ))
+            self.persistContext()
         }
     }
 
@@ -137,6 +295,7 @@ public final class CaliperClient: @unchecked Sendable {
                 category: category,
                 message: scrubbed
             ))
+            self.persistContext()
         }
     }
 
@@ -342,19 +501,37 @@ public final class CaliperClient: @unchecked Sendable {
     ) -> Bool {
         worker.sync {
             guard !circuitTripped else { return false }
-            var activePolicyID: String? = nil
-            var activeRatePPM: Int? = nil
-
-            if !bypassSampling {
-                guard let lease, lease.isActive(nowMS: occurredAtMS, installSeed: config.installSeed) else {
-                    return false
-                }
-                guard quota.tryConsume(timestampMS: occurredAtMS) else {
-                    return false
-                }
-                activePolicyID = lease.policyID
-                activeRatePPM = Int(lease.ratePPM)
+            let now = managed ? Int64(Date().timeIntervalSince1970 * 1000) : occurredAtMS
+            if let lease, !lease.isCurrent(now), managed || !bypassSampling { stats.expiredLease += 1 }
+            if bypassSampling, managed, let lease, !lease.isCurrent(now) || !lease.permits(kind) {
+                stats.denied += 1
+                return false
             }
+            if !bypassSampling {
+                guard !restoringQuota, let lease, lease.permits(kind),
+                      lease.isActive(nowMS: now, installSeed: config.installSeed),
+                      quota.tryConsume(timestampMS: now) else {
+                    stats.denied += 1
+                    return false
+                }
+                if managed, !quotaWritePending, let url = ledgerURL {
+                    quotaWritePending = true
+                    persistence.async { [self] in
+                        let times = worker.sync {
+                            quotaWritePending = false
+                            return quota.timestamps
+                        }
+                        do {
+                            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            try JSONEncoder().encode(times).write(to: url, options: .atomic)
+                        } catch {
+                            worker.async { [weak self] in self?.circuitTripped = true }
+                        }
+                    }
+                }
+            }
+            let activePolicyID = lease?.policyID
+            let activeRatePPM = lease.map { Int($0.ratePPM) }
 
             var effectivePayload = payload
             if (kind == "crash" || kind == "anr" || kind == "abnormal_exit"),
@@ -379,6 +556,7 @@ public final class CaliperClient: @unchecked Sendable {
             }
 
             if queue.count >= config.maxQueueSize {
+                stats.dropped += 1
                 queue.removeFirst()
             }
             let resolvedEventID: String
@@ -399,6 +577,7 @@ public final class CaliperClient: @unchecked Sendable {
                 payload: effectivePayload
             )
             queue.append(event)
+            scheduleUpload()
             return true
         }
     }
@@ -498,6 +677,13 @@ public final class CaliperClient: @unchecked Sendable {
     /// Flushes queued events (plus any previously spooled offline batches) to POST /v1/ingest.
     /// On network failure, persists the encoded batch to `diskSpool` so crashes/FOOMs survive offline boots.
     public func flush() async throws -> Int {
+        let acquired = worker.sync {
+            guard !flushing else { scheduleUpload(); return false }
+            flushing = true
+            return true
+        }
+        guard acquired else { return 0 }
+        defer { worker.sync { flushing = false } }
         var sentCount = 0
 
         // 1. Snapshot current in-memory queue up front so no crash/FOOM is lost if spool drain fails offline.
@@ -519,20 +705,18 @@ public final class CaliperClient: @unchecked Sendable {
 
         // 2. Drain any previously spooled offline batches first.
         if let spool = diskSpool {
-            var spooledBatches: [Data] = []
-            _ = spool.drainEach { data in
-                spooledBatches.append(data)
-            }
-            for (idx, body) in spooledBatches.enumerated() {
+            for file in spool.pendingFiles() {
                 do {
-                    try await postJSONBody(body)
-                    sentCount += 1
-                } catch {
-                    for rem in spooledBatches[idx...] {
-                        spool.enqueue(rem)
+                    let body = try Data(contentsOf: file)
+                    let envelope = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                    guard let records = envelope?["events"] as? [Any], (1...200).contains(records.count) else {
+                        throw URLError(.cannotParseResponse)
                     }
-                    if let cur = currentBody {
-                        spool.enqueue(cur)
+                    sentCount += try await postJSONBody(body, expected: records.count)
+                    spool.acknowledge(file)
+                } catch {
+                    if let cur = currentBody, !spool.enqueue(cur) {
+                        worker.sync { stats.dropped += eventsToSend.count }
                     }
                     recordTransportFailure()
                     throw error
@@ -545,12 +729,14 @@ public final class CaliperClient: @unchecked Sendable {
             return sentCount
         }
         do {
-            try await postJSONBody(body)
+            sentCount += try await postJSONBody(body, expected: eventsToSend.count)
             worker.sync { consecutiveFailures = 0 }
             await flushPendingArtifacts()
-            return sentCount + eventsToSend.count
+            return sentCount
         } catch {
-            diskSpool?.enqueue(body)
+            if diskSpool?.enqueue(body) != true {
+                worker.sync { stats.dropped += eventsToSend.count }
+            }
             recordTransportFailure()
             throw error
         }
@@ -660,7 +846,7 @@ public final class CaliperClient: @unchecked Sendable {
         }
     }
 
-    private func postJSONBody(_ body: Data) async throws {
+    private func postJSONBody(_ body: Data, expected: Int?) async throws -> Int {
         var req = URLRequest(url: config.endpointURL.appendingPathComponent("v1/ingest"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -668,9 +854,21 @@ public final class CaliperClient: @unchecked Sendable {
             req.setValue(key, forHTTPHeaderField: "X-Caliper-Key")
         }
         req.httpBody = body
-        let (_, response) = try await session.data(for: req)
+        let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
+        }
+        do {
+            let receipt = try IngestReceipt.parse(data, expected: expected)
+            worker.sync {
+                stats.accepted += receipt.accepted
+                stats.duplicates += receipt.duplicates
+                stats.rejected += receipt.rejected
+            }
+            return receipt.accepted
+        } catch {
+            worker.sync { stats.invalidReceipts += 1 }
+            throw error
         }
     }
 

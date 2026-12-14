@@ -124,17 +124,18 @@ type NetworkReport struct {
 
 // OverviewReport combines the 5 mobile observability domains for a scope.
 type OverviewReport struct {
-	Platform   string               `json:"platform"`
-	AppVersion string               `json:"app_version,omitempty"`
-	Startup    StartupReport        `json:"startup"`
-	Fluency    []FluencySceneReport `json:"fluency"`
-	Resources  []ResourceSceneReport `json:"resources"`
-	Network    NetworkReport        `json:"network"`
+	Platform   string                 `json:"platform"`
+	AppVersion string                 `json:"app_version,omitempty"`
+	Startup    StartupReport          `json:"startup"`
+	Fluency    []FluencySceneReport   `json:"fluency"`
+	Resources  []ResourceSceneReport  `json:"resources"`
+	Network    NetworkReport          `json:"network"`
 	TopIssues  []storage.IssueSummary `json:"top_issues"`
 }
 
 // CompareRequest compares baseline vs candidate within the same platform and env.
 type CompareRequest struct {
+	forGate          bool
 	AppID            string `json:"app_id"`
 	Platform         string `json:"platform"`
 	Env              string `json:"env"`
@@ -143,20 +144,21 @@ type CompareRequest struct {
 	Adapter          string `json:"adapter,omitempty"`
 	Scene            string `json:"scene,omitempty"`
 	Algorithm        string `json:"algorithm,omitempty"`
-	StartDayUTC     string `json:"start_day_utc,omitempty"`
-	EndDayUTC       string `json:"end_day_utc,omitempty"`
-	MinSamples      int64  `json:"min_samples,omitempty"`
+	StartDayUTC      string `json:"start_day_utc,omitempty"`
+	EndDayUTC        string `json:"end_day_utc,omitempty"`
+	MinSamples       int64  `json:"min_samples,omitempty"`
 }
 
 // CompareReport returns strictly gated metric comparisons and an overall verdict.
 type CompareReport struct {
-	Platform         string                      `json:"platform"`
-	BaselineVersion  string                      `json:"baseline_version"`
-	CandidateVersion string                      `json:"candidate_version"`
-	Verdict          string                      `json:"verdict"` // "regressed" | "improved" | "neutral" | "inconclusive"
-	RegressedCount   int                         `json:"regressed_count"`
-	GatedCount       int                         `json:"gated_count"`
-	Metrics          []contract.MetricComparison `json:"metrics"`
+	baseCohorts, candCohorts storage.Cohorts
+	Platform                 string                      `json:"platform"`
+	BaselineVersion          string                      `json:"baseline_version"`
+	CandidateVersion         string                      `json:"candidate_version"`
+	Verdict                  string                      `json:"verdict"` // "regressed" | "improved" | "neutral" | "inconclusive"
+	RegressedCount           int                         `json:"regressed_count"`
+	GatedCount               int                         `json:"gated_count"`
+	Metrics                  []contract.MetricComparison `json:"metrics"`
 }
 
 func (e *Engine) Startup(ctx context.Context, f storage.QueryFilter) (StartupReport, error) {
@@ -562,6 +564,27 @@ func (e *Engine) Compare(ctx context.Context, req CompareRequest) (CompareReport
 		baseNet.DurationHist, candNet.DurationHist, bNetP90, cNetP90, DefaultSignificanceAlpha,
 	))
 
+	baseFilter.GateBreakdown, candFilter.GateBreakdown = req.forGate, req.forGate
+	baseCohorts, err := e.store.QueryCohorts(ctx, baseFilter)
+	if err != nil {
+		return CompareReport{}, err
+	}
+	candCohorts, err := e.store.QueryCohorts(ctx, candFilter)
+	if err != nil {
+		return CompareReport{}, err
+	}
+	if req.forGate {
+		metrics, err = e.addGateMetrics(ctx, metrics, baseFilter, candFilter, baseCohorts.Total, candCohorts.Total, minSamples)
+		if err != nil {
+			return CompareReport{}, err
+		}
+	}
+	for i, m := range metrics {
+		if m.MetricID == "resource_memory_peak_p90_mib" && !sameMemoryKind(baseRes, candRes) {
+			m = gateMetric(m, "incompatible_memory_kind")
+		}
+		metrics[i] = checkEvidence(m, baseCohorts.Total, candCohorts.Total, minSamples, req.forGate)
+	}
 	regressed, improved, gated := 0, 0, 0
 	for _, m := range metrics {
 		switch m.Status {
@@ -584,6 +607,7 @@ func (e *Engine) Compare(ctx context.Context, req CompareRequest) (CompareReport
 	}
 
 	return CompareReport{
+		baseCohorts: baseCohorts, candCohorts: candCohorts,
 		Platform:         req.Platform,
 		BaselineVersion:  req.BaselineVersion,
 		CandidateVersion: req.CandidateVersion,

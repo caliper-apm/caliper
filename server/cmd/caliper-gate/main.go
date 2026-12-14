@@ -21,10 +21,17 @@ func main() {
 	env := flag.String("env", "prod", "Target environment")
 	baseline := flag.String("baseline", "", "Baseline release version (required)")
 	candidate := flag.String("candidate", "", "Candidate release version (required)")
+	start := flag.String("start-day-utc", "", "Inclusive first UTC day, YYYY-MM-DD")
+	end := flag.String("end-day-utc", "", "Inclusive last UTC day, YYYY-MM-DD")
+	scene := flag.String("scene", "", "Evaluate a single scene")
+	adapter := flag.String("adapter", "", "native | react-native | flutter")
+	critical := flag.String("critical-scenes", "", "Comma-separated scenes requiring jank and full display evidence")
+	required := flag.String("required-metrics", "", "Comma-separated required metric IDs (default: all release metrics)")
 	minSamples := flag.Int64("min-samples", 0, "Override minimum sample gate (0 uses server Zero-Lie default)")
 	maxRegressed := flag.Int("max-regressed", 0, "Maximum allowed regressed metrics before blocking")
+	requireDeviceMix := flag.Bool("require-device-mix", false, "Require complete device model metadata on both versions")
 	requireSymbols := flag.Bool("require-symbols", false, "Block release if candidate lacks bound symbol archive")
-	allowGated := flag.Bool("allow-gated", false, "Exit 0 instead of 3 when verdict is gated (insufficient samples)")
+	allowGated := flag.Bool("allow-gated", false, "Reporting only: return 0 on GATED, never use for deployment")
 	format := flag.String("format", "markdown", "Output format: markdown | json | text")
 	apiKey := flag.String("api-key", os.Getenv("CALIPER_API_KEY"), "Optional X-Caliper-Key / Bearer token")
 	timeout := flag.Duration("timeout", 20*time.Second, "HTTP request timeout")
@@ -35,7 +42,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	split := func(s string) []string {
+		if s == "" {
+			return nil
+		}
+		xs := strings.Split(s, ",")
+		for i := range xs {
+			xs[i] = strings.TrimSpace(xs[i])
+		}
+		return xs
+	}
 	reqPayload := analytics.ReleaseGateRequest{
+		StartDayUTC:         *start,
+		EndDayUTC:           *end,
+		Scene:               *scene,
+		Adapter:             *adapter,
+		CriticalScenes:      split(*critical),
+		RequiredMetrics:     split(*required),
+		RequireDeviceMix:    *requireDeviceMix,
 		AppID:               *appID,
 		Platform:            *platform,
 		Env:                 *env,
@@ -86,13 +110,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	if (rep.Verdict != "pass" || rep.ExitCode != 0) && (rep.Verdict != "block" || rep.ExitCode != 2) && (rep.Verdict != "gated" || rep.ExitCode != 3) || len(rep.RequiredMetrics) == 0 {
+		fmt.Fprintln(os.Stderr, "invalid or legacy gate response, refusing promotion")
+		os.Exit(1)
+	}
 	switch *format {
 	case "json":
 		pretty, _ := json.MarshalIndent(rep, "", "  ")
 		fmt.Println(string(pretty))
 	case "text":
-		fmt.Printf("verdict=%s score=%d/100 platform=%s baseline=v%s candidate=v%s regressed=%d gated=%d symbols_bound=%v\n",
-			rep.Verdict, rep.HealthScore, rep.Platform, rep.BaselineVersion, rep.CandidateVersion,
+		score := "withheld"
+		if rep.ScoreValid && rep.HealthScore != nil {
+			score = fmt.Sprintf("%d/100", *rep.HealthScore)
+		}
+		fmt.Printf("verdict=%s score=%s platform=%s baseline=v%s candidate=v%s regressed=%d gated=%d symbols_bound=%v\n",
+			rep.Verdict, score, rep.Platform, rep.BaselineVersion, rep.CandidateVersion,
 			rep.RegressedCount, rep.GatedCount, rep.CandidateSymbolBound)
 		for _, r := range rep.BlockingReasons {
 			fmt.Printf("  BLOCK: %s\n", r)
@@ -106,6 +138,7 @@ func main() {
 
 	exitCode := rep.ExitCode
 	if exitCode == 3 && *allowGated {
+		fmt.Fprintln(os.Stderr, "GATED: reporting-only override enabled, promotion is unsafe")
 		exitCode = 0
 	}
 	os.Exit(exitCode)

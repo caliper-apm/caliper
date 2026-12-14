@@ -20,17 +20,21 @@ class CaliperDiskQueue(
 ) {
     private val lock = Any()
     private val seq = AtomicLong(0)
+    private val evictions = AtomicLong(0)
+    internal fun evictedBatches(): Long = evictions.get()
 
     init {
         if (!dir.exists()) dir.mkdirs()
     }
 
-    fun enqueue(payloadJson: String): Boolean = synchronized(lock) {
+    fun enqueue(payloadJson: String): Boolean = enqueueBatch(payloadJson, null)
+
+    internal fun enqueueBatch(payloadJson: String, eventCount: Int?): Boolean = synchronized(lock) {
         return runCatching {
             if (!dir.exists()) dir.mkdirs()
             val bytes = payloadJson.toByteArray(Charsets.UTF_8)
             if (bytes.size > maxTotalBytes) return false
-            val id = "${System.currentTimeMillis()}-${seq.incrementAndGet()}"
+            val id = "${System.currentTimeMillis()}-${seq.incrementAndGet().toString().padStart(8, '0')}-n${eventCount ?: 0}"
             val tmp = File(dir, "$id.batch.tmp")
             val finalFile = File(dir, "$id.batch.json")
             tmp.writeBytes(bytes)
@@ -45,12 +49,16 @@ class CaliperDiskQueue(
 
     fun count(): Int = synchronized(lock) { listBatchFilesLocked().size }
 
-    fun drainEach(sender: (String) -> Unit): Int = synchronized(lock) {
+    fun drainEach(sender: (String) -> Unit): Int = drainBatches { content, _ -> sender(content) }
+
+    internal fun drainBatches(sender: (String, Int?) -> Unit): Int = synchronized(lock) {
         var sent = 0
         for (f in listBatchFilesLocked()) {
             val content = runCatching { f.readText(Charsets.UTF_8) }.getOrNull() ?: continue
             try {
-                sender(content)
+                val expected = f.name.substringBefore(".batch.json").substringAfterLast("-n", "")
+                    .toIntOrNull()?.takeIf { it in 1..200 }
+                sender(content, expected)
                 f.delete()
                 sent++
             } catch (_: Throwable) {
@@ -72,7 +80,7 @@ class CaliperDiskQueue(
         while (files.size > maxFiles || total > maxTotalBytes) {
             val oldest = files.removeAt(0)
             total -= oldest.length()
-            oldest.delete()
+            if (oldest.delete()) evictions.incrementAndGet()
         }
     }
 }
@@ -101,13 +109,13 @@ class CaliperWatchdog(
             while (running.get()) {
                 if (!pendingAck.get()) {
                     pendingAck.set(true)
-                    stallStartMs = System.currentTimeMillis()
+                    stallStartMs = System.nanoTime() / 1_000_000L
                     reportedForCurrentStall = false
                     runCatching {
                         postToMain(Runnable { pendingAck.set(false) })
                     }
                 } else {
-                    val stalledFor = System.currentTimeMillis() - stallStartMs
+                    val stalledFor = System.nanoTime() / 1_000_000L - stallStartMs
                     if (stalledFor >= hangThresholdMs && !reportedForCurrentStall) {
                         reportedForCurrentStall = true
                         val frames = mainThread.stackTrace
@@ -218,10 +226,13 @@ class CaliperDiagnosticRingLog(private val maxLines: Int = 500) {
         private val emailRegex = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
         private val bearerRegex = Regex("""(?i)(bearer\s+)[A-Za-z0-9._-]+""")
 
+        private val secretRegex = Regex("""(?i)([?&]?[a-z_]*(?:password|token|session_id|api_key|secret|authorization|cookie)\s*[:=]\s*)[^&\s,;]+""")
+
         fun scrubPii(message: String): String =
             message
                 .replace(emailRegex, "[REDACTED_EMAIL]")
                 .replace(bearerRegex, "$1[REDACTED_TOKEN]")
+                .replace(secretRegex, "$1[REDACTED]")
     }
 }
 

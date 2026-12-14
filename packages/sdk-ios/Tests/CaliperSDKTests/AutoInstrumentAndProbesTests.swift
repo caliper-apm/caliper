@@ -100,6 +100,7 @@ final class AutoInstrumentAndProbesTests: XCTestCase {
         let client = CaliperIOSAgent.install(
             config: cfg,
             options: CaliperIOSAgentOptions(
+                automaticallyRefreshPolicy: false,
                 enableNativeCrash: true,
                 enableFOOMDetector: true,
                 enableWatchdog: false,
@@ -275,6 +276,7 @@ final class AutoInstrumentAndProbesTests: XCTestCase {
         let client = CaliperIOSAgent.install(
             config: cfg,
             options: CaliperIOSAgentOptions(
+                automaticallyRefreshPolicy: false,
                 enableNativeCrash: false,
                 enableFOOMDetector: false,
                 enableWatchdog: false,
@@ -324,6 +326,7 @@ final class AutoInstrumentAndProbesTests: XCTestCase {
         let client = CaliperIOSAgent.install(
             config: cfg,
             options: CaliperIOSAgentOptions(
+                automaticallyRefreshPolicy: false,
                 enableNativeCrash: false,
                 enableFOOMDetector: false,
                 enableWatchdog: false,

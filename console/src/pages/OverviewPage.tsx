@@ -71,7 +71,10 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   }, [JSON.stringify(filters), dimMode, refreshTick]);
 
   useEffect(() => {
-    if (!baseline || !candidate) return;
+    setGate(null);
+    setScan(null);
+    setCompare(null);
+    if (!baseline || !candidate || baseline === candidate) return;
     let active = true;
     Promise.all([
       api.compare(filters, baseline, candidate),
@@ -91,7 +94,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
         setGate(null);
       });
     return () => { active = false; };
-  }, [filters.platform, filters.env, filters.scene, filters.startDayUtc, filters.endDayUtc, baseline, candidate, refreshTick]);
+  }, [filters.platform, filters.env, filters.adapter, filters.scene, filters.startDayUtc, filters.endDayUtc, baseline, candidate, refreshTick]);
 
   function copyGateMarkdown() {
     if (!gate?.markdown_summary) return;
@@ -457,10 +460,28 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                 <div>
                   <strong>
                     {lang === 'zh' ? 'CI/CD 灰度质量门禁 (Release Gate)' : 'CI/CD Release Quality Gate'}:{' '}
-                    {gate.verdict.toUpperCase()} (exit={gate.exit_code}) · {lang === 'zh' ? '健康分' : 'Score'} {gate.health_score}/100
+                    {gate.verdict.toUpperCase()} (exit={gate.exit_code}) · {gate.score_valid
+                      ? `${lang === 'zh' ? '健康分' : 'Score'} ${gate.health_score}/100`
+                      : (lang === 'zh' ? '暂不评分' : 'Score withheld')}
                   </strong>
+                  <div className="kpi-meta" style={{ marginTop: 4 }}>
+                    {lang === 'zh' ? '独立安装' : 'Distinct installs'} {gate.baseline_cohort?.installs ?? '—'} → {gate.candidate_cohort?.installs ?? '—'}
+                    {' · '}{lang === 'zh' ? '机型分布差异' : 'Model mix distance'} {formatValue(gate.device_mix_distance_pct, '%')}
+                    {' · '}{lang === 'zh' ? '新增致命问题' : 'New fatal issues'} {gate.new_fatal_issues ?? '—'}
+                    {!!gate.missing_required?.length && <> · {lang === 'zh' ? '缺少可比指标' : 'Missing required metrics'} {gate.missing_required.length}/{gate.required_metrics.length}</>}
+                  </div>
+                  {(gate.blocking_reasons?.length > 0 || gate.warnings?.length > 0) && (
+                    <details style={{ marginTop: 5, overflowWrap: 'anywhere' }}>
+                      <summary style={{ cursor: 'pointer' }}>{lang === 'zh' ? '查看判定依据' : 'Decision details'}</summary>
+                      <ul>{[...gate.blocking_reasons, ...gate.warnings].map((line, idx) => <li key={idx}>{line}</li>)}</ul>
+                    </details>
+                  )}
                   <div className="mono kpi-meta" style={{ marginTop: 3 }}>
-                    caliper-gate --platform {filters.platform} --baseline {gate.baseline_version} --candidate {gate.candidate_version}
+                    caliper-gate --platform {filters.platform} --baseline {gate.baseline_version} --candidate {gate.candidate_version} --env {filters.env}
+                    {filters.scene && <> --scene {filters.scene}</>}
+                    {filters.adapter && <> --adapter {filters.adapter}</>}
+                    {filters.startDayUtc && <> --start-day-utc {filters.startDayUtc}</>}
+                    {filters.endDayUtc && <> --end-day-utc {filters.endDayUtc}</>}
                     {' · '}
                     {gate.candidate_symbol_bound
                       ? (lang === 'zh' ? '符号表已绑定' : 'symbols bound')
@@ -478,7 +499,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                 </div>
                 <div className="filter-group">
                   <span className="badge slate">
-                    {compare.regressed_count} {lang === 'zh' ? '项劣化' : 'regressed'} · {compare.gated_count} {lang === 'zh' ? '项门禁保护' : 'gated'}
+                    {gate.regressed_count} {lang === 'zh' ? '项劣化' : 'regressed'} · {gate.gated_count} {lang === 'zh' ? '项门禁保护' : 'gated'}
                   </span>
                   <button className="btn" onClick={copyGateMarkdown}>
                     {copiedGate
@@ -501,7 +522,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                   </tr>
                 </thead>
                 <tbody>
-                  {compare.metrics.map(m => (
+                  {(gate?.metrics ?? compare.metrics).map(m => (
                     <tr key={m.metric_id}>
                       <td><strong>{metricLabel(m.metric_id)}</strong><div className="mono kpi-meta">{m.metric_id}</div></td>
                       <td>

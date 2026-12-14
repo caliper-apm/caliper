@@ -1,6 +1,13 @@
 import type { QuantileResult } from './types.ts';
 
 const MISSING_LABELS: Record<string, string> = {
+  insufficient_distinct_installs: 'Too few distinct installs',
+  incomplete_install_evidence: 'Incomplete install evidence',
+  incompatible_memory_kind: 'Different memory measurements',
+  missing_device_mix: 'Incomplete model data',
+  device_mix_changed: 'Device mix differs by more than 20 pp',
+  mixed_build_app_or_policy: 'Mixed build, app or policy',
+  missing_ttfd: 'Full display unavailable',
   no_observations: 'No observations',
   insufficient_samples: 'Insufficient samples',
   missing_denominator: 'Missing denominator',
@@ -19,6 +26,11 @@ const MISSING_LABELS: Record<string, string> = {
 };
 
 const METRIC_LABELS: Record<string, string> = {
+  fatal_install_rate_pct: 'Fatal crashes · affected installs',
+  anr_install_rate_pct: 'ANR · affected installs',
+  hang_install_rate_pct: 'Hang · affected installs',
+  screen_ttfd_p90_ms: 'Full display P90',
+  screen_ttfd_coverage_pct: 'Full display coverage',
   startup_cold_p50_ms: 'Cold Start P50',
   startup_cold_p90_ms: 'Cold Start P90',
   startup_cold_p95_ms: 'Cold Start P95',

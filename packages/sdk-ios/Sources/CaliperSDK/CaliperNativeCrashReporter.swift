@@ -36,6 +36,7 @@ public struct NativeCrashReport: Sendable {
     public let timestampMS: Int64
     public let scene: String
     public let frames: [StackFrame]
+    public let sessionID: String?
     public let binaryUUIDs: [String]
 
     public init(
@@ -47,7 +48,8 @@ public struct NativeCrashReport: Sendable {
         timestampMS: Int64,
         scene: String,
         frames: [StackFrame],
-        binaryUUIDs: [String]
+        binaryUUIDs: [String],
+        sessionID: String? = nil
     ) {
         self.mechanism = mechanism
         self.exception = exception
@@ -58,6 +60,7 @@ public struct NativeCrashReport: Sendable {
         self.scene = scene
         self.frames = frames
         self.binaryUUIDs = binaryUUIDs
+        self.sessionID = sessionID
     }
 }
 
@@ -118,11 +121,14 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
         onNSException: (@Sendable (String) -> Void)? = nil
     ) -> Int {
         let ingested = ingestPendingReports(into: client)
+        setSession(client.currentSessionID())
         caliper_crash_set_scene(scene)
         _ = caliper_crash_install(directoryURL.path, enableMachHandler)
         Self.installNSExceptionHandlerIfNeeded(crashDirectoryURL: directoryURL, onNSException: onNSException)
         return ingested
     }
+
+    func setSession(_ id: String) { caliper_crash_set_session(id) }
 
     public func setScene(_ scene: String) {
         caliper_crash_set_scene(scene)
@@ -199,7 +205,6 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
 
         var count = 0
         for fileURL in files {
-            defer { try? FileManager.default.removeItem(at: fileURL) }
             guard let raw = try? String(contentsOf: fileURL, encoding: .utf8),
                   let report = Self.parseTombstone(raw) else {
                 continue
@@ -219,8 +224,15 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
                 explicitEventID = cid
                 correlatedNSExceptionEventID = nil
             }
-            client.enqueue(
+            let saved = CrashContext.load(from: client.configuration, session: report.sessionID)
+            let event = TelemetryEvent(
+                eventID: explicitEventID ?? UUID().uuidString.lowercased(),
                 kind: "crash",
+                occurredAtMS: report.timestampMS,
+                scene: report.scene,
+                sessionID: report.sessionID,
+                policyID: saved?.policy,
+                sampleRatePPM: saved?.rate,
                 payload: .stability(StabilityPayload(
                     fingerprint: fp,
                     title: title,
@@ -228,13 +240,11 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
                     exceptionType: report.exception,
                     threadName: report.mechanism == "nsexception" ? "main" : "crashed-thread",
                     frames: report.frames,
-                    breadcrumbs: client.attachedBreadcrumbs()
-                )),
-                scene: report.scene,
-                occurredAtMS: report.timestampMS,
-                bypassSampling: true,
-                eventID: explicitEventID
+                    breadcrumbs: saved?.crumbs.filter { $0.timestampMS <= report.timestampMS }
+                ))
             )
+            guard client.importFault(event, context: saved) else { continue }
+            try? FileManager.default.removeItem(at: fileURL)
             count += 1
         }
         return count
@@ -255,6 +265,7 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
         var faultAddr = "0x0"
         var tsMS: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
         var scene = "unknown"
+        var sessionID: String?
         var frames: [StackFrame] = []
         var uuids = Set<String>()
 
@@ -275,6 +286,8 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
                 faultAddr = val
             case "timestamp_ms":
                 tsMS = Int64(val) ?? tsMS
+            case "session_id":
+                if CaliperSessionContext.isValidSessionID(val) { sessionID = val }
             case "scene":
                 scene = val.isEmpty ? "unknown" : val
             case "frame":
@@ -306,7 +319,8 @@ public final class CaliperNativeCrashReporter: @unchecked Sendable {
             timestampMS: tsMS,
             scene: scene,
             frames: frames,
-            binaryUUIDs: uuids.sorted()
+            binaryUUIDs: uuids.sorted(),
+            sessionID: sessionID
         )
     }
 }

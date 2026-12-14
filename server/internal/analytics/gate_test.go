@@ -40,22 +40,26 @@ func TestEvaluateReleaseGatePassBlockGated(t *testing.T) {
 				Payload:         payload,
 			})
 		}
-		if _, err := st.IngestBatch(ctx, &protocol.BatchEnvelope{
-			SchemaVersion: 1,
-			SentAtMS:      now,
-			Resource: protocol.Resource{
-				AppID:       "dev.caliper.demo",
-				Platform:    "android",
-				Env:         "prod",
-				AppVersion:  ver,
-				BuildNumber: build,
-				SDKName:     "caliper-android",
-				SDKVersion:  "1.3.0",
-				InstallHash: "aabbccdd11223344",
-			},
-			Events: evs,
-		}); err != nil {
-			t.Fatalf("ingest %s: %v", ver, err)
+		for idx, ev := range evs {
+			ev.SampleRatePPM = 1000000
+			ev.PolicyID = "default_v1"
+			if _, err := st.IngestBatch(ctx, &protocol.BatchEnvelope{
+				SchemaVersion: 1,
+				SentAtMS:      now,
+				Resource: protocol.Resource{
+					AppID:       "dev.caliper.demo",
+					Platform:    "android",
+					Env:         "prod",
+					AppVersion:  ver,
+					BuildNumber: build,
+					SDKName:     "caliper-android",
+					SDKVersion:  "1.3.0",
+					InstallHash: fmt.Sprintf("%016x", idx+1),
+				},
+				Events: []protocol.Event{ev},
+			}); err != nil {
+				t.Fatalf("ingest %s: %v", ver, err)
+			}
 		}
 	}
 
@@ -74,7 +78,7 @@ func TestEvaluateReleaseGatePassBlockGated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gate gated: %v", err)
 	}
-	if gatedRep.Verdict != "gated" || gatedRep.ExitCode != 3 {
+	if gatedRep.Verdict != "gated" || gatedRep.ExitCode != 3 || gatedRep.HealthScore != nil {
 		t.Fatalf("expected gated (exit 3), got verdict=%s exit=%d", gatedRep.Verdict, gatedRep.ExitCode)
 	}
 
@@ -118,11 +122,34 @@ func TestEvaluateReleaseGatePassBlockGated(t *testing.T) {
 		BaselineVersion:    "1.0.0",
 		CandidateVersion:   "1.2.0",
 		RequireSymbolBound: true,
+		RequiredMetrics:    []string{"startup_cold_p95_ms"},
 	})
 	if err != nil {
 		t.Fatalf("gate pass: %v", err)
 	}
-	if passRep.Verdict != "pass" || passRep.ExitCode != 0 || !passRep.CandidateSymbolBound || passRep.HealthScore != 100 {
+	if passRep.Verdict != "pass" || passRep.ExitCode != 0 || !passRep.CandidateSymbolBound || passRep.HealthScore == nil || *passRep.HealthScore != 100 {
 		t.Fatalf("expected pass score=100 symbolBound=true, got %+v", passRep)
+	}
+}
+
+func TestGateEvidenceAndSelection(t *testing.T) {
+	a := storage.Cohorts{Total: storage.Cohort{Installs: 100}, Models: map[string]int64{"one": 50, "two": 50}}
+	b := storage.Cohorts{Total: storage.Cohort{Installs: 100}, Models: map[string]int64{"one": 20, "two": 80}}
+	if d := modelDistance(a, b); d == nil || *d < 29.99 || *d > 30.01 {
+		t.Fatalf("bad device distance %v", d)
+	}
+	b.Models["one"] = 10
+	if modelDistance(a, b) != nil {
+		t.Fatal("partial device mix must not be comparable")
+	}
+	for _, req := range []ReleaseGateRequest{
+		{Scene: " ", BaselineVersion: "1", CandidateVersion: "2"},
+		{RequiredMetrics: []string{"made_up"}, BaselineVersion: "1", CandidateVersion: "2"},
+		{CriticalScenes: []string{"same", "same"}, BaselineVersion: "1", CandidateVersion: "2"},
+		{StartDayUTC: "2026-09-31", BaselineVersion: "1", CandidateVersion: "2"},
+	} {
+		if req.Validate() == nil {
+			t.Fatalf("accepted invalid gate %+v", req)
+		}
 	}
 }

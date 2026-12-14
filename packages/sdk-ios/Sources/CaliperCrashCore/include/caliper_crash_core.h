@@ -24,6 +24,7 @@ typedef struct {
 int caliper_crash_install(const char *tombstone_dir, bool enable_mach_handler);
 
 /// Updates the active scene label stored in static lock-free memory for crash tombstones.
+void caliper_crash_set_session(const char *session);
 void caliper_crash_set_scene(const char *scene);
 
 /// Cleanly restores previous signal handlers and terminates the Mach exception listener thread.

@@ -16,6 +16,7 @@ import {
   resolveNativeBridge,
   installReactNativeAutoHooks,
   NATIVE_MODULE_NAME,
+  sanitizeSpanAttributes,
 } from '../src/index.ts';
 import type { CaliperNativeBridgeSpec } from '../src/index.ts';
 
@@ -250,4 +251,52 @@ test('installReactNativeAutoHooks chains ErrorUtils, observes longtasks, wraps f
   handle.uninstall();
   assert.equal(observerDisconnected, true);
   assert.equal(runtime.fetch, origFetch);
+});
+
+test('bad options, failed telemetry and spoofed trace origins leave fetch intact', async () => {
+  const adapter = { recordApiCall() { throw Error('dropped'); } } as unknown as CaliperReactNativeAdapter;
+  const response = {status: 200, ok: true};
+  let calls = 0;
+  const fetch = async (_url: string, init?: Record<string, unknown>) => {
+    calls++;
+    assert.equal(init?.headers, undefined);
+    return response;
+  };
+  const url = 'https://other.example/path?host=api.example.com';
+  for (const options of [
+    {allowHosts:['api.example.com']} as unknown as {allowlist: string[]},
+    {allowlist:['path'], tracePropagationTargets:['api.example.com']},
+    {allowlist:['path'], isBusinessError: () => { throw Error('classification'); }},
+  ]) {
+    assert.equal(await wrapFetchForDenominator(fetch, adapter, options)(url), response);
+  }
+  assert.equal(calls, 3);
+  const failure = Error('original transport error');
+  await assert.rejects(wrapFetchForDenominator(async () => {throw failure;}, adapter,
+    {allowlist: ['path']})(url), (err: unknown) => err === failure);
+});
+
+test('route switches keep the previous denominator when the long task bridge fails', () => {
+  let clock = 100;
+  const sent: string[] = [];
+  const client = new CaliperReactNativeAdapter({
+    addBreadcrumb() {}, notifyFirstFrameReady() {},
+    setScene() { throw Error('bridge missing'); },
+    enqueueEvent(kind, scene, _win, body) {
+      if (kind === 'js_longtask_window') throw Error('unavailable');
+      sent.push(scene + '/' + kind + '/' + JSON.parse(body).call_count);
+    },
+  }, () => clock);
+  client.setRouteScene('checkout');
+  client.recordApiCall({ startMs: 101, endMs: 115, failure: 'business' });
+  clock = 140;
+  client.setRouteScene('success');
+  clock = 200;
+  client.flushWindow();
+  assert.deepEqual(sent, ['checkout/network_summary/1']);
+});
+
+test('spans exclude credentials and query components before reaching the bridge', () => {
+  assert.deepEqual(sanitizeSpanAttributes({ 'access.token':'opaque', password:'opaque', route:'/list?q=private', note:'Bearer opaque' }),
+    { note:'[redacted]', route:'/list' });
 });

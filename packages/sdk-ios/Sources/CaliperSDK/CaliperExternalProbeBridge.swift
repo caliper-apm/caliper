@@ -66,7 +66,9 @@ public enum CaliperExternalProbeBridge {
         title: String? = nil,
         traceReference: String? = nil,
         scene: String? = nil,
-        occurredAtMS: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        occurredAtMS: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        lockOwnerFrames: [StackFrame] = [],
+        mainThreadCPUMS: Int64? = nil
     ) -> Bool {
         let cleanSource = sanitizeTag(source, fallback: "external")
         let safeDur = max(1, durationMS)
@@ -85,8 +87,16 @@ public enum CaliperExternalProbeBridge {
             crumbs.append(Breadcrumb(
                 timestampMS: occurredAtMS,
                 category: "external_trace",
-                message: CaliperSessionContext.truncateUTF8("\(cleanSource):\(ref)", maxBytes: 200)
+                message: CaliperSessionContext.truncateUTF8(CaliperPIIScrubber.scrub("\(cleanSource):\(ref)"), maxBytes: 200)
             ))
+        }
+        if let cpu = mainThreadCPUMS, (0...safeDur).contains(cpu) {
+            crumbs.append(Breadcrumb(timestampMS: occurredAtMS, category: "main_thread",
+                message: "wall_ms=\(safeDur) cpu_ms=\(cpu) off_cpu_ms=\(safeDur - cpu)"))
+        }
+        for frame in lockOwnerFrames.prefix(8) {
+            crumbs.append(Breadcrumb(timestampMS: occurredAtMS, category: "lock_owner",
+                message: CaliperPIIScrubber.scrub(frame.symbol)))
         }
         let attachedCrumbs = CaliperSessionContext.attachBreadcrumbs(crumbs)
 

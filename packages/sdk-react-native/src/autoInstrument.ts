@@ -39,7 +39,13 @@ function shouldPropagateTrace(url: string, targets?: Array<string | RegExp>): bo
   if (!targets || targets.length === 0) return false;
   return targets.some(rule => {
     if (rule === '*') return true;
-    return typeof rule === 'string' ? url.includes(rule) : rule.test(url);
+    if (typeof rule !== 'string') return new RegExp(rule.source, rule.flags).test(url);
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (!rule.includes('://')) return parsed.host === rule.toLowerCase();
+    const target = new URL(rule);
+    const prefix = target.pathname.replace(/\/$/, '');
+    return parsed.origin === target.origin && (parsed.pathname === prefix || parsed.pathname.startsWith(prefix + '/'));
   });
 }
 
@@ -53,49 +59,66 @@ function hasHeaderCaseInsensitive(headers: Record<string, string>, key: string):
  * Caliper's bounded window denominator (550x fewer native bridge calls than per-request events),
  * and optionally injects W3C `traceparent` headers on matching backend origins.
  */
+export function wrapFetchForDenominator(
+  baseFetch: typeof globalThis.fetch, adapter: CaliperReactNativeAdapter, options: FetchInterceptorOptions,
+): typeof globalThis.fetch;
+export function wrapFetchForDenominator<TResp extends { status: number; ok: boolean }>(
+  baseFetch: (input: string, init?: Record<string, unknown>) => Promise<TResp>,
+  adapter: CaliperReactNativeAdapter,
+  options: FetchInterceptorOptions,
+): (input: string, init?: Record<string, unknown>) => Promise<TResp>;
 export function wrapFetchForDenominator<TResp extends { status: number; ok: boolean }>(
   baseFetch: (input: string, init?: Record<string, unknown>) => Promise<TResp>,
   adapter: CaliperReactNativeAdapter,
   options: FetchInterceptorOptions,
 ): (input: string, init?: Record<string, unknown>) => Promise<TResp> {
-  const clock = options.nowMs ?? (() => Date.now());
-  const matches = (url: string): boolean =>
-    options.allowlist.some(rule => (typeof rule === 'string' ? url.includes(rule) : rule.test(url)));
-
+  // Untyped JS callers can pass stale options. Broken instrumentation must
+  // neither suppress a request nor replace an application error/response.
   return async (input: string, init?: Record<string, unknown>): Promise<TResp> => {
     let effectiveInit = init;
-    if (shouldPropagateTrace(input, options.tracePropagationTargets)) {
-      const existingHeaders = (init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers))
-        ? { ...(init.headers as Record<string, string>) }
-        : {};
-      if (!hasHeaderCaseInsensitive(existingHeaders, 'traceparent')) {
-        existingHeaders.traceparent = generateW3CTraceparent(true).traceparent;
-        effectiveInit = { ...(init ?? {}), headers: existingHeaders };
-      }
-    }
-
-    if (!matches(input)) {
-      return baseFetch(input, effectiveInit);
-    }
-    const started = clock();
+    let started: number | undefined;
+    const clock = options?.nowMs ?? Date.now;
     try {
-      const resp = await baseFetch(input, effectiveInit);
-      const ended = Math.max(started, clock());
-      if (!resp.ok || resp.status >= 400) {
-        adapter.recordApiCall({ startMs: started, endMs: ended, failure: 'http' });
-      } else if (options.isBusinessError?.(resp.status, input)) {
-        adapter.recordApiCall({ startMs: started, endMs: ended, failure: 'business' });
-      } else {
-        adapter.recordApiCall({ startMs: started, endMs: ended, failure: null });
+      if (typeof input === 'string' && shouldPropagateTrace(input, options?.tracePropagationTargets)) {
+        const source = init?.headers;
+        if (typeof Headers !== 'undefined' && (source instanceof Headers || Array.isArray(source))) {
+          const headers = new Headers(source as HeadersInit);
+          if (!headers.has('traceparent')) headers.set('traceparent', generateW3CTraceparent().traceparent);
+          effectiveInit = { ...init, headers };
+        } else if (!source || (typeof source === 'object' && !Array.isArray(source))) {
+          const headers = { ...(source as Record<string, string>) };
+          if (!hasHeaderCaseInsensitive(headers, 'traceparent')) {
+            headers.traceparent = generateW3CTraceparent().traceparent;
+            effectiveInit = { ...init, headers };
+          }
+        }
       }
-      return resp;
-    } catch (err: unknown) {
-      const ended = Math.max(started, clock());
-      const msg = String(err ?? '');
-      const failure = msg.toLowerCase().includes('timeout') || msg.toLowerCase().includes('abort') ? 'timeout' : 'network';
-      adapter.recordApiCall({ startMs: started, endMs: ended, failure });
-      throw err;
+      if (typeof input === 'string' && Array.isArray(options?.allowlist) && options.allowlist.some(rule =>
+        typeof rule === 'string' ? !!rule && input.includes(rule) : new RegExp(rule.source, rule.flags).test(input))) {
+        started = clock();
+      }
+    } catch { /* Skip malformed rules and preserve the host request. */ }
+
+    let resp: TResp;
+    try {
+      resp = await baseFetch(input, effectiveInit);
+    } catch (error) {
+      try {
+        if (started !== undefined) {
+          const failure = /timeout|abort/i.test(String(error)) ? 'timeout' : 'network';
+          adapter.recordApiCall({ startMs: started, endMs: Math.max(started, clock()), failure });
+        }
+      } catch { /* Keep the original rejection. */ }
+      throw error;
     }
+    try {
+      if (started !== undefined) {
+        const failure = !resp.ok || resp.status >= 400 ? 'http'
+          : options.isBusinessError?.(resp.status, input) ? 'business' : null;
+        adapter.recordApiCall({ startMs: started, endMs: Math.max(started, clock()), failure });
+      }
+    } catch { /* The request succeeded, regardless of telemetry failures. */ }
+    return resp;
   };
 }
 
@@ -207,7 +230,7 @@ export function installReactNativeAutoHooks(
       }
     }, intervalMs);
     if (typeof (timer as { unref?: () => void }).unref === 'function') {
-      (timer as { unref: () => void }).unref();
+      (timer as { unref?: () => void }).unref?.();
     }
   }
 

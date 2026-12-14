@@ -256,7 +256,7 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
   }, [filters.platform, filters.env, filters.scene, uniqueVersions.join(','), refreshTick]);
 
   const heapChartOption: ECBasicOption = useMemo(() => {
-    const diffs = (heapDiff?.dominator_diffs ?? []).slice(0, 8);
+    const diffs = (heapDiff?.dominator_diffs ?? []).filter(d => d.comparable !== false).slice(0, 8);
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, right: 10, textStyle: { fontSize: 11 } },
@@ -757,11 +757,28 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
               <tbody>
                 {(heapDiff?.dominator_diffs ?? []).map(d => (
                   <tr key={d.class_name}>
-                    <td className="mono"><strong>{d.class_name}</strong></td>
+                    <td className="mono">
+                      <strong>{d.class_name}</strong>
+                      {!!d.candidate_retainer_path?.length && (
+                        <details style={{ maxWidth: 340 }}>
+                          <summary style={{ cursor: 'pointer', color: 'var(--accent)' }}>
+                            {lang === 'zh' ? '查看候选版引用链' : 'Candidate retainer path'}
+                          </summary>
+                          <ol style={{ paddingLeft: 20, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                            {d.candidate_retainer_path.map((node, i) => <li key={i}>{node}</li>)}
+                          </ol>
+                          <small>{d.path_snapshot_id}</small>
+                        </details>
+                      )}
+                    </td>
+                    {d.comparable === false ? (
+                      <td colSpan={4}>{lang === 'zh' ? '仅单侧快照含此类型，无法比较' : 'Type missing from one snapshot set'}</td>
+                    ) : <>
                     <td className="mono">{d.baseline_mib.toFixed(1)} MiB</td>
                     <td className="mono">{d.candidate_mib.toFixed(1)} MiB</td>
                     <td className="mono"><strong>{d.delta_mib >= 0 ? '+' : ''}{d.delta_mib.toFixed(1)} MiB</strong></td>
                     <td><span className={`badge ${d.suspect ? 'red' : 'slate'}`}>{d.suspect ? 'LEAK SUSPECT' : 'normal'}</span></td>
+                    </>}
                   </tr>
                 ))}
               </tbody>

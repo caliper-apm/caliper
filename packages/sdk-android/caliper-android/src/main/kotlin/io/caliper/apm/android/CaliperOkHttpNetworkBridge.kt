@@ -265,12 +265,12 @@ class CaliperOkHttpEventListener(
             "GET", "POST", "PUT", "PATCH", "DELETE" -> req.method.uppercase()
             else -> "GET"
         }
-        val op = req.url.encodedPath.ifEmpty { "/" }.take(128)
+        val op = io.caliper.apm.safeOperation(req.url.encodedPath)
         val result = when {
             cancelled -> "cancelled"
             error is SocketTimeoutException -> "timeout"
             error != null -> "failed"
-            statusCode >= 500 || statusCode == 0 -> "failed"
+            statusCode !in 100..399 -> "failed"
             else -> "success"
         }
 
@@ -297,7 +297,7 @@ class CaliperOkHttpEventListener(
         val cHost = uri.host ?: return false
         if (!host.equals(cHost, ignoreCase = true)) return false
         val cPort = if (uri.port > 0) uri.port else if (uri.scheme.equals("https", ignoreCase = true)) 443 else 80
-        return port == cPort && path.startsWith("/v1/ingest")
+        return port == cPort && path.startsWith("/v1/")
     }
 
     private fun deltaMs(startNs: Long, endNs: Long): Double? {

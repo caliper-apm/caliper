@@ -9,6 +9,7 @@ import SwiftUI
 
 /// Configuration switches for 1-line `CaliperIOSAgent.install(...)` auto-instrumentation.
 public struct CaliperIOSAgentOptions: Sendable {
+    public var automaticallyRefreshPolicy: Bool
     public var enableNativeCrash: Bool
     public var enableFOOMDetector: Bool
     public var enableWatchdog: Bool
@@ -26,6 +27,7 @@ public struct CaliperIOSAgentOptions: Sendable {
     public var enableCrashDiagnosticArtifacts: Bool
 
     public init(
+        automaticallyRefreshPolicy: Bool = true,
         enableNativeCrash: Bool = true,
         enableFOOMDetector: Bool = true,
         enableWatchdog: Bool = true,
@@ -42,6 +44,7 @@ public struct CaliperIOSAgentOptions: Sendable {
         stateDirectoryURL: URL? = nil,
         enableCrashDiagnosticArtifacts: Bool = false
     ) {
+        self.automaticallyRefreshPolicy = automaticallyRefreshPolicy
         self.enableNativeCrash = enableNativeCrash
         self.enableFOOMDetector = enableFOOMDetector
         self.enableWatchdog = enableWatchdog
@@ -79,6 +82,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
     private var _crashReporter: CaliperNativeCrashReporter?
     private var _foomDetector: CaliperFOOMDetector?
     private var _watchdog: CaliperMainThreadWatchdog?
+    private var _hang: (event: String, scene: String, session: String, startMS: Int64)?
     private var _ringLog = CaliperDiagnosticRingLog(maxLines: 500)
     private var observers: [NSObjectProtocol] = []
     private var _lastFOOMClass: FOOMTerminationClass = .none
@@ -93,6 +97,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
     private var _lastResourceWallMS: Double?
     private var _fluencyAccumulator = FluencyWindowAccumulator()
     private var _fluencyWindowStartMS: Double = 0
+    private var _windowStall: [String]?
     private var _fluencyWindowScene: String = "startup"
     private var _fluencyMonitorEnabled: Bool = false
     private var _launchTracker = CaliperLaunchTracker()
@@ -197,6 +202,16 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared.handleForegroundFrameRenderedInternal(atMonoMS: atMonoMS)
     }
 
+    /// Call on route entry (VC, SwiftUI, or a custom navigation container).
+    /// The caller marks actual display milestones and aborts this handle on exit.
+    @discardableResult
+    public static func beginRoute(_ name: String, waitForFullDisplay: Bool = true) -> CaliperScreenLoadHandle? {
+        guard name.range(of: #"^[A-Za-z][A-Za-z_.-]{0,63}\z"#, options: .regularExpression) != nil,
+              let client = client() else { return nil }
+        setScene(name)
+        return client.startScreenLoad(name, waitForFullDisplay: waitForFullDisplay)
+    }
+
     public static func setScene(_ scene: String) {
         shared.flushFluencyWindowInternal(nextScene: scene)
 
@@ -257,9 +272,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         let firstFrame = max(0.0, total - nativeInit - (rt ?? 0.0))
         shared._launchTracker.markInitialForegroundCompleted()
 
-        client.enqueue(
-            kind: "startup",
-            payload: .startup(StartupPayload(
+        client.recordFirstStartup(StartupPayload(
                 totalDurationMS: total,
                 nativeInitMS: nativeInit,
                 runtimeInitMS: rt,
@@ -269,9 +282,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 startAnchor: "process_main",
                 endAnchor: "first_content_frame",
                 result: "success"
-            )),
-            scene: "startup"
-        )
+        ))
     }
 
     /// Captures one `phys_footprint` + `getrusage` CPU delta resource window immediately off-main-thread.
@@ -341,6 +352,8 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._lastResourceWallMS = nil
         shared._fluencyAccumulator = FluencyWindowAccumulator()
         shared._fluencyWindowStartMS = 0
+        shared._windowStall = nil
+        shared._hang = nil
         shared._fluencyWindowScene = "startup"
         shared._fluencyMonitorEnabled = false
         shared._launchTracker.reset()
@@ -395,7 +408,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         }
         _inForeground = true
         if _fluencyMonitorEnabled {
-            _fluencyWindowStartMS = Date().timeIntervalSince1970 * 1000.0
+            _fluencyWindowStartMS = Double(CaliperMonotonicClock.nowMS())
         }
         let retained = uiRetained ?? _uiRetainedWhileBackgrounded
         _uiRetainedWhileBackgrounded = true
@@ -406,7 +419,8 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         lock.unlock()
 
         // Rotate session before recording foreground breadcrumbs or warm/hot startup events.
-        client.onForeground(atMS: atMonoMS)
+        let sid = client.onForeground(atMS: atMonoMS)
+        _crashReporter?.setSession(sid)
         client.addBreadcrumb(category: "lifecycle", message: "app:foreground")
         _ = _launchTracker.onWillEnterForeground(uiRetained: retained, atMS: atMonoMS)
         #if canImport(UIKit) && os(iOS)
@@ -430,7 +444,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
     }
 
     private func flushFluencyWindowInternal(nextScene: String?) {
-        let nowMS = Date().timeIntervalSince1970 * 1000.0
+        let nowMS = Double(CaliperMonotonicClock.nowMS())
         lock.lock()
         guard installed, let client = _client, _fluencyWindowStartMS > 0 else {
             if let ns = nextScene {
@@ -439,7 +453,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let elapsedMS = Int64(max(1.0, nowMS - _fluencyWindowStartMS))
+        let elapsedMS = Int64(max(1.0, min(120_000.0, nowMS - _fluencyWindowStartMS)))
+        let stall = _windowStall
+        _windowStall = nil
         let acc = _fluencyAccumulator
         let prevScene = _fluencyWindowScene
         _fluencyAccumulator = FluencyWindowAccumulator()
@@ -458,7 +474,8 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 frameCount: acc.frameCount,
                 jankFrameCount: acc.jankFrameCount,
                 severeJankFrameCount: acc.severeJankFrameCount,
-                frameDurationBuckets: acc.frameDurationBuckets
+                frameDurationBuckets: acc.frameDurationBuckets,
+                stallStack: stall
             )),
             scene: prevScene
         )
@@ -532,6 +549,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         )
         let client = CaliperClient(config: effectiveConfig)
         _client = client
+        if options.automaticallyRefreshPolicy { client.startPolicyRefresh() }
         _enableCrashDiagnosticArtifacts = options.enableCrashDiagnosticArtifacts
 
         // 1. Native C/Mach + Signal Crash Reporter (always runs before FOOM check!)
@@ -580,7 +598,30 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             let wd = CaliperMainThreadWatchdog(
                 thresholdMS: options.watchdogThresholdMS,
                 pollIntervalMS: options.watchdogPollIntervalMS,
+                onRecovered: { [weak self] elapsed in
+                    guard let self else { return }
+                    self.lock.lock()
+                    let hang = self._hang
+                    self._hang = nil
+                    self.lock.unlock()
+                    guard let hang, hang.session == client.currentSessionID(), elapsed > 0 else { return }
+                    client.addBreadcrumb(category: "watchdog", message: "recovered: \(elapsed)ms")
+                    guard elapsed <= 600_000, client.isCollectorEnabled("span") else { return }
+                    let span = SpanPayload(traceID: CaliperTraceContext.newTraceID(),
+                        spanID: CaliperTraceContext.newSpanID(excluding: nil), name: "watchdog.recovered",
+                        startTimeMS: hang.startMS, durationMS: Double(elapsed),
+                        attributes: ["trigger_event_id": hang.event])
+                    client.enqueue(kind: "span", payload: .span(span), scene: hang.scene, sessionID: hang.session)
+                },
                 onHangFrames: { [weak self] durMS, frames in
+                    guard let self else { return }
+                    self.lock.lock()
+                    let activeScene = self._currentScene
+                    let visible = self.installed && self._inForeground
+                    self.lock.unlock()
+                    guard visible else { return }
+                    let session = client.currentSessionID()
+                    let startMS = Int64(Date().timeIntervalSince1970 * 1000) - Int64(durMS)
                     let top = frames.first(where: { $0.inApp == true }) ?? frames.first
                     let fp: String
                     if let top {
@@ -589,7 +630,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                         fp = "ios-watchdog-\(durMS / 500 * 500)"
                     }
                     let triggerEventID = UUID().uuidString.lowercased()
-                    client.enqueue(
+                    guard client.enqueue(
                         kind: "anr",
                         payload: .stability(StabilityPayload(
                             fingerprint: fp,
@@ -600,13 +641,17 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                             frames: Array(frames.prefix(32)),
                             breadcrumbs: client.attachedBreadcrumbs()
                         )),
+                        scene: activeScene,
+                        sessionID: session,
                         bypassSampling: true,
                         eventID: triggerEventID
-                    )
-                    guard let self else { return }
+                    ) else { return }
                     self.lock.lock()
+                    self._hang = (triggerEventID, activeScene, session, startMS)
                     let shouldCapture = self.installed && self._enableCrashDiagnosticArtifacts
-                    let activeScene = self._currentScene
+                    if self._inForeground, self._fluencyWindowStartMS > 0, self._fluencyWindowScene == activeScene {
+                        self._windowStall = frames.prefix(32).map { String($0.symbol.prefix(256)) }
+                    }
                     self.lock.unlock()
                     if shouldCapture && client.isCollectorEnabled("diagnostic_artifact") {
                         // Watchdog fires off-main-thread while the main thread is hung:
@@ -675,10 +720,16 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         #if canImport(UIKit) && os(iOS)
         if options.enableFluencyMonitor {
             _fluencyMonitorEnabled = true
-            _fluencyWindowStartMS = nowMS
+            _fluencyWindowStartMS = Double(CaliperMonotonicClock.nowMS())
             let sampler = CaliperDisplayLinkSampler { [weak self] durMS, targetMS in
                 guard let self else { return }
                 self.lock.lock()
+                let rotate = Double(CaliperMonotonicClock.nowMS()) - self._fluencyWindowStartMS >= 120_000
+                if rotate {
+                    self.lock.unlock()
+                    self.flushFluencyWindowInternal(nextScene: nil)
+                    self.lock.lock()
+                }
                 self._fluencyAccumulator.recordFrame(durationMS: durMS, targetMS: targetMS)
                 self.lock.unlock()
             }
@@ -901,11 +952,12 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
             let isCollectorCall = collectorHost != nil &&
                 reqURL?.host?.lowercased() == collectorHost &&
                 reqPort == collectorPort &&
-                ((reqURL?.path.hasPrefix("/v1/ingest") ?? false) ||
+                ((reqURL?.path.hasPrefix("/v1/policy") ?? false) ||
+                 (reqURL?.path.hasPrefix("/v1/ingest") ?? false) ||
                  (reqURL?.path.hasPrefix("/v1/diagnostics/artifacts") ?? false))
 
             if !isCollectorCall {
-                let op = CaliperWebViewProbe.normalizeURL(reqURL?.path.isEmpty == false ? (reqURL?.path ?? "/") : "/")
+                let op = CaliperConfig.safeOperation(reqURL?.path ?? "/")
                 let rawMethod = (req?.httpMethod ?? "GET").uppercased()
                 let method = ["GET", "POST", "PUT", "PATCH", "DELETE"].contains(rawMethod) ? rawMethod : "GET"
                 let code = (task.response as? HTTPURLResponse)?.statusCode ?? 0
@@ -913,7 +965,7 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
                 if let err = task.error as NSError? {
                     result = err.code == NSURLErrorCancelled ? "cancelled" : (err.code == NSURLErrorTimedOut ? "timeout" : "failed")
                 } else {
-                    result = (code >= 500 || code == 0) ? "failed" : "success"
+                    result = (100...399).contains(code) ? "success" : "failed"
                 }
                 let dns = deltaMS(tx.domainLookupStartDate, tx.domainLookupEndDate)
                 let tcp = deltaMS(tx.connectStartDate, tx.secureConnectionStartDate ?? tx.connectEndDate)

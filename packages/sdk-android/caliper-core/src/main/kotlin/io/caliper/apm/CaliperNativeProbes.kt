@@ -19,6 +19,7 @@ data class NativeTombstoneReport(
     val timestampMs: Long,
     val scene: String,
     val frames: List<NativeTombstoneFrame>,
+    val sessionId: String? = null,
 )
 
 /**
@@ -34,6 +35,7 @@ object NativeTombstoneParser {
         var faultAddr = "0x0"
         var tsMs = System.currentTimeMillis()
         var scene = "unknown"
+        var sessionId: String? = null
         val frames = ArrayList<NativeTombstoneFrame>()
 
         for (line in raw.lineSequence()) {
@@ -47,6 +49,7 @@ object NativeTombstoneParser {
                 "code" -> code = value.toLongOrNull() ?: 0L
                 "fault_addr" -> faultAddr = value
                 "timestamp_ms" -> tsMs = value.toLongOrNull() ?: tsMs
+                "session_id" -> sessionId = value.takeIf { CaliperSessionManager.isValidSessionId(it) }
                 "scene" -> scene = value.ifEmpty { "unknown" }
                 "frame" -> {
                     val parts = value.split('|')
@@ -72,6 +75,7 @@ object NativeTombstoneParser {
             timestampMs = tsMs,
             scene = scene,
             frames = frames,
+            sessionId = sessionId,
         )
     }
 
@@ -87,7 +91,6 @@ object NativeTombstoneParser {
         var ingested = 0
         for (f in files) {
             val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
-            runCatching { f.delete() }
             if (raw.isNullOrBlank()) continue
             val report = parse(raw) ?: continue
             val isAnr = report.mechanism == "sigquit" || report.exception == "SIGQUIT"
@@ -108,16 +111,16 @@ object NativeTombstoneParser {
                 val inApp = !fr.module.startsWith("libc.") && !fr.module.startsWith("libart.") && !fr.module.startsWith("libandroid_runtime.")
                 """{"module":"${escJson(fr.module)}","symbol":"${escJson(fr.relativeHex)}","address":"${escJson(fr.relativeHex)}","in_app":$inApp}"""
             }
-            val crumbsJson = client.breadcrumbsJsonForAttachment()
+            val context = CrashContext.load(client.getConfig().spoolDir, report.sessionId)
+            val crumbsJson = context?.crumbs?.filter { it.timestampMs <= report.timestampMs }
+                ?.takeIf { it.isNotEmpty() }?.let(BreadcrumbRingBuffer::encodeJsonArray)
             val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
             val payload = """{"fingerprint":"${escJson(fp)}","title":"${escJson(title)}","fatal":${!isAnr},"exception_type":"${escJson(report.exception)}","thread_name":"native","frames":[$framesJson]$crumbsPart}"""
-            client.enqueue(
-                kind = if (isAnr) "anr" else "crash",
-                payloadJson = payload,
-                scene = report.scene,
-                occurredAtMs = report.timestampMs,
-                bypassSampling = true,
-            )
+            val event = TelemetryEvent(kind = if (isAnr) "anr" else "crash", payloadJson = payload,
+                scene = report.scene, occurredAtMs = report.timestampMs, sessionId = report.sessionId,
+                policyId = context?.policy, sampleRatePPM = context?.rate)
+            if (!client.importFault(event, context)) continue
+            runCatching { f.delete() }
             ingested++
         }
         return ingested
@@ -161,67 +164,109 @@ class LooperDispatchTracker(
     private val onSlowMessage: ((LooperMessageRecord, List<LooperMessageRecord>) -> Unit)? = null,
 ) {
     private val lock = Any()
-    private val history = ArrayDeque<LooperMessageRecord>(maxHistory + 1)
-
-    @Volatile
-    private var activeStartMs: Long = 0L
-
-    @Volatile
-    private var activeTarget: String = ""
-
-    @Volatile
-    private var activeCallback: String = ""
-
-    @Volatile
-    private var activeWhat: String = ""
+    // The framework already built each start line. Keep one bounded reference and two
+    // primitive times per slot. A normal dispatch needs no substrings, Triple or record.
+    private val capacity = maxHistory.coerceAtLeast(0)
+    private val lines = arrayOfNulls<String>(capacity)
+    private val elapsed = LongArray(capacity)
+    private val ended = LongArray(capacity)
+    private var next = 0
+    private var size = 0
+    private var activeLine: String? = null
+    private var activeStartMs = 0L
 
     fun onPrinterLine(line: String, nowMs: Long = System.currentTimeMillis()) {
-        if (line.startsWith(">>>>> Dispatching to ")) {
-            val (target, callback, what) = parseDispatchLine(line)
-            activeTarget = target
-            activeCallback = callback
-            activeWhat = what
-            activeStartMs = nowMs
-        } else if (line.startsWith("<<<<< Finished to ")) {
-            val started = activeStartMs
-            if (started <= 0L) return
-            val dur = (nowMs - started).coerceAtLeast(0L)
-            val rec = LooperMessageRecord(
-                target = activeTarget,
-                callback = activeCallback,
-                what = activeWhat,
-                durationMs = dur,
-                endedAtMs = nowMs,
-            )
-            activeStartMs = 0L
+        val slow = recordPrinterLine(line, nowMs, capacity) ?: return
+        val notify = onSlowMessage ?: return
+        val history = slow.history()
+        notify(history.lastOrNull() ?: slow.message(), history)
+    }
 
-            var slowSnapshot: List<LooperMessageRecord>? = null
+    /**
+     * Alternative to the synchronous callback for Android's main Looper. Capture the
+     * diagnostic at completion, then decode it on a worker even if the ring wraps.
+     */
+    fun recordPrinterLine(line: String, nowMs: Long, historyLimit: Int): SlowDispatch? {
+        if (line.startsWith(START)) {
+            // A custom Runnable.toString() can be arbitrarily large. Keep the suffix
+            // containing Message.what as well as the Handler and callback prefix.
+            val bounded = if (line.length <= MAX_LINE) line else
+                line.take(MAX_LINE - 65) + "…" + line.takeLast(64)
             synchronized(lock) {
-                if (history.size >= maxHistory) history.removeFirst()
-                history.addLast(rec)
-                if (dur >= slowThresholdMs && onSlowMessage != null) {
-                    slowSnapshot = history.toList()
-                }
+                activeLine = bounded
+                activeStartMs = nowMs
             }
-            slowSnapshot?.let { onSlowMessage?.invoke(rec, it) }
+            return null
+        }
+        if (!line.startsWith(FINISH)) return null
+        synchronized(lock) {
+            val startLine = activeLine ?: return null
+            activeLine = null
+            val duration = (nowMs - activeStartMs).coerceAtLeast(0L)
+            if (capacity > 0) {
+                lines[next] = startLine
+                elapsed[next] = duration
+                ended[next] = nowMs
+                if (++next == capacity) next = 0
+                if (size < capacity) size++
+            }
+            if (duration < slowThresholdMs) return null
+            val history = copyTail(historyLimit)
+            val last = history.lastOrNull() ?: Entry(startLine, duration, nowMs)
+            return SlowDispatch(last, history)
         }
     }
 
-    fun currentInFlight(nowMs: Long = System.currentTimeMillis()): LooperInFlightMessage? {
-        val started = activeStartMs
-        if (started <= 0L) return null
-        return LooperInFlightMessage(
-            target = activeTarget,
-            callback = activeCallback,
-            what = activeWhat,
-            startedAtMs = started,
-            elapsedMs = (nowMs - started).coerceAtLeast(0L),
-        )
+    internal class Entry(private val line: String, val durationMs: Long, private val endedAtMs: Long) {
+        fun decode(): LooperMessageRecord {
+            val (target, callback, what) = parseDispatchLine(line)
+            return LooperMessageRecord(target, callback, what, durationMs, endedAtMs)
+        }
     }
 
-    fun snapshotHistory(): List<LooperMessageRecord> = synchronized(lock) { history.toList() }
+    class SlowDispatch internal constructor(
+        private val last: Entry,
+        private val entries: List<Entry>,
+    ) {
+        val durationMs: Long get() = last.durationMs
+        fun message(): LooperMessageRecord = last.decode()
+        fun history(): List<LooperMessageRecord> = entries.map { it.decode() }
+    }
+
+    fun currentInFlight(nowMs: Long = System.currentTimeMillis()): LooperInFlightMessage? {
+        val line: String
+        val started: Long
+        synchronized(lock) {
+            line = activeLine ?: return null
+            started = activeStartMs
+        }
+        val (target, callback, what) = parseDispatchLine(line)
+        return LooperInFlightMessage(target, callback, what, started, (nowMs - started).coerceAtLeast(0L))
+    }
+
+    fun snapshotHistory(): List<LooperMessageRecord> = snapshotHistory(capacity)
+
+    fun snapshotHistory(limit: Int): List<LooperMessageRecord> =
+        synchronized(lock) { copyTail(limit) }.map { it.decode() }
+
+    // Called under lock. Only copy references and timestamps, never parse or invoke
+    // user code while the writer is blocked.
+    private fun copyTail(limit: Int): List<Entry> {
+        val count = limit.coerceIn(0, size)
+        var index = next - count
+        if (index < 0) index += capacity
+        return List(count) {
+            val i = index
+            if (++index == capacity) index = 0
+            Entry(lines[i]!!, elapsed[i], ended[i])
+        }
+    }
 
     companion object {
+        private const val START = ">>>>> Dispatching to "
+        private const val FINISH = "<<<<< Finished to "
+        private const val MAX_LINE = 2048
+
         internal fun parseDispatchLine(line: String): Triple<String, String, String> {
             // Example: ">>>>> Dispatching to Handler (android.view.Choreographer$FrameHandler) {hash} com.app.Task: 0"
             val openParen = line.indexOf('(')

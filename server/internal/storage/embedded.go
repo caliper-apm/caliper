@@ -80,6 +80,7 @@ type persistedMeta struct {
 // EmbeddedStore is a zero-CGO, WAL-durable, in-process columnar rollup store implementing
 // both AnalyticsStore and MetaStore. Designed for <1s builds and sub-10ms 100k-event queries.
 type EmbeddedStore struct {
+	cohorts          map[cohortKey]*cohortBucket
 	mu               sync.RWMutex
 	dataDir          string
 	objectStore      objectstore.ObjectStore
@@ -446,6 +447,7 @@ func (s *EmbeddedStore) Compact() error {
 }
 
 type embeddedSnapshot struct {
+	Cohorts          []*cohortBucket                   `json:"cohorts,omitempty"`
 	Version          int                               `json:"version"`
 	TotalEvents      int64                             `json:"total_events"`
 	SeenRing         []string                          `json:"seen_ring,omitempty"`
@@ -537,6 +539,9 @@ func (s *EmbeddedStore) compactLocked() error {
 		Spans:            s.spans,
 		Artifacts:        s.artifacts,
 		Issues:           s.issues,
+	}
+	for _, v := range s.cohorts {
+		snap.Cohorts = append(snap.Cohorts, v)
 	}
 	for k, v := range s.startups {
 		snap.Startups = append(snap.Startups, startupSnapshotEntry{Key: k, Value: v})
@@ -638,6 +643,12 @@ func (s *EmbeddedStore) loadSnapshotLocked() error {
 	}
 	if snap.SessionTimelines != nil {
 		s.sessionTimelines = snap.SessionTimelines
+	}
+	s.cohorts = make(map[cohortKey]*cohortBucket)
+	for _, v := range snap.Cohorts {
+		if v != nil {
+			s.cohorts[v.Key] = v
+		}
 	}
 	s.cpuProfiles = snap.CPUProfiles
 	s.heapSnapshots = snap.HeapSnapshots
@@ -800,6 +811,7 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		PolicyID:    e.PolicyID,
 	}
 
+	s.indexCohort(baseKey, r.InstallHash, e, parsed)
 	switch p := parsed.(type) {
 	case protocol.StartupPayload:
 		agg := s.startups[baseKey]
@@ -1875,7 +1887,7 @@ func (s *EmbeddedStore) GetPolicy(_ context.Context, appID, platform, env string
 		RatePPM:           30_000,
 		LeaseTTLMS:        24 * 60 * 60 * 1000,
 		MaxEvents24h:      50,
-		EnabledCollectors: []string{"startup", "crash", "anr", "abnormal_exit", "fluency", "resources", "network"},
+		EnabledCollectors: []string{"startup", "crash", "anr", "abnormal_exit", "fluency", "resources", "network", "screen_load"},
 		UpdatedAtMS:       time.Now().UnixMilli(),
 	}, nil
 }

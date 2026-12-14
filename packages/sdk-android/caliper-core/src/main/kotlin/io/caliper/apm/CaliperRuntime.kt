@@ -6,7 +6,6 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
 
@@ -31,7 +30,7 @@ data class CaliperConfig(
     val endpointUrl: String,
     val apiKey: String? = null,
     val resource: ResourceIdentity,
-    val installSeed: String = UUID.randomUUID().toString(),
+    val installSeed: String = resource.installHash,
     val maxQueueSize: Int = 200,
     val maxConsecutiveFailures: Int = 5,
     val spoolDir: File? = null,
@@ -60,12 +59,12 @@ class CaliperClient @JvmOverloads constructor(
     private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val wallClockMs: () -> Long = { System.currentTimeMillis() },
 ) {
-    private val worker = Executors.newSingleThreadExecutor { r ->
+    private val worker = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
         Thread(r, "caliper-apm-worker").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
         }
-    }
+    }.apply { executeExistingDelayedTasksAfterShutdownPolicy = false }
 
     private val lock = Any()
     private var currentScene: String = "startup"
@@ -77,7 +76,7 @@ class CaliperClient @JvmOverloads constructor(
     )
     private val queue = ArrayDeque<TelemetryEvent>(config.maxQueueSize.coerceIn(1, 200))
     private var lease: PolicyLease? = null
-    private var quota = SlidingQuota(86_400_000L, 50)
+    private val quota = SlidingQuota(86_400_000L, 50)
     private var consecutiveFailures = 0
     private var circuitTripped = false
     private val diskSpool: CaliperDiskQueue? = config.spoolDir?.let { CaliperDiskQueue(it) }
@@ -99,23 +98,161 @@ class CaliperClient @JvmOverloads constructor(
         sessionManager.onBackground(nowMonotonicMs)
 
     @JvmOverloads
-    fun onForeground(nowMonotonicMs: Long = monotonicClockMs()): String =
-        sessionManager.onForeground(nowMonotonicMs)
-
-    fun applyLease(nextLease: PolicyLease) = synchronized(lock) {
-        lease = nextLease
-        quota = SlidingQuota(86_400_000L, nextLease.maxEvents24h)
+    fun onForeground(nowMonotonicMs: Long = monotonicClockMs()): String = synchronized(lock) {
+        val previous = currentSessionId()
+        sessionManager.onForeground(nowMonotonicMs).also {
+            if (it != previous) breadcrumbs.clear()
+            persistContext()
+        }
     }
 
-    /** Returns `true` only when an active policy lease explicitly enables [collector]. */
+    private var stats = DeliveryStats()
+    private var quotaWritePending = false
+    private var quotaFile: QuotaFile? = null
+    private var restoring = false
+    private var policyStarted = false
+    private var pendingStartup: TelemetryEvent? = null
+
+    private var contextPending = false
+    private fun persistContext() {
+        val dir = config.spoolDir ?: return
+        synchronized(lock) {
+            if (!policyStarted || contextPending || worker.isShutdown) return
+            contextPending = true
+            runCatching { worker.execute {
+                val snapshot = synchronized(lock) {
+                    contextPending = false
+                    CrashContext(currentSessionId(), config.resource.appVersion, config.resource.buildNumber,
+                        lease?.policyId, lease?.ratePPM, breadcrumbs.snapshot().takeLast(16))
+                }
+                runCatching { snapshot.save(dir) }
+            } }
+        }
+    }
+
+    internal fun importFault(event: TelemetryEvent, context: CrashContext?): Boolean {
+        if (context != null && diskSpool != null) {
+            // Preserve the original build, never assign the new user's UID or symbols.
+            val original = config.resource.copy(appVersion = context.version, buildNumber = context.build,
+                userHash = null, symbolId = null, gitSha = null)
+            return diskSpool.enqueueBatch(encodeBatchJson(wallClockMs(), original, listOf(event)), 1)
+        }
+        synchronized(lock) {
+            if (queue.size >= config.maxQueueSize.coerceIn(1, 200)) return false
+            queue.addLast(event)
+            return true
+        }
+    }
+
+    /** Keep slow dispatch serialization off the main Looper. */
+    fun dispatchDiagnostic(task: () -> Unit) {
+        runCatching { worker.execute { runCatching(task) } }
+    }
+
+    fun deliveryStats(): DeliveryStats = synchronized(lock) {
+        stats.copy(evictedBatches = diskSpool?.evictedBatches() ?: 0L)
+    }
+
+    private var uploadPending = false
+
+    // One timer per non-empty managed queue, no idle polling.
+    private fun scheduleUpload() {
+        if (!policyStarted || uploadPending || worker.isShutdown) return
+        uploadPending = true
+        runCatching {
+            worker.schedule({
+                val ready = synchronized(lock) {
+                    uploadPending = false
+                    queue.isNotEmpty() && !circuitTripped
+                }
+                if (ready) runCatching { flushBlocking() }
+            }, 15, TimeUnit.SECONDS)
+        }.onFailure { uploadPending = false }
+    }
+
+    /** Called once by the platform agent. The loader runs off the main thread. */
+    fun startPolicyRefresh(initial: PolicyLease?, load: (() -> PolicyLease)?) {
+        synchronized(lock) {
+            if (policyStarted) return
+            policyStarted = true
+            restoring = true
+        }
+        worker.execute {
+            try {
+                val file = config.spoolDir?.let(::QuotaFile)
+                val saved = file?.read().orEmpty()
+                synchronized(lock) {
+                    quota.restore(saved)
+                    quotaFile = file
+                    restoring = false
+                }
+                persistContext()
+                initial?.let(::applyLease)
+                if (load != null) refresh(load)
+            } catch (_: Throwable) {
+                synchronized(lock) { circuitTripped = true }
+            }
+        }
+    }
+
+    private fun refresh(load: () -> PolicyLease) {
+        val delay = try {
+            val next = load()
+            require(next.policyId.isNotBlank() && next.leaseTtlMs > 0 &&
+                next.ratePPM in 0L..1_000_000L && next.maxEvents24h in 0..100_000)
+            applyLease(next)
+            (next.leaseTtlMs.coerceAtMost(86_400_000L) * 4 / 5).coerceAtLeast(1_000L)
+        } catch (_: Throwable) {
+            synchronized(lock) { stats = stats.copy(refreshFailures = stats.refreshFailures + 1) }
+            30_000L
+        }
+        if (!worker.isShutdown) runCatching { worker.schedule({ refresh(load) }, delay, TimeUnit.MILLISECONDS) }
+    }
+
+    fun applyLease(nextLease: PolicyLease) {
+        synchronized(lock) {
+            lease = nextLease
+            quota.cap = nextLease.maxEvents24h
+            persistContext()
+            if (restoring) return
+            val deferred = pendingStartup ?: return
+            pendingStartup = null
+            if (wallClockMs() - deferred.occurredAtMs in 0L..60_000L) {
+                enqueueWithEventId("startup", deferred.payloadJson, deferred.scene,
+                    occurredAtMs = deferred.occurredAtMs, sessionId = deferred.sessionId)
+            } else stats = stats.copy(dropped = stats.dropped + 1)
+        }
+    }
+
+    /** One bounded startup slot, never uploaded until a live policy admits it. */
+    fun recordFirstStartup(payloadJson: String) = synchronized(lock) {
+        if (policyStarted && (restoring || lease == null)) {
+            if (pendingStartup != null || circuitTripped || worker.isShutdown) return@synchronized false
+            val event = TelemetryEvent(kind = "startup", occurredAtMs = wallClockMs(),
+                scene = "startup", payloadJson = payloadJson, sessionId = sessionManager.currentSessionId())
+            pendingStartup = event
+            runCatching {
+                worker.schedule({
+                    synchronized(lock) {
+                        if (pendingStartup === event) {
+                            pendingStartup = null
+                            stats = stats.copy(dropped = stats.dropped + 1)
+                        }
+                    }
+                }, 60, TimeUnit.SECONDS)
+            }.onFailure { pendingStartup = null }.isSuccess
+        } else enqueue("startup", payloadJson, "startup")
+    }
+
     fun isCollectorEnabled(collector: String): Boolean = synchronized(lock) {
         val active = lease ?: return false
-        active.enabledCollectors.contains(collector)
+        !circuitTripped && active.isActive(wallClockMs(), config.installSeed) && active.permits(collector)
     }
 
     fun setScene(scene: String) {
         synchronized(lock) { currentScene = scene }
         breadcrumbs.append(wallClockMs(), "navigation", CaliperDiagnosticRingLog.scrubPii("scene:$scene"))
+        persistContext()
     }
 
     @JvmOverloads
@@ -125,6 +262,17 @@ class CaliperClient @JvmOverloads constructor(
         timestampMs: Long = wallClockMs(),
     ) {
         breadcrumbs.append(timestampMs, category, CaliperDiagnosticRingLog.scrubPii(message))
+        persistContext()
+    }
+
+    /** Caller passes a stable UI identifier, never a label, typed value or URL. */
+    fun recordAction(gesture: String, control: String): Boolean {
+        if (!isCollectorEnabled("ui_action") || !isCollectorEnabled("span") ||
+            gesture !in setOf("tap", "submit", "scroll", "back", "swipe") ||
+            !Regex("[a-z][a-z_.-]{0,47}").matches(control)) return false
+        if (!startSpan("ui.$gesture.$control").end()) return false
+        addBreadcrumb("ui_action", "$gesture:$control")
+        return true
     }
 
     fun breadcrumbsSnapshot(): List<BreadcrumbRingBuffer.Crumb> = breadcrumbs.snapshot()
@@ -239,22 +387,48 @@ class CaliperClient @JvmOverloads constructor(
         occurredAtMs: Long = wallClockMs(),
         bypassSampling: Boolean = false,
         eventId: String? = null,
+        sessionId: String? = currentSessionId(),
     ): String? = synchronized(lock) {
         if (circuitTripped) return null
-        var activePolicyId: String? = null
-        var activeRatePPM: Long? = null
-
-        if (!bypassSampling) {
-            val active = lease ?: return null
-            if (!active.isActive(occurredAtMs, config.installSeed)) return null
-            if (!quota.tryConsume(occurredAtMs)) return null
-            activePolicyId = active.policyId
-            activeRatePPM = active.ratePPM
+        val active = lease
+        // Old occurrence timestamps cannot extend a managed lease or refill quota.
+        val now = if (policyStarted) wallClockMs() else occurredAtMs
+        if (active != null && !active.isCurrent(now) && (policyStarted || !bypassSampling)) {
+            stats = stats.copy(expiredLease = stats.expiredLease + 1)
         }
+        if (bypassSampling && policyStarted && active != null &&
+            (!active.isCurrent(now) || !active.permits(kind))) {
+            stats = stats.copy(denied = stats.denied + 1)
+            return null
+        }
+        if (!bypassSampling) {
+            if (restoring || active == null || !active.permits(kind) ||
+                !active.isActive(now, config.installSeed) || !quota.tryConsume(now)) {
+                stats = stats.copy(denied = stats.denied + 1)
+                return null
+            }
+            quotaFile?.let { file ->
+                if (!quotaWritePending) {
+                    quotaWritePending = true
+                    runCatching { worker.execute {
+                        val times = synchronized(lock) {
+                            quotaWritePending = false
+                            quota.snapshot()
+                        }
+                        runCatching { file.save(times) }.onFailure { synchronized(lock) { circuitTripped = true } }
+                    } }.onFailure { quotaWritePending = false; circuitTripped = true }
+                }
+            }
+        }
+        val activePolicyId = active?.policyId
+        val activeRatePPM = active?.ratePPM
 
         val resolvedEventId = eventId?.trim()?.takeIf { it.isNotEmpty() } ?: UUID.randomUUID().toString()
         val maxCap = config.maxQueueSize.coerceIn(1, 200)
-        while (queue.size >= maxCap) queue.removeFirst()
+        while (queue.size >= maxCap) {
+            queue.removeFirst()
+            stats = stats.copy(dropped = stats.dropped + 1)
+        }
         queue.addLast(
             TelemetryEvent(
                 eventId = resolvedEventId,
@@ -265,9 +439,10 @@ class CaliperClient @JvmOverloads constructor(
                 policyId = activePolicyId,
                 sampleRatePPM = activeRatePPM,
                 payloadJson = payloadJson,
-                sessionId = sessionManager.currentSessionId(),
+                sessionId = sessionId,
             )
         )
+        scheduleUpload()
         resolvedEventId
     }
 
@@ -342,7 +517,10 @@ class CaliperClient @JvmOverloads constructor(
                 return null
             }
             val maxCap = config.maxQueueSize.coerceIn(1, 200)
-            while (queue.size >= maxCap) queue.removeFirst()
+            while (queue.size >= maxCap) {
+                queue.removeFirst()
+                stats = stats.copy(dropped = stats.dropped + 1)
+            }
             queue.addLast(
                 TelemetryEvent(
                     eventId = artifactEventId,
@@ -351,7 +529,7 @@ class CaliperClient @JvmOverloads constructor(
                     scene = scene ?: currentScene,
                     windowId = null,
                     policyId = lease?.policyId,
-                    sampleRatePPM = null,
+                    sampleRatePPM = lease?.ratePPM,
                     payloadJson = metadataJson,
                     sessionId = sessionManager.currentSessionId(),
                 )
@@ -395,9 +573,8 @@ class CaliperClient @JvmOverloads constructor(
     fun flushBlocking(): Int {
         var sentCount = 0
         // 1. Drain any previously spooled offline batches first.
-        diskSpool?.drainEach { spooledJson ->
-            postGzipJson(spooledJson)
-            sentCount += 1
+        diskSpool?.drainBatches { spooledJson, expected ->
+            sentCount += postGzipJson(spooledJson, expected)
         }
 
         val batch: List<TelemetryEvent> = synchronized(lock) {
@@ -413,11 +590,12 @@ class CaliperClient @JvmOverloads constructor(
         if (batch.isNotEmpty()) {
             val bodyJson = encodeBatchJson(wallClockMs(), config.resource, batch)
             try {
-                postGzipJson(bodyJson)
+                sentCount += postGzipJson(bodyJson, batch.size)
                 synchronized(lock) { consecutiveFailures = 0 }
-                sentCount += batch.size
             } catch (t: Throwable) {
-                diskSpool?.enqueue(bodyJson)
+                if (diskSpool?.enqueueBatch(bodyJson, batch.size) != true) synchronized(lock) {
+                    stats = stats.copy(dropped = stats.dropped + batch.size)
+                }
                 recordFailure()
                 throw t
             }
@@ -494,7 +672,7 @@ class CaliperClient @JvmOverloads constructor(
         }
     }
 
-    private fun postGzipJson(bodyJson: String) {
+    private fun postGzipJson(bodyJson: String, expected: Int?): Int {
         val compressed = gzip(bodyJson.toByteArray(Charsets.UTF_8))
         val conn = (URI.create("${config.endpointUrl.trimEnd('/')}/v1/ingest").toURL().openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -511,6 +689,16 @@ class CaliperClient @JvmOverloads constructor(
             if (status !in 200..299) {
                 throw IllegalStateException("ingest HTTP $status")
             }
+            val receipt = IngestReceipt.read(conn.inputStream, expected)
+            if (receipt == null) {
+                synchronized(lock) { stats = stats.copy(invalidReceipts = stats.invalidReceipts + 1) }
+                throw IllegalStateException("invalid ingest receipt")
+            }
+            synchronized(lock) {
+                stats = stats.copy(accepted = stats.accepted + receipt.accepted,
+                    duplicates = stats.duplicates + receipt.duplicates, rejected = stats.rejected + receipt.rejected)
+            }
+            return receipt.accepted
         } finally {
             conn.disconnect()
         }

@@ -4,8 +4,8 @@ import { formatTime, formatValue } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
 import type { AlertIncident, AlertRule, AuditLogEntry, GlobalFilters, ReleaseRecord, SamplingPolicy, SourceHealthReport, SymbolRecord } from '../types.ts';
 
-const DEFAULT_COLLECTORS = ['startup', 'fluency', 'resources', 'network', 'stability', 'cpu_profile', 'heap_snapshot'] as const;
-const ALL_COLLECTORS = [...DEFAULT_COLLECTORS, 'diagnostic_artifact'] as const;
+const DEFAULT_COLLECTORS = ['startup', 'fluency', 'resources', 'network', 'crash', 'anr', 'abnormal_exit', 'screen_load'] as const;
+const ALL_COLLECTORS = [...DEFAULT_COLLECTORS, 'stability', 'span', 'ui_action', 'custom_scene', 'js_longtask_window', 'cpu_profile', 'heap_snapshot', 'diagnostic_artifact'] as const;
 
 interface Props {
   filters: GlobalFilters;
@@ -60,7 +60,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
           setPolicyPct(String(Number((polRes.rate_ppm / 10000).toFixed(2))));
           setPolicyMax24h(String(polRes.max_events_24h || 500));
           setPolicyTtlMin(String(Math.max(1, Math.round((polRes.lease_ttl_ms || 3600000) / 60000))));
-          setPolicyCollectors(polRes.enabled_collectors?.length ? polRes.enabled_collectors : [...DEFAULT_COLLECTORS]);
+          setPolicyCollectors(polRes.enabled_collectors ?? []);
         }
         setSymbols(symRes.symbols ?? []);
         setRules(ruleRes.rules ?? []);
@@ -276,7 +276,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
             <span className="kpi-label">{lang === 'zh' ? '启用探针模块：' : 'Collectors:'}</span>
             {ALL_COLLECTORS.map(col => {
               const checked = policyCollectors.includes(col);
-              const isOptIn = col === 'diagnostic_artifact';
+              const isOptIn = col === 'diagnostic_artifact' || col === 'ui_action';
               return (
                 <label
                   key={col}
@@ -286,7 +286,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
                   <span className="mono">{col}</span>
                   {isOptIn && (
                     <span className={`badge ${checked ? 'green' : 'amber'}`}>
-                      {t(lang, 'artifactOptInHint')}
+                      {col === 'ui_action' ? (lang === 'zh' ? '需同时启用 span 和业务埋点' : 'Requires span and app instrumentation') : t(lang, 'artifactOptInHint')}
                     </span>
                   )}
                 </label>

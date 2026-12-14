@@ -242,6 +242,9 @@ export interface NetworkReport {
 }
 
 export interface NetworkTransportSample {
+  failure_domain?: string;
+  longest_measured_stage?: string;
+  longest_measured_ms?: number;
   event_id: string;
   occurred_at_ms: number;
   app_id: string;
@@ -470,7 +473,14 @@ export interface ReleaseGateReport {
   candidate_version: string;
   verdict: 'pass' | 'block' | 'gated';
   exit_code: number;
-  health_score: number;
+  score_valid: boolean;
+  baseline_cohort: { installs: number };
+  candidate_cohort: { installs: number };
+  device_mix_distance_pct?: number;
+  new_fatal_issues?: number;
+  missing_required: string[];
+  required_metrics: string[];
+  health_score: number | null;
   score_formula: string;
   candidate_symbol_bound: boolean;
   binary_size?: BinarySizeComparison;
@@ -655,6 +665,9 @@ export interface HeapSnapshotRecord {
 }
 
 export interface HeapDominatorDiff {
+  candidate_retainer_path?: string[];
+  path_snapshot_id?: string;
+  comparable?: boolean;
   class_name: string;
   baseline_mib: number;
   candidate_mib: number;

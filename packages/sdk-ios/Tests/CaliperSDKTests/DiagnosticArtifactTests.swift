@@ -187,6 +187,7 @@ final class DiagnosticArtifactTests: XCTestCase {
         let offClient = CaliperIOSAgent.install(
             config: agentCfg,
             options: CaliperIOSAgentOptions(
+                automaticallyRefreshPolicy: false,
                 enableNativeCrash: false,
                 enableFOOMDetector: false,
                 enableWatchdog: false,
@@ -212,6 +213,7 @@ final class DiagnosticArtifactTests: XCTestCase {
         let onClient = CaliperIOSAgent.install(
             config: agentCfg,
             options: CaliperIOSAgentOptions(
+                automaticallyRefreshPolicy: false,
                 enableNativeCrash: false,
                 enableFOOMDetector: false,
                 enableWatchdog: false,
@@ -503,7 +505,7 @@ final class DiagnosticArtifactTests: XCTestCase {
 
         ArtifactMockURLProtocol.reset { req, _ in
             let p = req.url?.path ?? ""
-            if p.hasSuffix("/v1/ingest") { return (200, Data()) }
+            if p.hasSuffix("/v1/ingest") { return (202, Data(#"{"accepted":1,"duplicates":0,"rejected":0}"#.utf8)) }
             if p.contains(art200) { return (200, Data()) }
             return (404, Data())
         }
@@ -530,7 +532,7 @@ final class DiagnosticArtifactTests: XCTestCase {
         ))
         ArtifactMockURLProtocol.reset { req, _ in
             let p = req.url?.path ?? ""
-            if p.hasSuffix("/v1/ingest") { return (200, Data()) }
+            if p.hasSuffix("/v1/ingest") { return (202, Data(#"{"accepted":1,"duplicates":0,"rejected":0}"#.utf8)) }
             if p.contains(art400) { return (400, Data()) }
             return (200, Data())
         }
@@ -547,7 +549,7 @@ final class DiagnosticArtifactTests: XCTestCase {
         ))
         ArtifactMockURLProtocol.reset { req, _ in
             let p = req.url?.path ?? ""
-            if p.hasSuffix("/v1/ingest") { return (200, Data()) }
+            if p.hasSuffix("/v1/ingest") { return (202, Data(#"{"accepted":1,"duplicates":0,"rejected":0}"#.utf8)) }
             if p.contains(art503) { return (503, Data()) }
             return (200, Data())
         }

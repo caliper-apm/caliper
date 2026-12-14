@@ -28,6 +28,10 @@ public enum CaliperPIIScrubber {
         pattern: "(?i)(bearer\\s+)[A-Za-z0-9._-]+"
     )
 
+    private static let secretRegex = try? NSRegularExpression(
+        pattern: #"(?i)([?&]?[a-z_]*(?:password|token|session_id|api_key|secret|authorization|cookie)\s*[:=]\s*)[^&\s,;]+"#
+    )
+
     public static func scrub(_ text: String) -> String {
         guard !text.isEmpty else { return text }
         var out = text
@@ -44,6 +48,10 @@ public enum CaliperPIIScrubber {
                 range: NSRange(out.startIndex..., in: out),
                 withTemplate: "$1[REDACTED_TOKEN]"
             )
+        }
+        if let secretRegex {
+            out = secretRegex.stringByReplacingMatches(in: out,
+                range: NSRange(out.startIndex..., in: out), withTemplate: "$1[REDACTED]")
         }
         return out
     }
@@ -204,14 +212,15 @@ public enum CaliperSessionContext {
     public static func sanitizeSpanAttributes(_ raw: [String: String]) -> [String: String] {
         guard !raw.isEmpty else { return [:] }
         let validSortedKeys = raw.keys
-            .filter { isValidSpanAttributeKey($0) }
+            .filter { isValidSpanAttributeKey($0) && $0.range(of: #"(^|[_.])(authorization|cookie|password|passwd|secret|token|apikey|api_key|email|phone)([_.]|$)"#, options: .regularExpression) == nil }
             .sorted()
             .prefix(maxSpanAttributes)
         var out: [String: String] = [:]
         out.reserveCapacity(validSortedKeys.count)
         for key in validSortedKeys {
             if let val = raw[key] {
-                out[key] = truncateUTF8(val, maxBytes: maxSpanAttrValueBytes)
+                let safe = CaliperPIIScrubber.scrub(String(val.prefix { $0 != "?" && $0 != "#" }))
+                out[key] = truncateUTF8(safe, maxBytes: maxSpanAttrValueBytes)
             }
         }
         return out

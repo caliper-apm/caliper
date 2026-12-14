@@ -303,6 +303,7 @@ final class SessionContextContractTests: XCTestCase {
         let client = CaliperIOSAgent.install(
             config: cfg,
             options: CaliperIOSAgentOptions(
+                automaticallyRefreshPolicy: false,
                 enableNativeCrash: false,
                 enableFOOMDetector: false,
                 enableWatchdog: false,

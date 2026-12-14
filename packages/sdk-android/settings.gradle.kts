@@ -21,3 +21,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "caliper-sdk-android"
 include(":caliper-core")
+
+// Keep the core JVM build usable on hosts without the Android SDK.
+if (providers.gradleProperty("withAndroid").orNull == "true") {
+    include(":caliper-android")
+}

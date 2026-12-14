@@ -381,3 +381,17 @@ CREATE TABLE IF NOT EXISTS caliper_diagnostic_artifacts (
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, trigger_event_id, occurred_at_ms, event_id)
 TTL day_utc + INTERVAL 30 DAY;
+
+
+-- Installation coverage lives alongside the audited, short-lived timeline.
+-- Existing rows default to unknown so a pre-migration window cannot certify a release.
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS gate_scene LowCardinality(String) DEFAULT '';
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS gate_signal LowCardinality(String) DEFAULT '';
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS gate_n UInt64 DEFAULT 0;
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS policy_id LowCardinality(String) DEFAULT '';
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS sample_rate_ppm UInt32 DEFAULT 0;
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS contract_version UInt32 DEFAULT 0;
+ALTER TABLE caliper_startup_events ADD COLUMN IF NOT EXISTS scene LowCardinality(String) DEFAULT 'unknown';
+
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS device_model LowCardinality(String) DEFAULT '';
+ALTER TABLE caliper_session_timeline ADD COLUMN IF NOT EXISTS gate_fingerprint String DEFAULT '';

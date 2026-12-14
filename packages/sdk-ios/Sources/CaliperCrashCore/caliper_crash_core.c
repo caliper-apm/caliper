@@ -45,6 +45,7 @@ typedef struct {
 
 // Static pre-allocated storage so the crash path performs ZERO heap allocations.
 static char g_tombstone_dir[CALIPER_MAX_PATH];
+static char g_session[65];
 static char g_scene[CALIPER_MAX_SCENE] = "unknown";
 static unsigned char g_alt_stack_mem[CALIPER_ALT_STACK_SIZE];
 
@@ -464,6 +465,9 @@ static int write_tombstone(
     safe_write_str(fd, "timestamp_ms=");
     safe_write_dec(fd, ts_ms);
     safe_write_str(fd, "\n");
+    safe_write_str(fd, "session_id=");
+    safe_write_str(fd, g_session);
+    safe_write_str(fd, "\n");
     safe_write_str(fd, "scene=");
     safe_write_str(fd, g_scene);
     safe_write_str(fd, "\n");
@@ -678,6 +682,14 @@ int caliper_crash_install(const char *tombstone_dir, bool enable_mach_handler) {
         }
     }
     return 0;
+}
+
+void caliper_crash_set_session(const char *session) {
+    if (!session) return;
+    size_t n = 0;
+    while (n < sizeof(g_session) - 1 && session[n]) n++;
+    memcpy(g_session, session, n);
+    g_session[n] = '\0';
 }
 
 void caliper_crash_set_scene(const char *scene) {

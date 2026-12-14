@@ -1,5 +1,7 @@
 # iOS Native SDK Integration Guide (`packages/sdk-ios`)
 
+> Current working tree · [Collection and gate migration](release-safety.md). Installed agents refresh the collector policy automatically. Logical network outcomes and full display require explicit app signals. Historical device numbers apply only to the builds named in the report.
+
 `CaliperSDK` is a **pure Swift Package Manager (Swift 6 Sendable-clean)** native library with **zero React Native or third-party dependencies**.
 
 ---

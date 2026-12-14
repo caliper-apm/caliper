@@ -136,13 +136,16 @@ func BuildFlamegraph(ctx context.Context, rec storage.CPUProfileRecord, sym *sym
 
 // HeapDominatorDiff summarizes retained-memory growth per class between baseline and candidate builds.
 type HeapDominatorDiff struct {
-	ClassName          string  `json:"class_name"`
-	BaselineMiB        float64 `json:"baseline_mib"`
-	CandidateMiB       float64 `json:"candidate_mib"`
-	DeltaMiB           float64 `json:"delta_mib"`
-	BaselineInstances  int64   `json:"baseline_instances"`
-	CandidateInstances int64   `json:"candidate_instances"`
-	Suspect            bool    `json:"suspect"`
+	CandidateRetainerPath []string `json:"candidate_retainer_path,omitempty"`
+	PathSnapshotID        string   `json:"path_snapshot_id,omitempty"`
+	Comparable            bool     `json:"comparable"`
+	ClassName             string   `json:"class_name"`
+	BaselineMiB           float64  `json:"baseline_mib"`
+	CandidateMiB          float64  `json:"candidate_mib"`
+	DeltaMiB              float64  `json:"delta_mib"`
+	BaselineInstances     int64    `json:"baseline_instances"`
+	CandidateInstances    int64    `json:"candidate_instances"`
+	Suspect               bool     `json:"suspect"`
 }
 
 // HeapCompareReport compares trimmed heap snapshots across two releases to isolate OOM leak suspects.
@@ -176,17 +179,19 @@ func CompareHeapSnapshots(
 
 	diffs := make([]HeapDominatorDiff, 0, len(allClasses))
 	for cls := range allClasses {
-		b := baseClasses[cls]
-		c := candClasses[cls]
+		b, bOK := baseClasses[cls]
+		c, cOK := candClasses[cls]
 		delta := round2(c.mib - b.mib)
 		diffs = append(diffs, HeapDominatorDiff{
-			ClassName:          cls,
-			BaselineMiB:        round2(b.mib),
-			CandidateMiB:       round2(c.mib),
-			DeltaMiB:           delta,
-			BaselineInstances:  b.instances,
-			CandidateInstances: c.instances,
-			Suspect:            delta >= 16.0,
+			ClassName:             cls,
+			BaselineMiB:           round2(b.mib),
+			CandidateMiB:          round2(c.mib),
+			DeltaMiB:              delta,
+			BaselineInstances:     b.instances,
+			CandidateInstances:    c.instances,
+			Suspect:               bOK && cOK && delta >= 16.0,
+			Comparable:            bOK && cOK,
+			CandidateRetainerPath: c.path, PathSnapshotID: c.id,
 		})
 	}
 	sort.Slice(diffs, func(i, j int) bool {
@@ -208,6 +213,8 @@ func CompareHeapSnapshots(
 }
 
 type classRetention struct {
+	path      []string
+	id        string
 	mib       float64
 	instances int64
 }
@@ -218,8 +225,11 @@ func aggregateDominators(ctx context.Context, snaps []storage.HeapSnapshotRecord
 	}
 	var totalRetainedKiB float64
 	sums := map[string]struct {
-		kib float64
-		cnt int64
+		path    []string
+		id      string
+		pathKiB float64
+		kib     float64
+		cnt     int64
 	}{}
 	for _, s := range snaps {
 		totalRetainedKiB += s.TotalRetainedKiB
@@ -241,6 +251,11 @@ func aggregateDominators(ctx context.Context, snaps []storage.HeapSnapshotRecord
 				}
 			}
 			cur := sums[cls]
+			// Keep the actual path from the largest observed contributor. No
+			// synthetic chain or object values are inferred from the averages.
+			if len(d.RetainerPath) > 0 && (cur.path == nil || d.RetainedKiB > cur.pathKiB || (d.RetainedKiB == cur.pathKiB && s.SnapshotID < cur.id)) {
+				cur.path, cur.id, cur.pathKiB = append([]string(nil), d.RetainerPath...), s.SnapshotID, d.RetainedKiB
+			}
 			cur.kib += d.RetainedKiB
 			cur.cnt += d.InstanceCount
 			sums[cls] = cur
@@ -249,7 +264,7 @@ func aggregateDominators(ctx context.Context, snaps []storage.HeapSnapshotRecord
 	n := float64(len(snaps))
 	out := make(map[string]classRetention, len(sums))
 	for cls, v := range sums {
-		out[cls] = classRetention{
+		out[cls] = classRetention{path: v.path, id: v.id,
 			mib:       (v.kib / n) / 1024.0,
 			instances: int64(math.Round(float64(v.cnt) / n)),
 		}

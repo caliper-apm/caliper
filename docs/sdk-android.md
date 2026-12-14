@@ -1,5 +1,7 @@
 # Android Native SDK Integration Guide (`packages/sdk-android`)
 
+> Current working tree · [Collection and gate migration](release-safety.md). Installed agents refresh the collector policy automatically. Logical network outcomes and full display require explicit app signals. Historical device numbers apply only to the builds named in the report.
+
 `caliper-core` and `caliper-android` are **100% Pure Kotlin / Android SDK** with **zero React Native or heavy third-party dependencies**.
 
 ---
@@ -116,9 +118,15 @@ child?.end(SpanStatus.OK)
 root?.end(SpanStatus.OK)
 ```
 
+### Cost and fidelity of frame and message collection
+
+The frame listener counts every valid callback and uses the shared 19 duration buckets. On API 31 and later, a frame of at most 12 ms cannot exceed the strict 1.5× jank threshold with the 8 ms minimum budget. Only longer frames need to read `FrameMetrics.DEADLINE`. On older supported Android versions the budget remains 16.67 ms. Window boundaries, empty-window handling and stall attribution are unchanged.
+
+The Looper tracker retains up to 20 dispatch start lines by default. Each line is capped at 2,048 UTF-16 code units with its beginning and final 64 units preserved for unusually large callback descriptions. Keep sensitive data out of custom Handler and Runnable string representations. Normal dispatches reuse the platform string and primitive timing slots. Slow dispatches freeze the last eight entries for background decoding. Watchdog and SIGQUIT readers request the latest six and eight entries respectively. The default 700 ms slow-message threshold and optional thread CPU timing are independent of this optimization.
+
 > **Verification Status (`AGENTS.md` §4):**
 > - `caliper-core` (session manager, 200-item/32 KiB breadcrumb buffer & exact Go-JSON budgeting, `launch_type` classifier/tracker, `screen_load`, generic `span`, batch `session_id` encoding): **Implemented + Contract-Verified** (JVM unit tests + shared `session_context` golden vectors in `packages/sdk-core/fixtures/contract-vectors.json`).
-> - `caliper-android` lifecycle wiring (`CaliperAndroidAgent`, `CaliperLooperMonitor`, `CaliperNativeBridge`): authored cleanly over `caliper-core`, **not compiled locally** (AGP module excluded from standalone `settings.gradle.kts`).
+> - `caliper-android` lifecycle wiring (`CaliperAndroidAgent`, `CaliperLooperMonitor`, `CaliperNativeBridge`): compiled with `-PwithAndroid=true` and exercised in a minified ARM64 Release app on the Android 16 emulator. This preflight covers the Android client under a synthetic workload.
 > - **E2E-Verified** and **Benchmark-Verified** (physical-device Release OFF-vs-ON check for v1.12 collectors): **pending**.
 
 ---

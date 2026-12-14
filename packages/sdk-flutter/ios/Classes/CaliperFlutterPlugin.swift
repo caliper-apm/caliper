@@ -111,15 +111,7 @@ public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
             enableFluencyMonitor: !disableNativeFluency,
             autoInstrumentViewControllers: !disableNativeAutoScenes
         )
-        let client = CaliperIOSAgent.install(config: config, options: options)
-        client.applyLease(PolicyLease(
-            policyID: "pol-flutter-bootstrap",
-            ratePPM: 1_000_000,
-            issuedAtMS: Int64(Date().timeIntervalSince1970 * 1000),
-            leaseTTLMS: 3_600_000,
-            maxEvents24h: 2000,
-            enabledCollectors: ["startup", "fluency", "resources", "network", "stability", "screen_load", "span"]
-        ))
+        _ = CaliperIOSAgent.install(config: config, options: options)
     }
 
     private func handleEnqueueEvent(args: [String: Any]) {

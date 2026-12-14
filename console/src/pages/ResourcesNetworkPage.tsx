@@ -417,6 +417,12 @@ export function ResourcesNetworkPage({ filters, refreshTick, lang, onTraceUser }
                           <span className="mono"><strong>{s.method} {s.operation}</strong></span>
                           <span className="badge slate">v{s.app_version}</span>
                           {s.protocol && <span className="badge blue">{s.protocol}</span>}
+                          {s.failure_domain && <span className="badge red">{s.failure_domain}</span>}
+                          {s.longest_measured_stage && s.longest_measured_ms != null && (
+                            <span className="badge slate">
+                              {lang === 'zh' ? '已测最长阶段' : 'Longest measured stage'} · {s.longest_measured_stage} {s.longest_measured_ms.toFixed(1)} ms
+                            </span>
+                          )}
                           {s.network_type && <span className="badge slate">{s.network_type}</span>}
                           {s.trace_id && (
                             <button

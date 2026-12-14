@@ -5,6 +5,7 @@ import {
   BreadcrumbRing,
   defaultMonotonicNowMs,
   selectBreadcrumbsForAttach,
+  scrubDiagnosticText,
 } from './sessionContext.ts';
 import type { Breadcrumb } from './sessionContext.ts';
 import { ScreenLoadHandle, normalizeScreenName } from './screenLoad.ts';
@@ -65,7 +66,11 @@ export class CaliperReactNativeAdapter {
   setRouteScene(scene: string): void {
     const clean = scene.trim() || 'unknown';
     if (clean === this.scene) return;
-    // Discard in-progress JS window synchronously before switching scene boundary.
+    // Completed calls belong to the route where they completed. A new route
+    // starts an independent observation period with no unfinished calls.
+    if (this.apiSamples.length || this.longTaskCount || this.droppedEntries) {
+      try { this.flushWindow(); } catch { /* preserve host navigation */ }
+    }
     this.resetObservation();
     this.scene = clean;
     this.breadcrumbs.add({
@@ -73,7 +78,7 @@ export class CaliperReactNativeAdapter {
       category: 'navigation',
       message: `scene:${clean}`,
     });
-    this.bridge.setScene(clean);
+    try { this.bridge.setScene(clean); } catch { /* preserve host navigation */ }
   }
 
   /**
@@ -180,6 +185,10 @@ export class CaliperReactNativeAdapter {
   }
 
   recordApiCall(sample: ApiCallSample): void {
+    if (this.apiSamples.length >= 100_000) {
+      try { this.flushWindow(); } catch { /* bound the buffer even during bridge failure */ }
+      if (this.apiSamples.length >= 100_000) return;
+    }
     this.apiSamples.push(sample);
   }
 
@@ -204,9 +213,13 @@ export class CaliperReactNativeAdapter {
       windowEndMs: endMs,
     });
 
-    this.bridge.enqueueEvent('js_longtask_window', this.scene, windowId, JSON.stringify(longTask));
+    if (longTask.window_duration_ms > 0 && longTask.window_duration_ms <= 300_000) {
+      try { this.bridge.enqueueEvent('js_longtask_window', this.scene, windowId, JSON.stringify(longTask)); }
+      catch { /* independent from the logical-call denominator */ }
+    }
     if (network && network.call_count > 0) {
-      this.bridge.enqueueEvent('network_summary', this.scene, windowId, JSON.stringify(network));
+      try { this.bridge.enqueueEvent('network_summary', this.scene, windowId, JSON.stringify(network)); }
+      catch { /* never replay a partial window into a different scene */ }
     }
 
     this.windowStartMs = endMs;
@@ -226,10 +239,11 @@ export class CaliperReactNativeAdapter {
       .filter(Boolean)
       .map(line => ({ symbol: line, in_app: true }));
 
-    const fingerprint = `js-${error.name}-${(error.message || 'error').slice(0, 48).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const cleanMessage = scrubDiagnosticText(error.message || "error");
+    const fingerprint = `js-${error.name}-${cleanMessage.slice(0, 48).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     const payload: Record<string, unknown> = {
       fingerprint,
-      title: `${error.name}: ${error.message}`.slice(0, 256),
+      title: `${error.name}: ${cleanMessage}`.slice(0, 256),
       fatal,
       exception_type: error.name,
       thread_name: 'js',

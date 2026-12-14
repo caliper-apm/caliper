@@ -123,8 +123,8 @@ public struct FluencyWindowAccumulator: Sendable {
 /// Enforces rolling 24h (or arbitrary window) event cap per installation.
 public struct SlidingQuota: Sendable {
     public let windowMS: Int64
-    public let cap: Int
-    private var timestamps: [Int64] = []
+    public internal(set) var cap: Int
+    internal var timestamps: [Int64] = []
 
     public init(windowMS: Int64, cap: Int) {
         self.windowMS = windowMS
@@ -166,11 +166,12 @@ public struct PolicyLease: Equatable, Sendable {
         self.enabledCollectors = enabledCollectors
     }
 
+    func isCurrent(_ nowMS: Int64) -> Bool {
+        issuedAtMS >= 0 && nowMS >= issuedAtMS && nowMS - issuedAtMS < leaseTTLMS
+    }
+
     public func isActive(nowMS: Int64, installSeed: String) -> Bool {
-        guard leaseTTLMS > 0, nowMS >= issuedAtMS, nowMS - issuedAtMS < leaseTTLMS else {
-            return false
-        }
-        return CaliperContract.isAdmitted(installSeed: installSeed, policyID: policyID, ratePPM: ratePPM)
+        isCurrent(nowMS) && CaliperContract.isAdmitted(installSeed: installSeed, policyID: policyID, ratePPM: ratePPM)
     }
 }
 

@@ -459,7 +459,7 @@ class DiagnosticArtifactTest {
             requestOrder.add("POST ${ex.requestURI.path}")
             val raw = gunzip(ex.requestBody.readBytes()).toString(Charsets.UTF_8)
             ingestBatches.add(raw)
-            val resp = """{"accepted":true}""".toByteArray()
+            val resp = """{"accepted":3,"duplicates":0,"rejected":0}""".toByteArray()
             ex.sendResponseHeaders(202, resp.size.toLong())
             ex.responseBody.use { it.write(resp) }
         }
@@ -604,8 +604,9 @@ class DiagnosticArtifactTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/ingest") { ex ->
             ex.requestBody.readBytes()
-            ex.sendResponseHeaders(202, 0)
-            ex.responseBody.close()
+            val receipt = """{"accepted":1,"duplicates":0,"rejected":0}""".toByteArray()
+            ex.sendResponseHeaders(202, receipt.size.toLong())
+            ex.responseBody.use { it.write(receipt) }
         }
         server.createContext("/v1/diagnostics/artifacts/") { ex ->
             ex.requestBody.readBytes()
@@ -707,8 +708,9 @@ class DiagnosticArtifactTest {
         server.createContext("/v1/ingest") { ex ->
             requestOrder.add("ingest")
             ex.requestBody.readBytes()
-            ex.sendResponseHeaders(202, 0)
-            ex.responseBody.close()
+            val receipt = """{"accepted":1,"duplicates":0,"rejected":0}""".toByteArray()
+            ex.sendResponseHeaders(202, receipt.size.toLong())
+            ex.responseBody.use { it.write(receipt) }
         }
         server.createContext("/v1/diagnostics/artifacts/") { ex ->
             val id = ex.requestURI.path.removePrefix("/v1/diagnostics/artifacts/").removeSuffix("/upload")

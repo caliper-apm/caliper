@@ -8,6 +8,26 @@ public final class CaliperDiskQueue: @unchecked Sendable {
     private let maxTotalBytes: Int
     private let lock = NSLock()
     private var seq: UInt64 = 0
+    private var evictions = 0
+
+    var evictedBatches: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return evictions
+    }
+
+    // Only remove a batch once its receipt is validated.
+    func pendingFiles() -> [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return sortedFilesLocked()
+    }
+
+    func acknowledge(_ file: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        try? FileManager.default.removeItem(at: file)
+    }
 
     public init(directoryURL: URL, maxFiles: Int = 20, maxTotalBytes: Int = 2 * 1024 * 1024) {
         self.dirURL = directoryURL
@@ -75,7 +95,7 @@ public final class CaliperDiskQueue: @unchecked Sendable {
             let oldest = files.removeFirst()
             let sz = (try? oldest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             total -= sz
-            try? FileManager.default.removeItem(at: oldest)
+            if (try? FileManager.default.removeItem(at: oldest)) != nil { evictions += 1 }
         }
     }
 }
@@ -124,6 +144,18 @@ public final class CaliperMainThreadWatchdog: @unchecked Sendable {
     private let lock = NSLock()
     private var running = false
     private let onHang: (@Sendable (Int, [String]) -> Void)?
+    private let onRecovered: (@Sendable (Int) -> Void)?
+    // Only the acknowledgement writes this value. The semaphore publishes it
+    // to the monitor after the main queue has resumed, even during symbol capture.
+    private final class Pulse: @unchecked Sendable {
+        let semaphore = DispatchSemaphore(value: 0)
+        let startMS = CaliperMonotonicClock.nowMS()
+        private(set) var durationMS = 0
+        func acknowledge() {
+            durationMS = Int(CaliperMonotonicClock.nowMS() - startMS)
+            semaphore.signal()
+        }
+    }
     private let onHangFrames: (@Sendable (Int, [StackFrame]) -> Void)?
 
     public init(
@@ -134,17 +166,20 @@ public final class CaliperMainThreadWatchdog: @unchecked Sendable {
         self.thresholdMS = max(50, thresholdMS)
         self.pollIntervalMS = max(20, pollIntervalMS)
         self.onHang = onHang
+        self.onRecovered = nil
         self.onHangFrames = nil
     }
 
     public init(
         thresholdMS: Int = 2000,
         pollIntervalMS: Int = 250,
+        onRecovered: (@Sendable (Int) -> Void)? = nil,
         onHangFrames: @escaping @Sendable (Int, [StackFrame]) -> Void
     ) {
         self.thresholdMS = max(50, thresholdMS)
         self.pollIntervalMS = max(20, pollIntervalMS)
         self.onHang = nil
+        self.onRecovered = onRecovered
         self.onHangFrames = onHangFrames
     }
 
@@ -171,12 +206,11 @@ public final class CaliperMainThreadWatchdog: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             while self.isRunning() {
-                let sem = DispatchSemaphore(value: 0)
-                let start = Date()
-                pingTarget { sem.signal() }
-                let waitResult = sem.wait(timeout: .now() + .milliseconds(self.thresholdMS))
+                let pulse = Pulse()
+                pingTarget { pulse.acknowledge() }
+                let waitResult = pulse.semaphore.wait(timeout: .now() + .milliseconds(self.thresholdMS))
                 if waitResult == .timedOut && self.isRunning() {
-                    let durMS = Int(Date().timeIntervalSince(start) * 1000)
+                    let durMS = Int(CaliperMonotonicClock.nowMS() - pulse.startMS)
                     let frames = Self.captureMainThreadFrames(maxFrames: 32)
                     if let onHangFrames = self.onHangFrames {
                         onHangFrames(durMS, frames)
@@ -189,6 +223,13 @@ public final class CaliperMainThreadWatchdog: @unchecked Sendable {
                             return "\(mod) \(f.symbol)"
                         }
                         onHang(durMS, formatted)
+                    }
+                    // No second ping or duplicate incident until this one actually recovers.
+                    while self.isRunning() {
+                        if pulse.semaphore.wait(timeout: .now() + .milliseconds(100)) == .success {
+                            if self.isRunning() { self.onRecovered?(pulse.durationMS) }
+                            break
+                        }
                     }
                 }
                 Thread.sleep(forTimeInterval: Double(self.pollIntervalMS) / 1000.0)

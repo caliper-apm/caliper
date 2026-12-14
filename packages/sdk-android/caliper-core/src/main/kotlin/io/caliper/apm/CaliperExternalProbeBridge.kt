@@ -150,13 +150,15 @@ object CaliperExternalProbeBridge {
         traceReference: String? = null,
         scene: String? = null,
         occurredAtMs: Long = System.currentTimeMillis(),
+        lockOwnerFrames: List<ExternalStackFrame> = emptyList(),
+        mainThreadCpuMs: Long? = null,
     ): Boolean {
         val cleanSrc = sanitizeTag(source, "external")
         val safeDur = durationMs.coerceAtLeast(1L)
         val boundedFrames = frames.take(128)
         val top = boundedFrames.firstOrNull { it.inApp } ?: boundedFrames.firstOrNull()
         val fp = normalizeFingerprint(
-            "ext-$cleanSrc-lag-${top?.module ?: top?.symbol ?: "main"}-${top?.address ?: (safeDur / 500L * 500L)}",
+            "ext-$cleanSrc-lag-${lockOwnerFrames.firstOrNull()?.symbol?.let { sanitizeTag(it, "owner") + "-" }.orEmpty()}${top?.module ?: top?.symbol ?: "main"}-${top?.address ?: (safeDur / 500L * 500L)}",
             "ext-$cleanSrc-lag",
         )
         val safeTitle = normalizeTitle(
@@ -164,7 +166,7 @@ object CaliperExternalProbeBridge {
             "[$cleanSrc] Main-Thread Lag",
         )
         val framesJson = boundedFrames.joinToString(",") { encodeFrameJson(it) }
-        val extraCrumbs = if (!traceReference.isNullOrBlank()) {
+        val traceCrumbs = if (!traceReference.isNullOrBlank()) {
             listOf(
                 BreadcrumbRingBuffer.normalize(
                     occurredAtMs,
@@ -175,6 +177,13 @@ object CaliperExternalProbeBridge {
         } else {
             emptyList()
         }
+        val extraCrumbs = traceCrumbs.toMutableList()
+        if (mainThreadCpuMs != null && mainThreadCpuMs in 0..safeDur) {
+            extraCrumbs.add(BreadcrumbRingBuffer.normalize(occurredAtMs, "main_thread",
+                "wall_ms=$safeDur cpu_ms=$mainThreadCpuMs off_cpu_ms=${safeDur - mainThreadCpuMs}"))
+        }
+        val owner = lockOwnerFrames.take(8).map { CaliperDiagnosticRingLog.scrubPii(it.symbol) }
+        owner.forEach { extraCrumbs.add(BreadcrumbRingBuffer.normalize(occurredAtMs, "lock_owner", it)) }
         val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs)
         val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
         val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(safeTitle)}","fatal":false,"exception_type":"ExternalLag_$cleanSrc","thread_name":"main","frames":[$framesJson]$crumbsPart}"""

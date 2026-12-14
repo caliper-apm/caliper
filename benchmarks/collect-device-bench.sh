@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
-# Turnkey physical-device Release overhead collector for Caliper APM.
-# Detects connected Android (adb) and/or iOS (xcrun devicectl) physical hardware,
-# guides or triggers OFF-vs-ON Macrobenchmark / XCTMetric runs, and prints
-# ready-to-paste Markdown rows for benchmarks/REPORT.md.
+# Physical device preflight. This script neither launches an app nor produces measurements.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODE="${1:-auto}" # auto | android | ios | check
 
 echo "================================================================"
-echo "  Caliper APM Physical Device Benchmark Collector (OFF vs ON)"
+echo "  Caliper APM Physical Device Preflight (OFF vs ON)"
 echo "================================================================"
 
 detect_android() {
@@ -23,17 +20,27 @@ detect_android() {
     echo "[android] No physical Android device attached via USB/adb."
     return 1
   fi
-  local serial model sdk abi
-  serial="$(echo "$devs" | head -n 1)"
+  local serial model sdk abi candidate virtual
+  serial=""
+  while IFS= read -r candidate; do
+    [[ "$candidate" == emulator-* ]] && continue
+    virtual="$(adb -s "$candidate" shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r')" || continue
+    [[ "$virtual" == "1" ]] && continue
+    virtual="$(adb -s "$candidate" shell getprop ro.boot.qemu 2>/dev/null | tr -d '\r')" || continue
+    [[ "$virtual" == "1" ]] && continue
+    serial="$candidate"
+    break
+  done <<< "$devs"
+  if [[ -z "$serial" ]]; then
+    echo "[android] No eligible physical device. Skipping emulator targets."
+    return 1
+  fi
   model="$(adb -s "$serial" shell getprop ro.product.model | tr -d '\r')"
   sdk="$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
   abi="$(adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')"
   echo "[android] Detected device: model=\"$model\" api=$sdk abi=$abi serial=$serial"
-  echo "[android] Benchmark harness: $ROOT_DIR/benchmarks/android-macrobenchmark/CaliperOverheadBenchmark.kt"
-  echo "[android] Run in Release mode (AOT compiled) with:"
-  echo "  ./gradlew :macrobenchmark:connectedBenchmarkAndroidTest \\"
-  echo "    -Pandroid.testInstrumentationRunnerArguments.class=io.caliper.apm.benchmark.CaliperOverheadBenchmark"
-  echo "[android] Then paste median startup / frame P90 / PSS deltas into benchmarks/REPORT.md."
+  echo "[android] Create an interleaved measurement plan with:"
+  echo "  python3 $ROOT_DIR/benchmarks/verify-device-runs.py --plan android --matrix > android-runs.json"
   return 0
 }
 
@@ -52,10 +59,8 @@ detect_ios() {
   fi
   echo "[ios] Detected physical iOS hardware:"
   echo "$dev_list"
-  echo "[ios] Benchmark harness: $ROOT_DIR/benchmarks/ios-xctest/CaliperOverheadMetricsTests.swift"
-  echo "[ios] Run in Release scheme with:"
-  echo "  xcodebuild test -scheme AtlasDemoBenchmark -configuration Release \\"
-  echo "    -destination 'platform=iOS,id=<UDID>' -only-testing:AtlasDemoBenchmarkTests/CaliperOverheadMetricsTests"
+  echo "[ios] Create an interleaved measurement plan with:"
+  echo "  python3 $ROOT_DIR/benchmarks/verify-device-runs.py --plan ios --matrix > ios-runs.json"
   return 0
 }
 

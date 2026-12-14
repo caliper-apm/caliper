@@ -1,5 +1,7 @@
 # Flutter First-Class Adapter Guide (`packages/sdk-flutter`)
 
+> Current working tree · [Collection and gate migration](release-safety.md). Installed agents refresh the collector policy automatically. Logical network outcomes and full display require explicit app signals. Historical device numbers apply only to the builds named in the report.
+
 Caliper APM treats Flutter as a **first-class optional adapter plugin (`caliper_flutter`)** layered directly onto the Native Android (`sdk-android`) and iOS (`sdk-ios`) SDKs — preserving **zero Flutter dependencies** inside the Native SDKs while sharing one unified offline spool, sampling lease, breadcrumb ring, crash core, and session timeline.
 
 ---

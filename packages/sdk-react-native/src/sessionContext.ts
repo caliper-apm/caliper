@@ -137,6 +137,12 @@ export function normalizeBreadcrumbCategory(category: unknown): string {
 }
 
 /** `message`: <= 256 UTF-8 bytes. */
+export function scrubDiagnosticText(value: string): string {
+  return value.replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, '[redacted]')
+    .replace(/\bbearer\s+\S+/gi, '[redacted]')
+    .replace(/\b(token|secret|password|cookie|api_key|authorization)\s*[:=]\s*\S+/gi, '[redacted]');
+}
+
 export function normalizeBreadcrumbMessage(message: unknown): string {
   const raw = typeof message === 'string' ? message : message == null ? '' : String(message);
   return truncateUtf8(raw, BREADCRUMB_MESSAGE_MAX_BYTES);
@@ -148,7 +154,7 @@ export function normalizeBreadcrumb(input: { timestamp_ms: number; category: unk
   return {
     timestamp_ms: ts > 0 ? ts : Date.now(),
     category: normalizeBreadcrumbCategory(input.category),
-    message: normalizeBreadcrumbMessage(input.message),
+    message: scrubDiagnosticText(normalizeBreadcrumbMessage(input.message)),
   };
 }
 
@@ -268,14 +274,14 @@ export function sanitizeSpanAttributes(input: Record<string, unknown> | null | u
   const out: Record<string, string> = {};
   if (!input || typeof input !== 'object') return out;
   const keys = Object.keys(input)
-    .filter(k => SPAN_ATTR_KEY_PATTERN.test(k))
+    .filter(k => SPAN_ATTR_KEY_PATTERN.test(k) && !/(^|[_.])(authorization|cookie|password|passwd|secret|token|apikey|api_key|email|phone)([_.]|$)/.test(k))
     .sort(); // keys are ASCII after filtering, so UTF-16 order == Go byte order
   let kept = 0;
   for (const k of keys) {
     if (kept >= SPAN_MAX_ATTRIBUTES) break;
     const v = attrValueToString(input[k]);
     if (v === null) continue;
-    out[k] = truncateUtf8(v, SPAN_ATTR_VALUE_MAX_BYTES);
+    out[k] = truncateUtf8(scrubDiagnosticText(v.split(/[?#]/, 1)[0]), SPAN_ATTR_VALUE_MAX_BYTES);
     kept += 1;
   }
   return out;

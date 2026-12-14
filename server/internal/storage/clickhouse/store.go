@@ -156,6 +156,11 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				breadcrumbsJSON = string(raw)
 			}
 		}
+		gateScene, signal, n := storage.GateSignal(ev, parsed)
+		var fatalFingerprint string
+		if signal == "fatal" {
+			fatalFingerprint = parsed.(protocol.StabilityPayload).Fingerprint
+		}
 		tableRows["caliper_session_timeline"] = append(tableRows["caliper_session_timeline"], map[string]any{
 			"event_id":         ev.EventID,
 			"ingested_at_ms":   nowMS,
@@ -174,6 +179,12 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 			"scene":            scene,
 			"summary":          storage.SummarizeEvent(ev.Kind, parsed),
 			"breadcrumbs_json": breadcrumbsJSON,
+			"gate_scene":       gateScene,
+			"gate_signal":      signal,
+			"gate_n":           n,
+			"device_model":     batch.Resource.DeviceModel,
+			"gate_fingerprint": fatalFingerprint,
+			"policy_id":        ev.PolicyID, "contract_version": ev.ContractVersion, "sample_rate_ppm": ev.SampleRatePPM,
 		})
 
 		switch p := parsed.(type) {
@@ -222,6 +233,7 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"os_version":             batch.Resource.OSVersion,
 				"policy_id":              ev.PolicyID,
 				"contract_version":       ev.ContractVersion,
+				"scene":                  scene,
 				"launch_type":            lt,
 				"result":                 p.Result,
 				"staged":                 staged,
@@ -694,7 +706,7 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 }
 
 func (s *Store) QueryStartup(ctx context.Context, f storage.QueryFilter) (storage.StartupAggregate, error) {
-	where := buildWhereClause(f, false, false)
+	where := buildWhereClause(f, true, false)
 	q := fmt.Sprintf(`
 SELECT
     countIf((launch_type = 'cold' OR launch_type = '') AND result = 'success') AS success_count,
@@ -722,7 +734,7 @@ SELECT
     groupUniqArray(policy_id) AS policy_ids
 FROM %s.caliper_startup_events FINAL
 WHERE %s
-FORMAT JSON`, s.database, where)
+SETTINGS prefer_column_name_to_alias=1 FORMAT JSON`, s.database, where)
 
 	var resp chJSONResp[struct {
 		SuccessCount         flexInt64            `json:"success_count"`

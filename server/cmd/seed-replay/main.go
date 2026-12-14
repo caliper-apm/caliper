@@ -27,8 +27,8 @@ type releaseProfile struct {
 	version            string
 	build              string
 	gitSHA             string
-	binarySizeBytes    int64  // realistic release artifact size (Zero-Lie same-kind comparison)
-	binaryArtifactKind string // apk | ipa
+	binarySizeBytes    int64   // realistic release artifact size (Zero-Lie same-kind comparison)
+	binaryArtifactKind string  // apk | ipa
 	startupMedMS       float64 // log-normal median cold start duration
 	jankRate           float64 // baseline frame jank ratio
 	cpuBasePct         float64 // mean process CPU %
@@ -813,7 +813,12 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 	}
 }
 
-func postGzip(client *http.Client, url, apiKey string, body any) error {
+func postGzip(client *http.Client, url, apiKey string, body protocol.BatchEnvelope) error {
+	// Replay emits all synthetic events, including diagnostic records.
+	for i := range body.Events {
+		body.Events[i].PolicyID = "demo-full"
+		body.Events[i].SampleRatePPM = 1_000_000
+	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -1233,48 +1238,48 @@ func buildRichFaultSessionBatches(platform string, prof releaseProfile, tier dev
 	})
 
 	return []protocol.BatchEnvelope{
-		{
-			SchemaVersion: 1,
-			Resource:      makeRes("111122223333444"+platCode, tier.demoUser, "native"),
-			Events: []protocol.Event{
-				{EventID: fmt.Sprintf("story-s1-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t1, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Startup},
-				{EventID: fmt.Sprintf("story-s1-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t1 + 1100, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Screen},
-				{EventID: fmt.Sprintf("story-s1-sp1-%s", platform), Kind: protocol.KindSpan, OccurredAtMS: t1 + 1940, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1RootSpan},
-				{EventID: fmt.Sprintf("story-s1-sp2-%s", platform), Kind: protocol.KindSpan, OccurredAtMS: t1 + 1920, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1ChildSpan},
-				{EventID: fmt.Sprintf("story-s1-net-%s", platform), Kind: protocol.KindNetworkStage, OccurredAtMS: t1 + 2100, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Net},
-				{EventID: fmt.Sprintf("story-s1-res-%s", platform), Kind: protocol.KindResourceWindow, OccurredAtMS: t1 + 7800, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Res},
-				{EventID: crashEvtID, Kind: protocol.KindCrash, OccurredAtMS: t1 + 8100, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Crash},
-				{EventID: shot1EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t1 + 8250, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Shot},
-				{EventID: lay1EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t1 + 8280, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Layout},
+			{
+				SchemaVersion: 1,
+				Resource:      makeRes("111122223333444"+platCode, tier.demoUser, "native"),
+				Events: []protocol.Event{
+					{EventID: fmt.Sprintf("story-s1-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t1, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Startup},
+					{EventID: fmt.Sprintf("story-s1-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t1 + 1100, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Screen},
+					{EventID: fmt.Sprintf("story-s1-sp1-%s", platform), Kind: protocol.KindSpan, OccurredAtMS: t1 + 1940, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1RootSpan},
+					{EventID: fmt.Sprintf("story-s1-sp2-%s", platform), Kind: protocol.KindSpan, OccurredAtMS: t1 + 1920, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1ChildSpan},
+					{EventID: fmt.Sprintf("story-s1-net-%s", platform), Kind: protocol.KindNetworkStage, OccurredAtMS: t1 + 2100, ContractVersion: 1, SessionID: s1, Scene: "home_feed", PolicyID: "default_v1", Payload: s1Net},
+					{EventID: fmt.Sprintf("story-s1-res-%s", platform), Kind: protocol.KindResourceWindow, OccurredAtMS: t1 + 7800, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Res},
+					{EventID: crashEvtID, Kind: protocol.KindCrash, OccurredAtMS: t1 + 8100, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Crash},
+					{EventID: shot1EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t1 + 8250, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Shot},
+					{EventID: lay1EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t1 + 8280, ContractVersion: 1, SessionID: s1, Scene: "media_gallery", PolicyID: "default_v1", Payload: s1Layout},
+				},
 			},
-		},
-		{
-			SchemaVersion: 1,
-			Resource:      makeRes("222233334444555"+platCode, tier.demoUser, "react-native"),
-			Events: []protocol.Event{
-				{EventID: fmt.Sprintf("story-s2-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t2, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Startup},
-				{EventID: fmt.Sprintf("story-s2-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t2 + 1500, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Screen},
-				{EventID: fmt.Sprintf("story-s2-fl-%s", platform), Kind: protocol.KindFluencyWindow, OccurredAtMS: t2 + 5200, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Fluency},
-				{EventID: fmt.Sprintf("story-s2-js-%s", platform), Kind: protocol.KindJSLongTask, OccurredAtMS: t2 + 5600, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2LongTask},
-				{EventID: anrEvtID, Kind: protocol.KindANR, OccurredAtMS: t2 + 9900, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2ANR},
-				{EventID: lay2EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t2 + 10050, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Layout},
+			{
+				SchemaVersion: 1,
+				Resource:      makeRes("222233334444555"+platCode, tier.demoUser, "react-native"),
+				Events: []protocol.Event{
+					{EventID: fmt.Sprintf("story-s2-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t2, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Startup},
+					{EventID: fmt.Sprintf("story-s2-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t2 + 1500, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Screen},
+					{EventID: fmt.Sprintf("story-s2-fl-%s", platform), Kind: protocol.KindFluencyWindow, OccurredAtMS: t2 + 5200, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Fluency},
+					{EventID: fmt.Sprintf("story-s2-js-%s", platform), Kind: protocol.KindJSLongTask, OccurredAtMS: t2 + 5600, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2LongTask},
+					{EventID: anrEvtID, Kind: protocol.KindANR, OccurredAtMS: t2 + 9900, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2ANR},
+					{EventID: lay2EvtID, Kind: protocol.KindDiagnosticArtifact, OccurredAtMS: t2 + 10050, ContractVersion: 1, SessionID: s2, Scene: "streaming_reader", PolicyID: "default_v1", Payload: s2Layout},
+				},
 			},
-		},
-		{
-			SchemaVersion: 1,
-			Resource:      makeRes("333344445555666"+platCode, tier.demoUser, "native"),
-			Events: []protocol.Event{
-				{EventID: fmt.Sprintf("story-s3-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t3, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Startup},
-				{EventID: fmt.Sprintf("story-s3-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t3 + 1200, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Screen},
-				{EventID: fmt.Sprintf("story-s3-res-%s", platform), Kind: protocol.KindResourceWindow, OccurredAtMS: t3 + 6800, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Res},
-				{EventID: fmt.Sprintf("story-exit-%s-0003", platform), Kind: protocol.KindAbnormalExit, OccurredAtMS: t3 + 10200, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Exit},
+			{
+				SchemaVersion: 1,
+				Resource:      makeRes("333344445555666"+platCode, tier.demoUser, "native"),
+				Events: []protocol.Event{
+					{EventID: fmt.Sprintf("story-s3-start-%s", platform), Kind: protocol.KindStartup, OccurredAtMS: t3, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Startup},
+					{EventID: fmt.Sprintf("story-s3-scr-%s", platform), Kind: protocol.KindScreenLoad, OccurredAtMS: t3 + 1200, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Screen},
+					{EventID: fmt.Sprintf("story-s3-res-%s", platform), Kind: protocol.KindResourceWindow, OccurredAtMS: t3 + 6800, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Res},
+					{EventID: fmt.Sprintf("story-exit-%s-0003", platform), Kind: protocol.KindAbnormalExit, OccurredAtMS: t3 + 10200, ContractVersion: 1, SessionID: s3, Scene: "media_gallery", PolicyID: "default_v1", Payload: s3Exit},
+				},
 			},
-		},
-	}, []artifactUploadSpec{
-		{eventID: shot1EvtID, contentType: "image/png", body: shotPNG},
-		{eventID: lay1EvtID, contentType: "application/json", body: layout1JSON},
-		{eventID: lay2EvtID, contentType: "application/json", body: layout2JSON},
-	}
+		}, []artifactUploadSpec{
+			{eventID: shot1EvtID, contentType: "image/png", body: shotPNG},
+			{eventID: lay1EvtID, contentType: "application/json", body: layout1JSON},
+			{eventID: lay2EvtID, contentType: "application/json", body: layout2JSON},
+		}
 }
 
 func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releaseProfile, tier deviceTier, baseTS int64) protocol.BatchEnvelope {
@@ -1302,7 +1307,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 				raw, _ := json.Marshal(protocol.ScreenLoadPayload{ScreenName: sc.name, Result: "aborted"})
 				events = append(events, protocol.Event{
 					EventID: fmt.Sprintf("sl-%s-%s-%d-%02d", platform, prof.version, sIdx, i),
-					Kind: protocol.KindScreenLoad, OccurredAtMS: ts, ContractVersion: 1,
+					Kind:    protocol.KindScreenLoad, OccurredAtMS: ts, ContractVersion: 1,
 					Scene: sc.name, PolicyID: "default_v1", Payload: raw,
 				})
 				continue
@@ -1318,7 +1323,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 			})
 			events = append(events, protocol.Event{
 				EventID: fmt.Sprintf("sl-%s-%s-%d-%02d", platform, prof.version, sIdx, i),
-				Kind: protocol.KindScreenLoad, OccurredAtMS: ts, ContractVersion: 1,
+				Kind:    protocol.KindScreenLoad, OccurredAtMS: ts, ContractVersion: 1,
 				Scene: sc.name, PolicyID: "default_v1", Payload: raw,
 			})
 		}
@@ -1381,7 +1386,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 		})
 		events = append(events, protocol.Event{
 			EventID: fmt.Sprintf("warm-%s-%s-%02d", platform, prof.version, i),
-			Kind: protocol.KindStartup, OccurredAtMS: baseTS + int64(50_000+i*1_200),
+			Kind:    protocol.KindStartup, OccurredAtMS: baseTS + int64(50_000+i*1_200),
 			ContractVersion: 1, Scene: "startup", PolicyID: "default_v1", Payload: wPayload,
 		})
 	}
@@ -1397,7 +1402,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 		})
 		events = append(events, protocol.Event{
 			EventID: fmt.Sprintf("hot-%s-%s-%02d", platform, prof.version, i),
-			Kind: protocol.KindStartup, OccurredAtMS: baseTS + int64(80_000+i*1_000),
+			Kind:    protocol.KindStartup, OccurredAtMS: baseTS + int64(80_000+i*1_000),
 			ContractVersion: 1, Scene: "startup", PolicyID: "default_v1", Payload: hPayload,
 		})
 	}
@@ -1426,7 +1431,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 			})
 			events = append(events, protocol.Event{
 				EventID: fmt.Sprintf("sp-%s-%s-r%02d-%d-root", platform, prof.version, rep, tIdx),
-				Kind: protocol.KindSpan, OccurredAtMS: startMS + int64(rootDur), ContractVersion: 1,
+				Kind:    protocol.KindSpan, OccurredAtMS: startMS + int64(rootDur), ContractVersion: 1,
 				Scene: tpl.scene, PolicyID: "default_v1", Payload: rootPayload,
 			})
 			for cIdx, ch := range tpl.child {
@@ -1446,7 +1451,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 				})
 				events = append(events, protocol.Event{
 					EventID: fmt.Sprintf("sp-%s-%s-r%02d-%d-c%d", platform, prof.version, rep, tIdx, cIdx),
-					Kind: protocol.KindSpan, OccurredAtMS: startMS + ch.offMS + int64(chDur), ContractVersion: 1,
+					Kind:    protocol.KindSpan, OccurredAtMS: startMS + ch.offMS + int64(chDur), ContractVersion: 1,
 					Scene: tpl.scene, PolicyID: "default_v1", Payload: chPayload,
 				})
 			}
@@ -1459,7 +1464,7 @@ func buildScreenLoadAndSpanBatch(rng *rand.Rand, platform string, prof releasePr
 			AppID: "dev.caliper.demo", Platform: platform, Env: "prod",
 			AppVersion: prof.version, BuildNumber: prof.build, GitSHA: prof.gitSHA,
 			SymbolID: fmt.Sprintf("sym-%s-%s-%s", platform, prof.version, prof.build),
-			Adapter: "native", SDKName: "caliper-" + platform, SDKVersion: "1.12.0",
+			Adapter:  "native", SDKName: "caliper-" + platform, SDKVersion: "1.12.0",
 			InstallHash: fmt.Sprintf("%016x", rng.Uint64()),
 			DeviceModel: tier.model, OSVersion: tier.osVersion,
 		},

@@ -63,6 +63,7 @@ function generateDistinctSpanId(parentSpanId: string | undefined, fillBytes?: (b
     if (!parentSpanId || id !== parentSpanId) return id;
   }
   // Guaranteed distinct non-zero 16-hex fallback even under a constant mocked RNG.
+  if (!parentSpanId) return '0000000000000001';
   const last = parentSpanId.endsWith('1') ? '2' : '1';
   return `${parentSpanId.slice(0, 15)}${last}`;
 }

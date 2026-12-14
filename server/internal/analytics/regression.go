@@ -378,6 +378,10 @@ func (e *Engine) ScanRegressions(ctx context.Context, req CompareRequest) (Regre
 		return RegressionScanReport{}, err
 	}
 
+	return e.scan(ctx, req, globalCmp)
+}
+
+func (e *Engine) scan(ctx context.Context, req CompareRequest, globalCmp CompareReport) (RegressionScanReport, error) {
 	minSamples := req.MinSamples
 	if minSamples <= 0 {
 		minSamples = contract.DefaultComparisonMinSamples
@@ -399,11 +403,11 @@ func (e *Engine) ScanRegressions(ctx context.Context, req CompareRequest) (Regre
 	}
 
 	baseFilter := storage.QueryFilter{
-		AppID:       req.AppID,
-		Platform:    req.Platform,
-		Env:         env,
-		AppVersion:  req.BaselineVersion,
-		Algorithm:   req.Algorithm,
+		AppID:      req.AppID,
+		Platform:   req.Platform,
+		Env:        env,
+		AppVersion: req.BaselineVersion,
+		Algorithm:  req.Algorithm, Scene: req.Scene, Adapter: req.Adapter,
 		StartDayUTC: req.StartDayUTC,
 		EndDayUTC:   req.EndDayUTC,
 	}
@@ -447,6 +451,7 @@ func (e *Engine) ScanRegressions(ctx context.Context, req CompareRequest) (Regre
 			&cRate, crow.ValidWindows, "",
 			minSamples, 0.5,
 		)
+		cmp = checkEvidence(cmp, globalCmp.baseCohorts.Scenes[crow.Scene], globalCmp.candCohorts.Scenes[crow.Scene], minSamples, req.forGate)
 		if cmp.Status != "gated" {
 			cmp = enrichWithClusteredFluencyStats(
 				cmp,
@@ -478,7 +483,7 @@ func (e *Engine) ScanRegressions(ctx context.Context, req CompareRequest) (Regre
 	}
 	for _, crow := range candRes {
 		brow, ok := baseResMap[crow.Scene]
-		if !ok {
+		if !ok || brow.MemoryKind != crow.MemoryKind {
 			continue
 		}
 		bMem := contract.QuantileMemoryMiBSketch(brow.MemoryPeakSketchMiB, brow.MemoryPeakHistMiB, 0.90, minSamples)
@@ -489,6 +494,7 @@ func (e *Engine) ScanRegressions(ctx context.Context, req CompareRequest) (Regre
 			cMem.Value, cMem.SampleSize, cMem.MissingReason,
 			minSamples, 16.0,
 		)
+		cmp = checkEvidence(cmp, globalCmp.baseCohorts.Scenes[crow.Scene], globalCmp.candCohorts.Scenes[crow.Scene], minSamples, req.forGate)
 		if cmp.Status != "gated" {
 			cmp = enrichWithSketchOrHistogramStats(cmp, brow.MemoryPeakSketchMiB, crow.MemoryPeakSketchMiB, brow.MemoryPeakHistMiB, crow.MemoryPeakHistMiB, bMem, cMem, DefaultSignificanceAlpha)
 			sceneCandidates = append(sceneCandidates, sceneCandidate{

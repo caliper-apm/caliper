@@ -29,6 +29,10 @@ jobs:
           go build -o bin/caliper-gate ./cmd/caliper-gate
           go build -o bin/caliper-mcp ./cmd/caliper-mcp
           go build -o bin/seed-replay ./cmd/seed-replay
+      - name: Test the physical measurement evaluator using synthetic fixtures
+        run: python3 benchmarks/test_device_runs.py
+      - name: Verify release decisions through ingestion and CLI
+        run: python3 scripts/verify-release-gate.py > "$RUNNER_TEMP/release-gate.json"
       - name: Test and build cli-symbols
         working-directory: packages/cli-symbols
         run: |
@@ -86,6 +90,8 @@ jobs:
           npm test
           npx tsc --noEmit
           npm run build
+      - name: Typecheck a clean consumer of the RN tarball
+        run: bash scripts/check-rn-consumer.sh
 
   sdk-ios-swift:
     # Use macos-15-intel to avoid GitHub-hosted macOS arm64 pool queue starvation while still
@@ -96,6 +102,8 @@ jobs:
       - name: Run Swift Package golden contract tests
         working-directory: packages/sdk-ios
         run: swift test
+      - name: Build a standalone SwiftPM consumer
+        run: bash scripts/check-swift-consumer.sh
 
   sdk-android-kotlin:
     runs-on: ubuntu-latest
@@ -111,6 +119,10 @@ jobs:
       - name: Run Kotlin core golden contract tests
         working-directory: packages/sdk-android
         run: gradle test
+      - name: Build release AAR and a minified host with native crash reporting
+        run: |
+          sdkmanager 'platforms;android-35' 'cmake;3.22.1' 'ndk;24.0.8215888'
+          bash scripts/check-android-consumer.sh -PcaliperNdkVersion=24.0.8215888
 
   ci-build-plugins:
     runs-on: ubuntu-latest

@@ -72,13 +72,16 @@ func TestCompareHeapSnapshotsFlagsLeakSuspects(t *testing.T) {
 	cand := []storage.HeapSnapshotRecord{{
 		Platform: "android", AppVersion: "1.1.0", TotalRetainedKiB: 360 * 1024,
 		Dominators: []protocol.HeapDominator{
-			{ClassName: "BitmapImageCache", InstanceCount: 980, RetainedKiB: 220 * 1024},
+			{ClassName: "BitmapImageCache", InstanceCount: 980, RetainedKiB: 220 * 1024, RetainerPath: []string{"Root", "Cache"}},
 		},
 	}}
 
 	diff := CompareHeapSnapshots(context.Background(), "android", "1.0.0", "1.1.0", base, cand, nil)
 	if diff.DeltaRetainedMiB != 200.0 || len(diff.DominatorDiffs) != 1 {
 		t.Fatalf("unexpected heap diff: %+v", diff)
+	}
+	if len(diff.DominatorDiffs[0].CandidateRetainerPath) != 2 {
+		t.Fatal("missing observed retainer path")
 	}
 	if !diff.DominatorDiffs[0].Suspect || diff.DominatorDiffs[0].DeltaMiB != 180.0 {
 		t.Fatalf("expected BitmapImageCache flagged as leak suspect (+180 MiB), got %+v", diff.DominatorDiffs[0])

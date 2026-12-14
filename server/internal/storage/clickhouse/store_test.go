@@ -77,9 +77,14 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(sqlText, "caliper_startup_events"):
+			if strings.Contains(sqlText, "warm_total_buckets") && !strings.Contains(sqlText, "prefer_column_name_to_alias=1") {
+				t.Error("warm and hot histograms cannot refer to the cold aggregate alias")
+			}
 			_, _ = w.Write([]byte(`{"data":[{"success_count":"150","aborted_count":"2","timeout_count":"1","staged_count":"140","total_buckets":["0","0","0","0","0","100","50","0","0","0","0","0","0","0","0","0","0","0","0"],"native_buckets":["0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"runtime_buckets":["0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"first_frame_buckets":["0","0","0","0","150","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"warm_success_count":"40","warm_total_buckets":["0","0","0","40","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"hot_success_count":"60","hot_total_buckets":["0","60","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"policy_ids":["pol-prod"]}]}`))
 		case strings.Contains(sqlText, "caliper_fluency_events"):
 			_, _ = w.Write([]byte(`{"data":[{"scene":"home_feed","algorithm":"android_frame_metrics_deadline","total_windows":"120","valid_windows":"118","zero_frame_windows":"2","total_frames":"7080","jank_frames":"212","severe_jank_frames":"18","stall_window_count":"5","frame_buckets":["6800","200","80","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0","0"],"sample_stall_stacks":[["FeedImageDecoder.decodeSync"]],"policy_ids":["pol-prod"]}]}`))
+		case strings.Contains(sqlText, "grouping(gate_scene)"):
+			_, _ = w.Write([]byte(`{"data":[{"is_model":1,"device_model":"A","installs":"125"},{"is_issue":1,"gate_fingerprint":"fp","installs":"4"},{"total":1,"gate_scene":"","installs":"125","app":"dev.caliper.demo","build":"110","policy":"demo","ver":1,"rate":1000000,"variants":"1","counts":[110,108,103,101,105,0,4,2,0],"observations":["118","112","111","320","107","0","6","3","0"]}]}`))
 		case strings.Contains(sqlText, "caliper_session_timeline"):
 			_, _ = w.Write([]byte(`{"data":[{"event_id":"evt-000001","occurred_at_ms":"1763540000000","app_id":"dev.caliper.demo","platform":"android","env":"prod","app_version":"1.1.0","build_number":"110","adapter":"native","install_hash":"0123456789abcdef","user_hash":"fedcba9876543210","session_id":"sess-abcdef12","kind":"startup","scene":"home_feed","summary":"launch=cold total=640ms result=success","breadcrumbs_json":"[{\"timestamp_ms\":1763539999000,\"category\":\"nav\",\"message\":\"opened feed\"}]"}]}`))
 		case strings.Contains(sqlText, "caliper_screen_load_events"):
@@ -207,7 +212,14 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	if inserts["caliper_prod.caliper_session_timeline"][0]["session_id"] != "sess-abcdef12" {
 		t.Fatalf("expected session_id in inserted timeline row, got %+v", inserts["caliper_prod.caliper_session_timeline"][0])
 	}
+	if inserts["caliper_prod.caliper_session_timeline"][0]["gate_signal"] != "startup" {
+		t.Fatal("missing gate evidence")
+	}
 	mu.Unlock()
+	cohort, err := store.QueryCohorts(ctx, storage.QueryFilter{GateBreakdown: true, Platform: "android", AppVersion: "1.1.0", Scene: "home_feed"})
+	if err != nil || cohort.Models["A"] != 125 || cohort.FatalIssues["fp"] != 4 || cohort.Total.Installs != 125 || cohort.Total.Distinct["fatal"] != 4 || cohort.Total.Observations["network"] != 320 || cohort.Total.Policy != "demo" {
+		t.Fatalf("cohort %+v, err=%v", cohort, err)
+	}
 
 	st, err := store.QueryStartup(ctx, storage.QueryFilter{Platform: "android", AppVersion: "1.1.0"})
 	if err != nil {

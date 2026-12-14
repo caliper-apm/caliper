@@ -848,16 +848,19 @@ class CaliperSpan internal constructor(
          * drops keys not matching `^[a-z0-9_.]{1,32}$`, sorts remaining keys ascending, keeps
          * the first 16, and truncates values to 128 UTF-8 bytes without splitting a code point.
          */
+        private val sensitiveKey = Regex("(^|[_.])(authorization|cookie|password|passwd|secret|token|apikey|api_key|email|phone)([_.]|$)")
+
         fun sanitizeAttributes(raw: Map<String, String>): Map<String, String> {
             if (raw.isEmpty()) return emptyMap()
             val sortedValidKeys = raw.keys
-                .filter { isValidAttributeKey(it) }
+                .filter { isValidAttributeKey(it) && !sensitiveKey.containsMatchIn(it) }
                 .sorted()
                 .take(MAX_ATTRIBUTES)
             val result = LinkedHashMap<String, String>(sortedValidKeys.size)
             for (k in sortedValidKeys) {
                 val v = raw[k] ?: ""
-                result[k] = CaliperJson.truncateUtf8(v, MAX_ATTR_VALUE_BYTES)
+                result[k] = CaliperJson.truncateUtf8(
+                    CaliperDiagnosticRingLog.scrubPii(v.substringBefore('?').substringBefore('#')), MAX_ATTR_VALUE_BYTES)
             }
             return result
         }

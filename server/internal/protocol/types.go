@@ -50,6 +50,7 @@ const (
 )
 
 var (
+	reRetainer  = regexp.MustCompile(`^[a-zA-Z_$][a-zA-Z0-9_$./<>#:\[\]-]*$`)
 	reHexHash   = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
 	reInstall   = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
 	reSessionID = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
@@ -496,6 +497,14 @@ func ValidateEvent(e *Event) (any, error) {
 			p.RasterJankFrameCount < 0 || p.RasterJankFrameCount > p.FrameCount {
 			return nil, errors.New("fluency frame/jank counts inconsistent")
 		}
+		if len(p.StallStack) > 32 {
+			return nil, errors.New("stall stack exceeds 32 frames")
+		}
+		for _, frame := range p.StallStack {
+			if len(frame) > 1024 {
+				return nil, errors.New("stall frame exceeds 1024 bytes")
+			}
+		}
 		if len(p.FrameDurationBuckets) > 0 {
 			if len(p.FrameDurationBuckets) != contract.HistogramBucketCount {
 				return nil, errors.New("frame_duration_buckets must have 19 entries")
@@ -547,6 +556,12 @@ func ValidateEvent(e *Event) (any, error) {
 		if p.WindowDurationMS <= 0 || p.CallCount < 0 || p.CallCount > 100_000 || !isFiniteNonNeg(p.DurationSumMS) {
 			return nil, errors.New("invalid network_summary bounds")
 		}
+		counts := p.FailureCounts
+		for _, count := range []int64{counts.HTTP, counts.Business, counts.Parse, counts.Network, counts.Timeout} {
+			if count < 0 || count > p.CallCount {
+				return nil, errors.New("invalid logical failure count")
+			}
+		}
 		if p.FailureCounts.Total() > p.CallCount {
 			return nil, errors.New("failure_counts exceed call_count")
 		}
@@ -555,8 +570,8 @@ func ValidateEvent(e *Event) (any, error) {
 		}
 		var bucketSum int64
 		for _, c := range p.DurationBuckets {
-			if c < 0 {
-				return nil, errors.New("negative duration bucket")
+			if c < 0 || c > p.CallCount {
+				return nil, errors.New("invalid duration bucket")
 			}
 			bucketSum += c
 		}
@@ -569,6 +584,9 @@ func ValidateEvent(e *Event) (any, error) {
 		var p NetworkTransportPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return nil, fmt.Errorf("decode network_transport: %w", err)
+		}
+		if p.Result == "success" && p.StatusCode >= 400 {
+			p.Result = "failed"
 		}
 		if p.Operation == "" || len(p.Operation) > 128 {
 			return nil, errors.New("operation is required")
@@ -676,6 +694,14 @@ func ValidateEvent(e *Event) (any, error) {
 			return nil, errors.New("heap_snapshot dominators must be in [1, 128]")
 		}
 		for _, d := range p.Dominators {
+			if len(d.RetainerPath) > 16 {
+				return nil, errors.New("retainer path exceeds 16 hops")
+			}
+			for _, name := range d.RetainerPath {
+				if len(name) == 0 || len(name) > 256 || !reRetainer.MatchString(name) {
+					return nil, errors.New("expected retainer symbol, without object values")
+				}
+			}
 			if d.ClassName == "" || d.InstanceCount < 0 || !isFiniteNonNeg(d.RetainedKiB) {
 				return nil, errors.New("invalid heap dominator entry")
 			}

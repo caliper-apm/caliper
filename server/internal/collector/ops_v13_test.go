@@ -159,32 +159,42 @@ func TestV13OpsPolicyIssueTriageGateAlertAndS3(t *testing.T) {
 				Payload:         cp,
 			})
 		}
-		envBody, _ := json.Marshal(protocol.BatchEnvelope{
-			SchemaVersion: 1,
-			SentAtMS:      now,
-			Resource: protocol.Resource{
-				AppID:       "dev.caliper.demo",
-				Platform:    "android",
-				Env:         "prod",
-				AppVersion:  ver,
-				BuildNumber: build,
-				SDKName:     "caliper-android",
-				SDKVersion:  "1.3.0",
-				InstallHash: "1234567890abcdef",
-				UserHash:    "0000111122223333",
-				DeviceModel: device,
-				OSVersion:   osVer,
-			},
-			Events: evs,
-		})
-		r, err := http.Post(srv.URL+"/v1/ingest", "application/json", bytes.NewReader(envBody))
-		if err != nil || r.StatusCode != http.StatusAccepted {
-			t.Fatalf("ingest %s failed: err=%v", ver, err)
+		// The same install cannot be both device models in a single cohort.
+		offset := 0
+		if device == "Galaxy A54" {
+			offset = 1000
 		}
-		r.Body.Close()
+		for idx, ev := range evs {
+			ev.SampleRatePPM = 1000000
+			ev.PolicyID = "default_v1"
+			envBody, _ := json.Marshal(protocol.BatchEnvelope{
+				SchemaVersion: 1,
+				SentAtMS:      now,
+				Resource: protocol.Resource{
+					AppID:       "dev.caliper.demo",
+					Platform:    "android",
+					Env:         "prod",
+					AppVersion:  ver,
+					BuildNumber: build,
+					SDKName:     "caliper-android",
+					SDKVersion:  "1.3.0",
+					InstallHash: fmt.Sprintf("%016x", offset+idx%110+1),
+					UserHash:    "0000111122223333",
+					DeviceModel: device,
+					OSVersion:   osVer,
+				},
+				Events: []protocol.Event{ev},
+			})
+			r, err := http.Post(srv.URL+"/v1/ingest", "application/json", bytes.NewReader(envBody))
+			if err != nil || r.StatusCode != http.StatusAccepted {
+				t.Fatalf("ingest %s failed: err=%v", ver, err)
+			}
+			r.Body.Close()
+		}
 	}
 
-	ingestRelease("1.0.0", "100", "Pixel 8", "Android 14", 480, false)
+	ingestRelease("1.0.0", "100", "Redmi Note 13", "Android 12", 480, false)
+	ingestRelease("1.0.0", "100", "Galaxy A54", "Android 13", 480, false)
 	ingestRelease("1.1.0", "110", "Redmi Note 13", "Android 12", 2400, true)
 	ingestRelease("1.1.0", "110", "Galaxy A54", "Android 13", 1900, true)
 

@@ -57,7 +57,7 @@ class SessionContextContractTest {
                 issuedAtMs = wallClock() - 10_000L,
                 leaseTtlMs = 86_400_000L,
                 maxEvents24h = 200,
-                enabledCollectors = setOf("startup", "screen_load", "span", "crash", "anr", "abnormal_exit"),
+                enabledCollectors = setOf("startup", "custom_scene", "screen_load", "span", "crash", "anr", "abnormal_exit"),
             )
         )
         return client
@@ -552,7 +552,7 @@ class SessionContextContractTest {
         client.addBreadcrumb("auth", "login alice@example.com with Bearer superSecretToken123")
         client.addBreadcrumb("ui", "clicked <submit> & saved\nline2")
 
-        // 1. NDK tombstone ingest attaches breadcrumbs
+        // 1. Legacy tombstones must never inherit current-session context
         val dir = Files.createTempDirectory("caliper-tomb-crumbs").toFile()
         try {
             File(dir, "crash.tombstone").writeText(
@@ -600,7 +600,9 @@ class SessionContextContractTest {
 
         val events = client.pendingEventsSnapshot()
         assertEquals(4, events.size)
-        for (ev in events) {
+        assertEquals(null, events.first().sessionId)
+        assertFalse(events.first().payloadJson.contains("breadcrumbs"))
+        for (ev in events.drop(1)) {
             val payload = TestJsonParser.parseObject(ev.payloadJson)
             val crumbs = payload["breadcrumbs"] as List<Map<String, Any?>>
             assertTrue("expected non-empty breadcrumbs on ${ev.kind}", crumbs.size >= 2)

@@ -15,33 +15,48 @@ class CaliperLooperMonitor(
     private val client: CaliperClient,
     slowThresholdMs: Long = 700L,
     maxHistory: Int = 20,
+    private val measureCpu: Boolean = false,
 ) {
-    val tracker = LooperDispatchTracker(
-        slowThresholdMs = slowThresholdMs,
-        maxHistory = maxHistory,
-        onSlowMessage = { slow, history ->
-            val nowWall = System.currentTimeMillis()
-            val nowMono = SystemClock.elapsedRealtime()
-            val extraCrumbs = history.takeLast(8).map { rec ->
-                val wallTs = (nowWall - (nowMono - rec.endedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
-                BreadcrumbRingBuffer.Crumb(
-                    timestampMs = wallTs,
-                    category = "looper_history",
-                    message = "${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms",
-                )
-            }
-            val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs)
-            val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
-            val title = "Slow Main-Thread Looper Message (${slow.durationMs}ms): ${slow.target} (${slow.callback}:${slow.what})"
-            val fp = "android-looper-slow-${slow.target}-${slow.what}"
-            val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(title)}","fatal":false,"exception_type":"LOOPER_SLOW_DISPATCH","thread_name":"main","frames":[{"symbol":"${esc("${slow.target}.${slow.callback}")}","in_app":true}]$crumbsPart}"""
-            client.enqueue(kind = "anr", payloadJson = payload, bypassSampling = true)
-        },
-    )
+    private var cpuStartNs = -1L
+    val tracker = LooperDispatchTracker(slowThresholdMs, maxHistory)
 
     private val printer = Printer { line ->
-        if (line != null) {
-            tracker.onPrinterLine(line, SystemClock.elapsedRealtime())
+        if (line != null) runCatching {
+            if (measureCpu && line.startsWith(">>>>> Dispatching to ")) {
+                cpuStartNs = android.os.Debug.threadCpuTimeNanos()
+            }
+            val nowMono = SystemClock.elapsedRealtime()
+            val dispatch = tracker.recordPrinterLine(line, nowMono, 8) ?: return@runCatching
+            val cpuMs = if (measureCpu && cpuStartNs >= 0L) {
+                ((android.os.Debug.threadCpuTimeNanos() - cpuStartNs) / 1_000_000L)
+                    .takeIf { it in 0..dispatch.durationMs }
+            } else null
+            val scene = client.currentSceneName()
+            val session = client.currentSessionId()
+            val nowWall = System.currentTimeMillis()
+            client.dispatchDiagnostic {
+                if (client.currentSessionId() != session) return@dispatchDiagnostic
+                val history = dispatch.history()
+                val slow = history.lastOrNull() ?: dispatch.message()
+                val extraCrumbs = history.map { rec ->
+                    val wallTs = (nowWall - (nowMono - rec.endedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
+                    BreadcrumbRingBuffer.Crumb(
+                        timestampMs = wallTs,
+                        category = "looper_history",
+                        message = "${rec.target} (${rec.callback}:${rec.what}) ${rec.durationMs}ms",
+                    )
+                }
+                val timing = if (cpuMs == null) emptyList() else listOf(
+                    BreadcrumbRingBuffer.Crumb(nowWall, "main_thread",
+                        "wall_ms=${slow.durationMs} cpu_ms=$cpuMs off_cpu_ms=${slow.durationMs - cpuMs}"))
+                val crumbsJson = client.breadcrumbsJsonForAttachment(extra = extraCrumbs + timing)
+                val crumbsPart = if (crumbsJson != null) ""","breadcrumbs":$crumbsJson""" else ""
+                val title = "Slow Main-Thread Looper Message (${slow.durationMs}ms): ${slow.target} (${slow.callback}:${slow.what})"
+                val fp = "android-looper-slow-${slow.target}-${slow.what}"
+                val payload = """{"fingerprint":"${esc(fp)}","title":"${esc(title)}","fatal":false,"exception_type":"LOOPER_SLOW_DISPATCH","thread_name":"main","frames":[{"symbol":"${esc("${slow.target}.${slow.callback}")}","in_app":true}]$crumbsPart}"""
+                client.enqueueWithEventId(kind = "anr", payloadJson = payload, scene = scene,
+                    occurredAtMs = nowWall, sessionId = session)
+            }
         }
     }
 

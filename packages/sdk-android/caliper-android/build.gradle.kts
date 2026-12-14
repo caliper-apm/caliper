@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "io.caliper.apm.android"
     compileSdk = 35
+    providers.gradleProperty("caliperNdkVersion").orNull?.let { ndkVersion = it }
 
     defaultConfig {
         minSdk = 26

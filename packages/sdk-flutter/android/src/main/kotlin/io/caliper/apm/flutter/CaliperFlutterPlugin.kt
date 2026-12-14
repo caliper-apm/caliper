@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import io.caliper.apm.CaliperConfig
-import io.caliper.apm.PolicyLease
 import io.caliper.apm.ResourceIdentity
 import io.caliper.apm.android.CaliperAndroidAgent
 import io.caliper.apm.android.CaliperAndroidAgentOptions
@@ -132,19 +131,11 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
         val options = CaliperAndroidAgentOptions(
             enableAutoFrameMetrics = !disableNativeFluency,
             enableAutoActivityScenes = !disableNativeAutoScenes,
-        )
-        val bootstrapLease = PolicyLease(
-            policyId = "pol-flutter-bootstrap",
-            ratePPM = 1_000_000L,
-            issuedAtMs = System.currentTimeMillis(),
-            leaseTtlMs = 3_600_000L,
-            maxEvents24h = 2000,
-            enabledCollectors = setOf("startup", "fluency", "resources", "network", "stability", "screen_load", "span"),
+            enableAutoScreenLoad = !disableNativeAutoScenes,
         )
         CaliperAndroidAgent.install(
             application = app,
             config = config,
-            defaultLease = bootstrapLease,
             options = options,
         )
         result.success(null)

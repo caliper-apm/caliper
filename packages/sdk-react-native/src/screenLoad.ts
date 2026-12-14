@@ -49,7 +49,7 @@ function clampDurationMs(rawMs: number): number {
 function defaultScheduleTimeout(callback: () => void, delayMs: number): () => void {
   const timer = setTimeout(callback, delayMs);
   if (typeof (timer as { unref?: () => void }).unref === 'function') {
-    (timer as { unref: () => void }).unref();
+    (timer as { unref?: () => void }).unref?.();
   }
   return () => clearTimeout(timer);
 }

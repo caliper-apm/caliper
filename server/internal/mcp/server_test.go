@@ -44,17 +44,21 @@ func TestMCPServerInitializeListAndTools(t *testing.T) {
 				Payload:         json.RawMessage(`{"fingerprint":"fp-npe-feed","title":"NullPointerException in FeedBinder","fatal":true,"exception_type":"java.lang.NullPointerException","frames":[{"symbol":"a.b.c","line":14,"in_app":true}]}`),
 			})
 		}
-		if _, err := store.IngestBatch(ctx, &protocol.BatchEnvelope{
-			SchemaVersion: 1,
-			SentAtMS:      1763540000000,
-			Resource: protocol.Resource{
-				AppID: "dev.caliper.mcp", Platform: "android", Env: "prod",
-				AppVersion: ver, BuildNumber: "100", Adapter: "native",
-				SDKName: "caliper-android", SDKVersion: "1.10.0", InstallHash: "0123456789abcdef",
-			},
-			Events: events,
-		}); err != nil {
-			t.Fatalf("ingest %s: %v", ver, err)
+		for idx, ev := range events {
+			ev.SampleRatePPM = 1000000
+			ev.PolicyID = "default_v1"
+			if _, err := store.IngestBatch(ctx, &protocol.BatchEnvelope{
+				SchemaVersion: 1,
+				SentAtMS:      1763540000000,
+				Resource: protocol.Resource{
+					AppID: "dev.caliper.mcp", Platform: "android", Env: "prod",
+					AppVersion: ver, BuildNumber: "100", Adapter: "native",
+					SDKName: "caliper-android", SDKVersion: "1.10.0", InstallHash: fmt.Sprintf("%016x", idx+1),
+				},
+				Events: []protocol.Event{ev},
+			}); err != nil {
+				t.Fatalf("ingest %s: %v", ver, err)
+			}
 		}
 	}
 	ingestVersion("1.0.0", 520)

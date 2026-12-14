@@ -36,8 +36,14 @@ object CaliperNativeBridge {
 
         if (!ensureLoaded()) return false
         return runCatching {
+            nativeSetSession(client.currentSessionId())
             nativeInstall(tombstoneDir.absolutePath, enableSigQuitAnr) == 0
         }.getOrDefault(false)
+    }
+
+    @JvmStatic
+    fun setSession(id: String) {
+        if (loaded.get()) runCatching { nativeSetSession(id) }
     }
 
     @JvmStatic
@@ -81,7 +87,7 @@ object CaliperNativeBridge {
                     )
                 )
             }
-            activeLooperTracker?.snapshotHistory()?.takeLast(8)?.forEach { rec ->
+            activeLooperTracker?.snapshotHistory(8)?.forEach { rec ->
                 val wallTs = (nowWall - (nowMono - rec.endedAtMs).coerceAtLeast(0L)).coerceAtLeast(1L)
                 extraCrumbs.add(
                     BreadcrumbRingBuffer.Crumb(
@@ -116,6 +122,9 @@ object CaliperNativeBridge {
 
     @JvmStatic
     private external fun nativeInstall(tombstoneDir: String, enableSigQuitAnr: Boolean): Int
+
+    @JvmStatic
+    private external fun nativeSetSession(id: String)
 
     @JvmStatic
     private external fun nativeSetScene(scene: String)

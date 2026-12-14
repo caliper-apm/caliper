@@ -32,6 +32,7 @@ struct ExecMapEntry {
 
 // Pre-allocated static state: ZERO heap allocations inside signal handlers.
 char g_tombstone_dir[kMaxPath] = {};
+char g_session[65] = {};
 char g_scene[kMaxScene] = "unknown";
 unsigned char g_alt_stack_mem[kAltStackSize];
 
@@ -419,6 +420,9 @@ void write_tombstone_file(
     safe_write_str(fd, "timestamp_ms=");
     safe_write_dec(fd, ts_ms);
     safe_write_str(fd, "\n");
+    safe_write_str(fd, "session_id=");
+    safe_write_str(fd, g_session);
+    safe_write_str(fd, "\n");
     safe_write_str(fd, "scene=");
     safe_write_str(fd, g_scene);
     safe_write_str(fd, "\n");
@@ -644,6 +648,20 @@ Java_io_caliper_apm_android_CaliperNativeBridge_nativeInstall(
         }
     }
     return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_io_caliper_apm_android_CaliperNativeBridge_nativeSetSession(
+    JNIEnv *env, jclass, jstring session
+) {
+    if (!session) return;
+    const char *s = env->GetStringUTFChars(session, nullptr);
+    if (!s) return;
+    size_t n = safe_strlen(s);
+    if (n >= sizeof(g_session)) n = sizeof(g_session) - 1;
+    memcpy(g_session, s, n);
+    g_session[n] = '\0';
+    env->ReleaseStringUTFChars(session, s);
 }
 
 JNIEXPORT void JNICALL

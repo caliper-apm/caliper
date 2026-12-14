@@ -365,7 +365,7 @@ FROM caliper_sampling_policies WHERE app_id = $1 AND platform = $2 AND env = $3`
 			RatePPM:           30_000,
 			LeaseTTLMS:        24 * 60 * 60 * 1000,
 			MaxEvents24h:      50,
-			EnabledCollectors: []string{"startup", "crash", "anr", "abnormal_exit", "fluency", "resources", "network"},
+			EnabledCollectors: []string{"startup", "crash", "anr", "abnormal_exit", "fluency", "resources", "network", "screen_load"},
 			UpdatedAtMS:       time.Now().UTC().UnixMilli(),
 		}, nil
 	}

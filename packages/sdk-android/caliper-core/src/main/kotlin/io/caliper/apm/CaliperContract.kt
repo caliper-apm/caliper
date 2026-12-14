@@ -83,9 +83,15 @@ class FluencyWindowAccumulator {
     fun recordFrame(durationMs: Double, targetMs: Double) {
         if (!durationMs.isFinite() || durationMs < 0.0 || !targetMs.isFinite() || targetMs <= 0.0) return
         frameCount += 1
-        frameDurationBuckets[CaliperContract.durationBucketIndex(durationMs)] += 1
-        if (durationMs > targetMs * 1.5) jankFrameCount += 1
-        if (durationMs > targetMs * 3.0) severeJankFrameCount += 1
+        // Most frames already fit the first bucket. Skip the second validation
+        // and bounds scan there, keeping the shared contract for all other values.
+        val bucket = if (durationMs <= CaliperContract.DURATION_BOUNDS_MS[0]) 0
+            else CaliperContract.durationBucketIndex(durationMs)
+        frameDurationBuckets[bucket] += 1
+        if (durationMs > targetMs * 1.5) {
+            jankFrameCount += 1
+            if (durationMs > targetMs * 3.0) severeJankFrameCount += 1
+        }
     }
 
     fun classify(): FluencyAssessment = classify(frameCount, jankFrameCount)
@@ -109,9 +115,14 @@ class FluencyWindowAccumulator {
 /** Rolling 24h (or configurable window) installation event cap. */
 class SlidingQuota(
     val windowMs: Long,
-    val cap: Int
+    var cap: Int
 ) {
     private val timestamps = ArrayDeque<Long>()
+
+    internal fun snapshot(): List<Long> = timestamps.toList()
+    internal fun restore(saved: List<Long>) {
+        timestamps.addAll(saved.sorted())
+    }
 
     fun tryConsume(timestampMs: Long): Boolean {
         if (cap <= 0 || windowMs <= 0L) return false
@@ -134,12 +145,11 @@ data class PolicyLease(
     val maxEvents24h: Int,
     val enabledCollectors: Set<String>
 ) {
-    fun isActive(nowMs: Long, installSeed: String): Boolean {
-        if (leaseTtlMs <= 0L || nowMs < issuedAtMs || (nowMs - issuedAtMs) >= leaseTtlMs) {
-            return false
-        }
-        return CaliperContract.isAdmitted(installSeed, policyId, ratePPM)
-    }
+    internal fun isCurrent(nowMs: Long): Boolean =
+        issuedAtMs >= 0 && nowMs >= issuedAtMs && nowMs - issuedAtMs < leaseTtlMs
+
+    fun isActive(nowMs: Long, installSeed: String): Boolean =
+        isCurrent(nowMs) && CaliperContract.isAdmitted(installSeed, policyId, ratePPM)
 }
 
 /**
@@ -264,6 +274,9 @@ class BreadcrumbRingBuffer(private val capacity: Int = DEFAULT_CAPACITY) {
 
     @Synchronized
     fun snapshot(): List<Crumb> = items.toList()
+
+    @Synchronized
+    fun clear() = items.clear()
 
     /**
      * Selects the most recent crumbs in chronological order whose exact Go `encoding/json`

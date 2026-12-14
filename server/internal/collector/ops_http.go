@@ -115,22 +115,22 @@ func (h *Handler) handleSourceHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":                status,
-		"platform":              f.Platform,
-		"storage_engine":        stats.Engine,
-		"total_stored_events":   stats.TotalEvents,
-		"ingest_accepted":       acc,
-		"ingest_duplicates":     dup,
-		"ingest_rejected":       rej,
-		"ingest_accept_pct":     acceptPct,
-		"total_releases":        len(rels),
+		"status":                 status,
+		"platform":               f.Platform,
+		"storage_engine":         stats.Engine,
+		"total_stored_events":    stats.TotalEvents,
+		"ingest_accepted":        acc,
+		"ingest_duplicates":      dup,
+		"ingest_rejected":        rej,
+		"ingest_accept_pct":      acceptPct,
+		"total_releases":         len(rels),
 		"symbol_mapped_releases": mappedRelCount,
-		"symbol_coverage_pct":   symbolCovPct,
-		"symbol_bundles_count":  len(syms),
-		"fluency_total_windows": totalFlWin,
-		"fluency_zero_windows":  zeroFlWin,
-		"zero_frame_ratio_pct":  zeroFramePct,
-		"uptime_seconds":        int64(time.Since(h.startedAt).Seconds()),
+		"symbol_coverage_pct":    symbolCovPct,
+		"symbol_bundles_count":   len(syms),
+		"fluency_total_windows":  totalFlWin,
+		"fluency_zero_windows":   zeroFlWin,
+		"zero_frame_ratio_pct":   zeroFramePct,
+		"uptime_seconds":         int64(time.Since(h.startedAt).Seconds()),
 	})
 }
 
@@ -154,6 +154,13 @@ func (h *Handler) handleUpsertPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.LeaseTTLMS < 60_000 {
 		p.LeaseTTLMS = 60_000
+	}
+	if p.MaxEvents24h > 100000 {
+		writeError(w, http.StatusBadRequest, "invalid_policy", "max_events_24h must not exceed 100000")
+		return
+	}
+	if p.EnabledCollectors == nil {
+		p.EnabledCollectors = []string{}
 	}
 	if p.MaxEvents24h < 10 {
 		p.MaxEvents24h = 10
@@ -241,10 +248,10 @@ func (h *Handler) handleTestAlertWebhook(w http.ResponseWriter, r *http.Request)
 	dispatcher := alerts.NewWebhookDispatcher(5 * time.Second)
 	receipt := dispatcher.Send(r.Context(), *target, inc)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"rule_id":  target.RuleID,
-		"format":   target.WebhookFormat,
-		"receipt":  receipt,
-		"sent_at":  nowMS,
+		"rule_id": target.RuleID,
+		"format":  target.WebhookFormat,
+		"receipt": receipt,
+		"sent_at": nowMS,
 	})
 }
 
@@ -312,6 +319,10 @@ func (h *Handler) handleReleaseGate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.AppID = scopedAppID
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_gate_request", err.Error())
+		return
+	}
 	rep, err := h.engine.EvaluateReleaseGate(r.Context(), h.meta, req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gate_failed", err.Error())
@@ -353,7 +364,11 @@ func (h *Handler) handleNetworkSamples(w http.ResponseWriter, r *http.Request) {
 		}
 		samples = filtered
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"samples": samples})
+	rows := make([]transportDiagnostic, 0, len(samples))
+	for _, s := range samples {
+		rows = append(rows, diagnoseTransport(s))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"samples": rows})
 }
 
 func (h *Handler) handleCustomJourneys(w http.ResponseWriter, r *http.Request) {
