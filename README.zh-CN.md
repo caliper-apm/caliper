@@ -110,6 +110,8 @@ docker compose up --build
 
 ## AI 原生排障：24 个强审计 MCP 工具
 
+[![caliper-apm/caliper MCP server](https://glama.ai/mcp/servers/caliper-apm/caliper/badges/score.svg)](https://glama.ai/mcp/servers/caliper-apm/caliper)
+
 Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服务端（`POST /v1/mcp` Streamable HTTP `2025-06-18` + `caliper-mcp` stdio CLI），**服务端无需配置任何 LLM API Key**，全程强执行多租户 RBAC 隔离、`Origin` 防 DNS Rebinding、告警 Webhook 密钥脱敏，以及会话/布局树查阅的不可变安全审计日志。
 
 5 行配置直连 **Cursor / Claude Code / Codex / Antigravity**：
@@ -174,6 +176,10 @@ Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服�
 
 ### 3 分钟极简接入
 
+- **Android**　从 [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) 引入 `io.github.caliper-apm:caliper-android:1.12.1`，最低 API 26。使用 Gradle 插件时，在 `pluginManagement.repositories` 中加入 `mavenCentral()`。[接入指南](docs/sdk-android.md)
+- **iOS**　在 [SwiftPM](docs/sdk-ios.md) 中添加 `https://github.com/caliper-apm/caliper.git`，选择版本 `1.12.1` 和产品 `CaliperSDK`。
+- **Flutter**　运行 `flutter pub add caliper_flutter:^1.12.1`。参阅 [pub.dev 上的原生依赖说明](https://pub.dev/packages/caliper_flutter/versions/1.12.1)。
+
 ```kotlin
 // Android (Application.onCreate) — 完整指南：docs/sdk-android.md
 CaliperAndroidAgent.install(this, config)
@@ -205,8 +211,8 @@ caliperRN.setRouteScene('streaming_reader');
 **Android Gradle ASM9 字节码插桩 + R8 符号自动上传（`app/build.gradle.kts`）：**
 ```kotlin
 plugins {
-    id("io.github.caliper-apm.autoinstrument")
-    id("io.github.caliper-apm.symbols")
+    id("io.github.caliper-apm.autoinstrument") version "1.12.1"
+    id("io.github.caliper-apm.symbols") version "1.12.1"
 }
 caliperAutoInstrument {
     enabled.set(true)

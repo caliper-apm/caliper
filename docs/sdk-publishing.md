@@ -60,6 +60,8 @@ The iOS podspec targets a local checkout. CocoaPods Trunk distribution requires 
 
 ## 3. Running a Release via GitHub Actions
 
+The first Maven Central and [pub.dev](https://pub.dev/packages/caliper_flutter/versions/1.12.1) uploads used [2606ba8](https://github.com/caliper-apm/caliper/commit/2606ba81b0fb08ff0a2cec6cb4be58fad8bb24db). The original `v1.12.1` tag predates namespace verification and still uses the old Maven group. Keep that tag for SwiftPM. Use a new version and a matching source tag for future registry releases. The Flutter package already trusts `caliper-apm/caliper` pushes matching `caliper_flutter-v{{version}}`.
+
 1. Run [Publish Mobile SDKs](../.github/workflows/publish-sdks.yml) on the candidate commit with `dry_run = true` and `version = 1.12.1`. Check all four jobs. The version must match the npm and Flutter manifests.
-2. After tagging, target the matching release tag (`gh workflow run publish-sdks.yml --ref v1.12.1`). For a live upload select `dry_run = false` and **only** the configured npm or Maven destinations. The Flutter checkbox always performs validation only.
+2. After tagging, target the matching release tag (`gh workflow run publish-sdks.yml --ref "v$VERSION" -f version="$VERSION"`). For a live upload select `dry_run = false` and **only** the configured npm or Maven destinations. The Flutter checkbox always performs validation only.
 3. For Maven Central (`publishingType=USER_MANAGED`), review and publish the signed deployment in Central Portal. Verify public availability and build a fresh consumer before announcing any registry package.

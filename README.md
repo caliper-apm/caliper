@@ -110,6 +110,8 @@ Most mid-to-large mobile apps run a **hybrid or cross-platform stack**: **Native
 
 ## AI-Native Debugging: 24-Tool Audited MCP Server
 
+[![caliper-apm/caliper MCP server](https://glama.ai/mcp/servers/caliper-apm/caliper/badges/score.svg)](https://glama.ai/mcp/servers/caliper-apm/caliper)
+
 Caliper embeds a zero-dependency **Model Context Protocol (MCP) JSON-RPC 2.0** server (`POST /v1/mcp` Streamable HTTP `2025-06-18` + `caliper-mcp` stdio CLI) with **zero server-side LLM API keys**, strict multi-tenant RBAC workspace isolation, `Origin` DNS-rebinding guards, redacted webhook secrets, and fail-closed immutable audit logging on session/layout lookups.
 
 Connect **Cursor, Claude Code, Codex, or Antigravity** in 5 lines:
@@ -174,6 +176,10 @@ Full methodology, scripts (`./benchmarks/collect-device-bench.sh`), and raw uned
 
 ### 3-Minute Quick Integration
 
+- **Android** — Add `io.github.caliper-apm:caliper-android:1.12.1` from [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) (API 26+). For the optional Gradle plugins, include `mavenCentral()` in `pluginManagement.repositories`. [Android guide](docs/sdk-android.md)
+- **iOS** — Add `https://github.com/caliper-apm/caliper.git` in [SwiftPM](docs/sdk-ios.md) and select version `1.12.1` and product `CaliperSDK`.
+- **Flutter** — Run `flutter pub add caliper_flutter:^1.12.1`. See the [native requirements on pub.dev](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
+
 ```kotlin
 // Android (Application.onCreate) — full guide: docs/sdk-android.md
 CaliperAndroidAgent.install(this, config)
@@ -205,8 +211,8 @@ caliperRN.setRouteScene('streaming_reader');
 **Android Gradle ASM9 Auto-Instrumentation + R8 Symbol Upload (`app/build.gradle.kts`):**
 ```kotlin
 plugins {
-    id("io.github.caliper-apm.autoinstrument")
-    id("io.github.caliper-apm.symbols")
+    id("io.github.caliper-apm.autoinstrument") version "1.12.1"
+    id("io.github.caliper-apm.symbols") version "1.12.1"
 }
 caliperAutoInstrument {
     enabled.set(true)
