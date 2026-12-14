@@ -38,7 +38,7 @@
 
 ## 1 分钟本地极速体验
 
-一键拉起完整服务端 + Console 2.4，自动回放 14 天真实灰度演练数据（`v1.0.0 → v1.1.0 回归劣化 → v1.2.0 修复验证`）：
+一键拉起完整服务端 + Console 2.4，自动回放 14 天模拟灰度数据（`v1.0.0 → v1.1.0 回归劣化 → v1.2.0 修复验证`）：
 
 ```bash
 # 方式一：Docker Compose（推荐）
@@ -77,6 +77,8 @@ docker compose up --build
 2. **零常态损耗的现场排障上下文**：RBAC 强审计 **会话时间线**（UUIDv4 `session_id` + 200 条/32 KiB 脱敏面包屑）、严格隔离的 **冷 / 温 / 热启动分布**、Zero-Lie **`screen_load` TTID + 永不臆测补齐的 TTFD**（`ttfd_coverage_pct`）、**按 Span 名称聚合耗时（`GET /v1/analytics/spans`）+ W3C 瀑布图**，以及**双重默认关闭、构造即零 PII** 的崩溃后打码线框图与 `caliper.layout_snapshot.v1` 布局树（永不读取文本或原始像素）。
 3. **纯 Go 进程内 6 格式自动符号化 & CI 质量门禁**：单二进制内置 **R8/ProGuard**、**JS/Hermes SourceMap v3**、**Mach-O `.dSYM` / Android NDK ELF `.so` DWARF（内联栈展开）**、**Flutter Dart AOT `--split-debug-info` DWARF**（多 ABI Build-ID + `PC-1`，服务端零 Dart SDK 依赖）、**Swift 5+**（18/18 实编符号与 Apple `xcrun swift-demangle` 一致）& **Itanium C++**、**Breakpad `.sym`**；直接驱动 **`caliper-gate`** 与 GitHub PR Action（`0` PASS / `2` BLOCK / `3` GATED，含同格式 `apk`/`aab`/`ipa` 包体积门禁）。
 4. **全双工 OTLP 互通与可执行告警**：接收 OTLP/HTTP Traces & Logs，导出 OTLP Metrics & Traces（含通用 Span 的 Checkpoint `events`），支持后台异步 **OTLP Trace Push**（直连 Jaeger / Grafana Tempo / OTel Collector），并内置样本门禁驱动的 **飞书交互卡片 / Slack / Discord / 通用 Webhook**。
+
+> **[灰度发布门禁](docs/release-safety.md)** · 默认核验 **14 项核心指标**。即使整体崩溃率没有显著上升，只要两版稳定性数据可比，同一新增致命崩溃指纹影响 **3 个及以上独立安装**，`caliper-gate` 就会阻断放量。
 
 ---
 
@@ -120,7 +122,7 @@ Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服�
 ```
 
 开箱即可在 IDE 里直接对 AI Coding Agent 提问：
-- *“评估 Android `1.1.0` 对比 `1.0.0` 的发版质量门禁，扫描各场景显著回归，给出阻断原因。”*
+- *“评估 Android `1.1.0` 对比 `1.0.0` 的发版质量门禁，扫描各场景显著回归，解释门禁判定依据。”*
 - *“查一下 Android 排第一的崩溃指纹，拉取对应会话时间线（`reason: INC-402`），再看看崩溃前的零 PII 布局树和最慢 Span。”*
 - *“排查 `1.1.0` 里 Flutter 的 UI vs Raster 掉帧拆分、各页面 TTID/TTFD 和 `checkout.submit` 的 P95 耗时。”*
 
@@ -170,6 +172,7 @@ Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服�
 ```kotlin
 // Android (Application.onCreate) — 完整指南：docs/sdk-android.md
 CaliperAndroidAgent.install(this, config)
+// Activity.onCreate (after setContentView)
 window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
 
@@ -187,8 +190,8 @@ runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const
 
 ```ts
 // React Native（可选 TS 适配层）— 完整指南：docs/sdk-react-native.md
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('streaming_reader');
+globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
+caliperRN.setRouteScene('streaming_reader');
 ```
 
 <details>
@@ -240,7 +243,7 @@ caliper-symbols upload \
   --binary-file app/build/outputs/apk/release/app-release.apk
 
 # CI 灰度发布质量阻断门禁（退出码 0 PASS / 2 BLOCK / 3 GATED）
-caliper-gate --server http://127.0.0.1:8080 --platform android --baseline 1.0.0 --candidate 1.1.0 --format markdown
+caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform android --baseline 1.0.0 --candidate 1.1.0 --format markdown
 ```
 
 </details>
@@ -287,6 +290,8 @@ caliper-gate --server http://127.0.0.1:8080 --platform android --baseline 1.0.0 
 | [`docs/sdk-react-native.md`](docs/sdk-react-native.md) | React Native 一等适配层（`wrapFetchForDenominator`、550× 过桥流量压缩、Hermes SourceMap v3、原生桥接） |
 | [`demo-app/flutter-sample/README.md`](demo-app/flutter-sample/README.md) | Flutter 示例应用与 Chaos Lab（`--dart-define=CALIPER_ENABLED` 压测开关、UI/Raster 卡顿注入、AOT 符号上传脚本） |
 | [`benchmarks/REPORT.md`](benchmarks/REPORT.md) | 双真机 Release OFF vs ON 全量基准测试数据与 North Star 性能门禁 |
+| [`docs/mcp.md`](docs/mcp.md) | 通过 HTTP 或 stdio 接入 MCP，调用 `caliper_evaluate_gate` 检查灰度版本 |
+| [`benchmarks/android-emulator.md`](benchmarks/android-emulator.md) | Android 模拟器 Looper 微基准（单条消息的线程 CPU 耗时 **416.9 → 53.5 ns**），附整进程 CPU、冷启动和帧数核验 |
 | [`docs/architecture.md`](docs/architecture.md) | 端到端系统拓扑、Zero-Lie 直方图与统计门禁原理、Clean-Room 架构设计 |
 | [`docs/self-hosting.md`](docs/self-hosting.md) | Embedded WAL 单二进制 vs ClickHouse + PG + S3 高可用集群、Helm 部署、RBAC、PR 门禁与 Prometheus |
 | [`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md) | 与 Measure.sh 的源码核验能力对比（2026-12-10 快照） |

@@ -48,6 +48,8 @@ La mayoría de las apps móviles medianas y grandes combinan **código Nativo en
 4. **Puerta de Calidad CI/CD y Servidor MCP Auditado de 24 Herramientas**: `caliper-gate` CLI / GitHub Action bloquea automáticamente versiones con regresiones (`PASS` / `BLOCK` / `GATED` + seguimiento de tamaño binario por mismo formato), y el servidor MCP en Go puro con **24 herramientas de solo lectura** (`POST /v1/mcp` + `caliper-mcp`) conecta Cursor, Claude Code, Codex y Antigravity con aislamiento RBAC, auditoría inmutable y **sin claves LLM en el servidor**, junto con analítica aislada de arranque Cold/Warm/Hot y métricas de latencia por span (`GET /v1/analytics/spans`).
 5. **De Un Solo Binario en 60s a Clúster Horizontal**: Comienza con un binario Go (WAL embebido con compactación automática) y escala a **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm** sin cambiar una sola línea en tus apps móviles.
 
+> **[Control de despliegue](docs/release-safety.md)** · Se evalúan **14 métricas** por defecto. Si los datos de estabilidad son comparables y un fallo fatal con la misma huella nueva afecta a **3 o más instalaciones distintas**, `caliper-gate` bloquea el despliegue aunque la tasa global de fallos no aumente de forma significativa.
+
 ---
 
 ## Capacidades de los SDK Móviles (Android · iOS · Flutter · React Native)
@@ -65,6 +67,7 @@ La mayoría de las apps móviles medianas y grandes combinan **código Nativo en
 ```kotlin
 // Android (Application.onCreate) — con plugins Gradle ASM9 y R8
 CaliperAndroidAgent.install(this, config)
+// Activity.onCreate (after setContentView)
 window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
 
@@ -82,8 +85,8 @@ runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const
 
 ```ts
 // React Native — reducción 550× del puente y denominador API de 5 dominios
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('home_feed');
+globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
+caliperRN.setRouteScene('home_feed');
 ```
 
 ---
@@ -136,7 +139,7 @@ docker compose up --build
 
 ## Benchmarks Reales en Dispositivos Físicos (Release OFF vs ON)
 
-Metodología completa y distribuciones reales en [`benchmarks/REPORT.md`](benchmarks/REPORT.md).
+Metodología completa y distribuciones reales en [`benchmarks/REPORT.md`](benchmarks/REPORT.md). Las mediciones en dispositivos físicos corresponden a `v1.8.1`. Consulta también la [comparación en el emulador de Android](benchmarks/android-emulator.md).
 
 | Plataforma / Componente | Carga de Prueba (Release OFF vs ON) | Resultado Medido |
 |---|---|---|

@@ -48,6 +48,8 @@ Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritis
 4. **CI/CD-Release-Gate & Auditierter 24-Tool-MCP-Server**: `caliper-gate` CLI / GitHub Action blockiert statistisch signifikante Regressionen automatisch (`PASS` / `BLOCK` / `GATED` + artefaktreiner Binary-Size-Vergleich), und der Pure-Go-MCP-Server mit **24 Nur-Lese-Tools** (`POST /v1/mcp` + `caliper-mcp`) verbindet Cursor, Claude Code, Codex und Antigravity mit RBAC-Mandantentrennung, unveränderlichem Audit-Log und **ohne serverseitige LLM-Keys** — ergänzt um isolierte Cold/Warm/Hot-Startanalysen und Span-Latenzmetriken (`GET /v1/analytics/spans`).
 5. **Single-Binary in 60s → Horizontaler Cluster**: Lokal in Sekunden mit einer Go-Binary (Embedded WAL mit automatischer Kompaktierung) starten und in Produktion ohne SDK-Änderung auf **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm** skalieren.
 
+> **[Release-Gate](docs/release-safety.md)** · Standardmäßig prüft `caliper-gate` **14 Metriken**. Sind die Stabilitätsdaten vergleichbar und tritt ein neuer fataler Absturz mit demselben Fingerabdruck bei **mindestens 3 verschiedenen Installationen** auf, blockiert das Gate den Rollout auch ohne signifikanten Anstieg der gesamten Absturzrate.
+
 ---
 
 ## Mobile-SDK-Funktionsmatrix (Android · iOS · Flutter · React Native)
@@ -65,6 +67,7 @@ Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritis
 ```kotlin
 // Android (Application.onCreate) — inkl. Gradle-ASM9- & R8-Plugins
 CaliperAndroidAgent.install(this, config)
+// Activity.onCreate (after setContentView)
 window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
 
@@ -82,8 +85,8 @@ runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const
 
 ```ts
 // React Native — 550× weniger Bridge-Traffic & 5-Domänen-API-Nenner
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('home_feed');
+globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
+caliperRN.setRouteScene('home_feed');
 ```
 
 ---
@@ -136,7 +139,7 @@ docker compose up --build
 
 ## Gemessene Hardware-Benchmarks (Release OFF vs. ON)
 
-Vollständige Methodik und Rohdaten in [`benchmarks/REPORT.md`](benchmarks/REPORT.md).
+Vollständige Methodik und Rohdaten in [`benchmarks/REPORT.md`](benchmarks/REPORT.md). Die Messwerte auf physischen Geräten stammen aus `v1.8.1`. Siehe auch den [Vergleich im Android-Emulator](benchmarks/android-emulator.md).
 
 | Plattform / Komponente | Testszenario (Release OFF vs. ON) | Gemessenes Ergebnis |
 |---|---|---|

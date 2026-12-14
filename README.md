@@ -38,7 +38,7 @@
 
 ## 1-Minute Local Quickstart
 
-Boot the full backend + Console 2.4 preloaded with a realistic 14-day `v1.0.0 → v1.1.0 (regressed) → v1.2.0 (fixed)` canary replay:
+Boot the full backend + Console 2.4 preloaded with a simulated 14-day `v1.0.0 → v1.1.0 (regressed) → v1.2.0 (fixed)` canary replay:
 
 ```bash
 # Option A: Docker Compose (Recommended)
@@ -77,6 +77,8 @@ Most mid-to-large mobile apps run a **hybrid or cross-platform stack**: **Native
 2. **Pre-Incident Debugging Context Without Steady-State Overhead**: RBAC-audited **Session Timelines** (UUIDv4 `session_id`, 200-item / 32 KiB PII-scrubbed breadcrumbs), strictly isolated **Cold / Warm / Hot** launch distributions, Zero-Lie **`screen_load` TTID + non-imputed TTFD** (`ttfd_coverage_pct`), **per-span-name latency metrics (`GET /v1/analytics/spans`) + W3C Span Waterfalls**, and **double-gated default-OFF Zero-PII-by-construction** post-crash wireframe PNGs & `caliper.layout_snapshot.v1` JSON trees (never reading raw text or framebuffer pixels).
 3. **Pure-Go 6-Format In-Process Symbolication & CI Release Gate**: Resolves **R8/ProGuard**, **JS/Hermes SourceMap v3**, **Mach-O `.dSYM` / Android NDK ELF `.so` DWARF** (inline frame unwinding), **Flutter Dart AOT `--split-debug-info` DWARF** (multi-ABI Build-ID + `PC-1`, zero Dart SDK on server), **Swift 5+** (18/18 cross-verified against Apple `xcrun swift-demangle`) & **Itanium C++**, and **Breakpad `.sym`** inside one Go binary — feeding **`caliper-gate`** & its GitHub PR Action (`0` PASS / `2` BLOCK / `3` GATED, including same-artifact-kind `apk`/`aab`/`ipa` binary-size checks).
 4. **Full-Duplex OTLP & Actionable Alerts**: Receives OTLP/HTTP traces & logs, exports OTLP metrics & traces (including generic spans with checkpoint `events`), runs an async **OTLP Trace Push Exporter** (`--otlp-traces-endpoint` → Jaeger / Tempo / OTel Collector), and fires sample-gated webhooks to **Feishu, Slack, Discord, and generic HTTP**.
+
+> **[Release gate](docs/release-safety.md)** · Caliper checks **14 metrics** by default. Even if the overall crash rate shows no significant increase, `caliper-gate` blocks rollout when comparable data shows the same new fatal crash fingerprint on **3 or more distinct installs**.
 
 ---
 
@@ -120,7 +122,7 @@ Connect **Cursor, Claude Code, Codex, or Antigravity** in 5 lines:
 ```
 
 Example agent prompts that work end-to-end out of the box:
-- *"Evaluate the release gate for Android `1.1.0` vs `1.0.0`, scan per-scene regressions, and explain why it blocked."*
+- *"Evaluate the release gate for Android `1.1.0` vs `1.0.0`, scan per-scene regressions, and explain the verdict."*
 - *"Inspect the top Android crash fingerprint, pull its audited session timeline (`reason: INC-402`), and check the Zero-PII layout tree + slowest span before the crash."*
 - *"Compare Flutter UI vs Raster jank, screen load TTID/TTFD, and `checkout.submit` P95 latency on `1.1.0`."*
 
@@ -170,6 +172,7 @@ Full methodology, scripts (`./benchmarks/collect-device-bench.sh`), and raw uned
 ```kotlin
 // Android (Application.onCreate) — full guide: docs/sdk-android.md
 CaliperAndroidAgent.install(this, config)
+// Activity.onCreate (after setContentView)
 window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
 
@@ -187,8 +190,8 @@ runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const
 
 ```ts
 // React Native (optional TS layer over Native SDK) — full guide: docs/sdk-react-native.md
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('streaming_reader');
+globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
+caliperRN.setRouteScene('streaming_reader');
 ```
 
 <details>
@@ -240,7 +243,7 @@ caliper-symbols upload \
   --binary-file app/build/outputs/apk/release/app-release.apk
 
 # Block regressed releases in CI (exit 0 PASS / 2 BLOCK / 3 GATED)
-caliper-gate --server http://127.0.0.1:8080 --platform android --baseline 1.0.0 --candidate 1.1.0 --format markdown
+caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform android --baseline 1.0.0 --candidate 1.1.0 --format markdown
 ```
 
 </details>
@@ -287,6 +290,8 @@ caliper-gate --server http://127.0.0.1:8080 --platform android --baseline 1.0.0 
 | [`docs/sdk-react-native.md`](docs/sdk-react-native.md) | First-class React Native adapter (`wrapFetchForDenominator`, 550× bridge compression, Hermes SourceMap v3) |
 | [`demo-app/flutter-sample/README.md`](demo-app/flutter-sample/README.md) | Runnable Flutter Sample & Chaos Lab app (`--dart-define=CALIPER_ENABLED` benchmark toggle, UI/Raster jank triggers) |
 | [`benchmarks/REPORT.md`](benchmarks/REPORT.md) | Physical-device Release OFF vs ON benchmark report & North Star performance gates |
+| [`docs/mcp.md`](docs/mcp.md) | Connect over HTTP or stdio and run a release check with `caliper_evaluate_gate` |
+| [`benchmarks/android-emulator.md`](benchmarks/android-emulator.md) | Android Looper microbenchmark (**416.9 → 53.5 ns** of thread CPU per message), process CPU, cold starts and frame counts |
 | [`docs/architecture.md`](docs/architecture.md) | End-to-end topology, Zero-Lie histogram & statistical gate semantics, clean-room invariants |
 | [`docs/self-hosting.md`](docs/self-hosting.md) | Embedded WAL single-binary vs ClickHouse + PG + S3 HA cluster, Helm, RBAC, PR gate & Prometheus |
 | [`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md) | Source-verified capability comparison with Measure.sh (snapshot 2026-12-10) |

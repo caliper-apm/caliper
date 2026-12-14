@@ -48,6 +48,8 @@
 4. **CI/CD 통계 릴리즈 게이트 & 24도구 감사형 AI MCP Server**: `caliper-gate` CLI / GitHub Action으로 회귀 버전 배포를 자동 차단(`PASS` / `BLOCK` / `GATED` + 동일 포맷 바이너리 크기 비교)하며, **서버 측 LLM 키가 필요 없는** RBAC 멀티테넌트 격리·불변 감사 로그 지원 **24개 도구** 순수 Go MCP Server(`POST /v1/mcp` + `caliper-mcp`), 격리된 Cold/Warm/Hot 실행 분석, Span 단위 P50–P99 지연 통계(`GET /v1/analytics/spans`)를 제공합니다.
 5. **1분 단일 바이너리 시작 → 클러스터 수평 확장**: 노트북에서는 단일 Go 바이너리(WAL 자동 압축)로 즉시 시작하고, 프로덕션에서는 SDK 수정 없이 **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm**으로 확장합니다.
 
+> **[배포 판정](docs/release-safety.md)** · 기본적으로 **14개 지표**를 확인합니다. 두 버전의 안정성 데이터를 비교할 수 있고 동일한 신규 치명적 크래시가 **서로 다른 설치 3개 이상**에서 발생하면 전체 크래시율이 유의하게 오르지 않아도 `caliper-gate`가 배포를 차단합니다.
+
 ---
 
 ## 모바일 SDK 핵심 기능 매트릭스 (Android · iOS · Flutter · React Native)
@@ -65,6 +67,7 @@
 ```kotlin
 // Android (Application.onCreate) — Gradle ASM9/R8 플러그인 지원
 CaliperAndroidAgent.install(this, config)
+// Activity.onCreate (after setContentView)
 window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
 
@@ -82,8 +85,8 @@ runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const
 
 ```ts
 // React Native — 550× 브리지 압축 & 5대 실패 도메인 API 분모
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('home_feed');
+globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
+caliperRN.setRouteScene('home_feed');
 ```
 
 ---
@@ -136,7 +139,7 @@ docker compose up --build
 
 ## 실기기 벤치마크 (Release 빌드 OFF vs ON)
 
-전체 방법론 및 원본 수치: [`benchmarks/REPORT.md`](benchmarks/REPORT.md)
+전체 방법론 및 원본 수치: [`benchmarks/REPORT.md`](benchmarks/REPORT.md) 실기기 수치는 `v1.8.1`에서 측정했습니다. [Android 에뮬레이터 비교 결과](benchmarks/android-emulator.md)도 확인할 수 있습니다.
 
 | 플랫폼 / 구성 요소 | 테스트 조건 (Release OFF vs ON) | 실측 결과 |
 |---|---|---|

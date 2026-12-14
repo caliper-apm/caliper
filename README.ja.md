@@ -48,6 +48,8 @@
 4. **CI/CD 統計リリースゲート & 24 ツール監査付き AI MCP Server**：`caliper-gate` CLI / GitHub Action による自動カナリア遮断（`PASS` / `BLOCK` / `GATED` + 同一形式バイナリサイズ比較）と、**サーバー側 LLM キー不要**・RBAC テナント隔離・不変監査ログ対応の **24 ツール**純 Go MCP Server（`POST /v1/mcp` + `caliper-mcp`）を搭載。独立した Cold / Warm / Hot 起動分析や Span 単位の P50–P99 集計（`GET /v1/analytics/spans`）も完備。
 5. **1 分で動く単一バイナリ → クラスター水平拡張**：開発機では 1 つの Go バイナリ（Embedded WAL 圧縮対応）で即起動し、本番規模では SDK コード無変更のまま **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm** へ拡張できます。
 
+> **[リリース判定](docs/release-safety.md)** · 既定で **14 指標**を確認します。安定性データが比較可能で、同じ新規の致命的クラッシュが **3 件以上の異なるインストール**で発生した場合、全体のクラッシュ率に有意な上昇がなくても `caliper-gate` が配信を止めます。
+
 ---
 
 ## モバイル SDK 機能一覧（Android · iOS · Flutter · React Native）
@@ -65,6 +67,7 @@
 ```kotlin
 // Android (Application.onCreate) — Gradle ASM9/R8 プラグイン併用可
 CaliperAndroidAgent.install(this, config)
+// Activity.onCreate (after setContentView)
 window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
 
@@ -82,8 +85,8 @@ runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const
 
 ```ts
 // React Native — 550× 過橋圧縮 & 5 ドメイン API 分母
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('home_feed');
+globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
+caliperRN.setRouteScene('home_feed');
 ```
 
 ---
@@ -136,7 +139,7 @@ docker compose up --build
 
 ## 実機ベンチマーク（Release ビルド OFF vs ON）
 
-詳細な検証手順と生データ：[`benchmarks/REPORT.md`](benchmarks/REPORT.md)
+詳細な検証手順と生データ：[`benchmarks/REPORT.md`](benchmarks/REPORT.md) 実機の数値は `v1.8.1` で測定しました。[Android エミュレータでの比較](benchmarks/android-emulator.md)も参照できます。
 
 | プラットフォーム / コンポーネント | 検証条件（Release OFF vs ON） | 実測結果 |
 |---|---|---|
