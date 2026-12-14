@@ -2,151 +2,142 @@
 
 # Caliper APM
 
-**Native 우선 · Flutter & React Native 일급 호환 · 통계 무결성(Zero-Lie) 오픈소스 모바일 APM 플랫폼**
+**Android, iOS, Flutter, React Native를 지원하는 자체 호스팅 오픈 소스 모바일 APM**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
+앱 시작이 느려진 버전을 찾고, 크래시가 발생한 소스 코드 줄을 확인한 뒤, 수정 버전의 배포를 확대해도 되는지 판단하세요.
+
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
-[![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
-[![MCP: 24 Tools](https://img.shields.io/badge/MCP-24%20Audited%20Tools-722ed1)](#ai-코딩-에이전트-연동-cursor--claude-code--codex--antigravity)
+[![Release](https://img.shields.io/github/v/release/caliper-apm/caliper)](https://github.com/caliper-apm/caliper/releases)
+[![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 라이브 데모 콘솔 체험하기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · [아키텍처](docs/architecture.md) · [셀프 호스팅](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter 어댑터](docs/sdk-flutter.md) · [RN 어댑터](docs/sdk-react-native.md) · [실측 벤치마크](benchmarks/REPORT.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [변경 이력](CHANGELOG.md)
+**[온라인 데모 열기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=overview)** · [로컬 실행](#quickstart) · [배포 판정](#release-gate) · [SDK 연동](#sdks) · [성능 오버헤드](#benchmarks) · [MCP](docs/mcp.md)
 
-<br />
+[![Android 콜드 스타트 시간이 1.1.0에서 늘었다가 1.2.0에서 줄어든 모습을 보여 주는 Caliper 콘솔](docs/assets/console-overview-ko-dark.png)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=overview)
 
-<a href="https://caliper-apm.github.io/caliper/?lang=ko&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 클릭하여 라이브 데모 열기" width="100%" /></a>
+_14일간의 모의 트래픽으로 만든 읽기 전용 데모입니다. 계정이나 실제 기기 없이 살펴볼 수 있습니다._
 
-*제로 CGO 단일 Go 바이너리(유휴 ~15 MiB / 3만 이벤트 ~69 MiB)로 구동되는 실데이터 Console 2.4. DDSketch(±2%) P50/P90/P95/P99 추이, 릴리즈 롤아웃 마커, Native / Flutter / React Native 슬라이싱(UI vs Raster Jank 분해 포함), 다크/라이트 테마 및 6개국어 UI 지원.*
+[크래시 및 ANR](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=stability) · [앱 시작과 렌더링](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=fluency) · [네트워크 및 리소스](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=resources) · [상세 진단](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=diagnostics)
 
 </div>
 
----
+> **크래시를 직접 조사해 보세요.** [크래시 및 ANR](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=stability)에서 `OutOfMemoryError in FeedImageDecoder.decodeSync`를 선택하고 **Breadcrumbs**를 엽니다. 고해상도 이미지 18장을 빠르게 스크롤한 뒤 `RUNNING_CRITICAL` 메모리 경고가 나타납니다. **Session Timeline**에서 전후 이벤트를 확인하세요.
 
-## Console 2.4 스크린샷 (100% 실제 수집 데이터)
+<a name="quickstart"></a>
 
-| **화면 로딩 성능 (Zero-Lie TTID / TTFD · v1.12)** | **범용 W3C Span 워터폴 & OTLP 내보내기 (v1.12)** |
-| :---: | :---: |
-| <img src="docs/assets/console-screen-load-dark.png" alt="화면별 TTID / TTFD Zero-Lie 분석" width="100%" /> | <img src="docs/assets/console-span-waterfall-dark.png" alt="범용 W3C Span 워터폴 및 실시간 OTLP Trace 내보내기" width="100%" /> |
-| **콜드 스타트 3단계 & 19버킷 지연 분포** | **네트워크 모니터링 (5대 실패 도메인 & 지연 분포)** |
-| <img src="docs/assets/console-fluency-dark.png" alt="콜드 스타트 3단계 분해 및 19버킷 히스토그램" width="100%" /> | <img src="docs/assets/console-network-dark.png" alt="논리 API 성공률, 5대 실패 도메인 및 지연 분포" width="100%" /> |
-| **심층 진단 (CPU 플레임그래프 & 힙 누수 비교)** | **크래시 · ANR 추이 및 이슈 관리 (라이트 모드)** |
-| <img src="docs/assets/console-diagnostics-dark.png" alt="온라인 CPU 플레임그래프 및 릴리즈 간 힙 Dominator 비교" width="100%" /> | <img src="docs/assets/console-stability-light.png" alt="일별 크래시·ANR 추이 및 이슈 탐색기 (라이트 모드)" width="100%" /> |
+## 로컬에서 데모 실행하기
 
----
+아래 예제는 최신 릴리스 태그 이후의 변경 사항을 포함한 `main` 브랜치를 사용합니다. Docker Compose가 Go 서버, 웹 콘솔, 예제 API를 시작합니다. 초기 데이터 적재 과정에서 심볼 파일을 업로드하고 SDK와 같은 수집 API로 모의 이벤트 약 3만 건을 전송합니다.
 
-## 왜 Caliper APM인가요?
-
-대부분의 중대형 모바일 앱은 **핵심 성능 경로(피드·실행·네트워크·미디어)를 Native로, 빠른 비즈니스 및 크로스플랫폼 화면을 Flutter / React Native로** 운영합니다. Caliper APM은 5가지 핵심 원칙으로 모바일 관측의 빈틈을 메웁니다:
-
-1. **Native 우선 코어 + Flutter & RN 일급 어댑터**: `sdk-android`(Kotlin + NDK)와 `sdk-ios`(Swift SPM + C/Mach)는 **Flutter / React Native 의존성 0**. 하이브리드·크로스플랫폼 앱에서는 `sdk-flutter`(`caliper_flutter`)와 `sdk-react-native`를 동일한 Native 수명 주기, W3C `traceparent`, 심볼릭 타임라인에 통합합니다.
-2. **Zero-Lie 통계 엔진**: 순수 Go 무의존 **DDSketch($\alpha = 2\%$)** 기반 병합 가능 `P50 / P90 / P95 / P99`, **`DDSketchKSTest`** 버킷 내부 회귀 탐지, 프레임 자기상관 오탐 방지 **윈도우 클러스터 Z-검정**, **Benjamini-Hochberg FDR** 다중검정 보정을 내장했습니다. 누락일 0 보정 금지 · 제로프레임 및 알고리즘 격리(`flutter_frame_timings` 포함) · 최소 표본 게이트(`n >= 100`)를 엄격히 준수합니다.
-3. **순수 Go 제로 CGO 6종 내장 자동 심볼화**: 별도 Symbolicator 서버 없이 **R8/ProGuard**, **Source Map v3(JS/Hermes)**, **Mach-O `.dSYM` / Android ELF `.so` DWARF(인라인 전개 · Swift 5+ & Itanium C++ Demangler)**, **Flutter Dart AOT DWARF(`--split-debug-info` · 멀티 ABI Build-ID · `PC-1`)**, **Breakpad `.sym`**을 프로세스 내에서 즉시 복원합니다.
-4. **CI/CD 통계 릴리즈 게이트 & 24도구 감사형 AI MCP Server**: `caliper-gate` CLI / GitHub Action으로 회귀 버전 배포를 자동 차단(`PASS` / `BLOCK` / `GATED` + 동일 포맷 바이너리 크기 비교)하며, **서버 측 LLM 키가 필요 없는** RBAC 멀티테넌트 격리·불변 감사 로그 지원 **24개 도구** 순수 Go MCP Server(`POST /v1/mcp` + `caliper-mcp`), 격리된 Cold/Warm/Hot 실행 분석, Span 단위 P50–P99 지연 통계(`GET /v1/analytics/spans`)를 제공합니다.
-5. **1분 단일 바이너리 시작 → 클러스터 수평 확장**: 노트북에서는 단일 Go 바이너리(WAL 자동 압축)로 즉시 시작하고, 프로덕션에서는 SDK 수정 없이 **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm**으로 확장합니다.
-
----
-
-## 모바일 SDK 핵심 기능 매트릭스 (Android · iOS · Flutter · React Native)
-
-| 영역 | Android SDK (Kotlin + C++ NDK · **RN/Flutter 의존성 0**) | iOS SDK (Swift SPM + `8.4 KiB` C/Mach · **RN/Flutter 의존성 0**) | Flutter 어댑터 (`caliper_flutter` · **외부 Dart 의존성 0**) | React Native 어댑터 (선택 TS) |
-|---|---|---|---|---|
-| **실행 · 화면 로딩 & 프레임** | 3단계 `cold` 스타트 + `warm`/`hot` 격리, `screen_load`(TTID/TTFD), `FrameMetrics`(`DEADLINE`/`heuristic` 격리), `Looper` 이력, `CaliperWatchdog` | 3단계 `cold` 스타트 + `warm`/`hot` 격리, `screen_load`(TTID/TTFD), `CADisplayLink`(120Hz ProMotion), Mach Watchdog | Pure Flutter & Add-to-App, `flutter_frame_timings`(**UI vs Raster** 분해), `CaliperNavigatorObserver` 자동 TTID | JS Event-Loop `LongTask`, `screen_load`(TTID/TTFD), Native / Flutter / RN 슬라이싱 |
-| **디버깅 컨텍스트 & W3C Span (`v1.12`)** | UUIDv4 `session_id`, 200건/32 KiB 브레드크럼, `startSpan()` + 체크포인트, 기본 OFF 마스킹 와이어프레임 PNG & 레이아웃 트리 | UUIDv4 `session_id`, 200건/32 KiB 브레드크럼, `startSpan()` + 체크포인트, 기본 OFF 마스킹 PNG & 레이아웃 트리 | Native `session_id` 공유, 200건 브레드크럼, `startSpan()`, 기본 OFF 마스킹 PNG & 레이아웃 트리 | Native `session_id` 공유, 200건 브레드크럼, `startSpan()` + 체크포인트 |
-| **크래시 · ANR · FOOM** | NDK `libcaliper_native.so`(`libc++_shared.so` 무의존, `SIGQUIT` ANR 전달) + `ApplicationExitInfo` | 순수 C Mach 예외 + `sigaltstack` + **9분기 FOOM 상태 머신** + `MetricKit` 파서 | `FlutterError` / `PlatformDispatcher` + 네이티브 NDK/Mach/ANR/FOOM 100% 재사용 + **Dart AOT DWARF** 복원 | 미처리 JS/Hermes 에러 + Hermes `SourceMap v3` 자동 심볼 복원 |
-| **네트워크 · CPU · 빌드** | `OkHttp` 5단계 워터폴 + W3C `traceparent` + Gradle ASM9/R8 플러그인, `CaliperCpuProfiler` | `CaliperAutoURLSessionDelegate` 투과 프록시, `CaliperIOSCPUProfiler`(Mach PC 샘플링), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA 플러그인 | `dart:io` `CaliperHttpOverrides`(5대 실패 도메인 · W3C `traceparent` · **~500× 압축**), `CaliperNavigatorObserver`, `--split-debug-info` 일괄 업로드 | `wrapFetchForDenominator`(5대 실패 도메인 분모 · **`42 ns` / 550× 브리지 압축**) |
-| **안전 가드 & 공존** | 위험한 전역 Hook 배제, `CaliperExternalProbeBridge`로 Matrix/KOOM 등 기존 프로브 연동, FNV-1a 리스 + 유한 디스크 큐 | 동일: `CaliperExternalProbeBridge` 내장, PII 자동 마스킹 링 로그 + 감사 원격 로그 수집 | Native `CaliperClient`의 샘플링 리스 · 디스크 큐 · `traceparent` 완전 공유 | Native `CaliperClient`의 샘플링 리스 · 디스크 큐 · `traceparent` 공유 |
-
-### 한 줄 모바일 SDK 연동 (상세: [`sdk-android.md`](docs/sdk-android.md) · [`sdk-ios.md`](docs/sdk-ios.md) · [`sdk-flutter.md`](docs/sdk-flutter.md) · [`sdk-react-native.md`](docs/sdk-react-native.md))
-
-```kotlin
-// Android (Application.onCreate) — Gradle ASM9/R8 플러그인 지원
-CaliperAndroidAgent.install(this, config)
-window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
-```
-
-```swift
-// iOS (SwiftPM) — SwiftUI .caliperScene() & URLSession 투과 프록시 지원
-let client = CaliperIOSAgent.install(config: config)
-CaliperIOSAgent.markFirstContentFrame()
-```
-
-```dart
-// Flutter (Pure Flutter & Add-to-App) — UI vs Raster 추적 & Dart AOT DWARF 지원
-await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
-runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
-```
-
-```ts
-// React Native — 550× 브리지 압축 & 5대 실패 도메인 API 분모
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowHosts: ['api.example.com'] });
-caliperRN.setScene('home_feed');
-```
-
----
-
-## 시스템 아키텍처
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.png" />
-    <img src="docs/assets/architecture-light.png" alt="Caliper APM — 엔드투엔드 시스템 아키텍처" width="100%" />
-  </picture>
-</p>
-
-- **데이터 플레인 & 컨트롤 루프 분리**: 모바일 SDK는 gzip 배치 텔레메트리(`POST /v1/ingest`, W3C `traceparent`)를 전송하고, FNV-1a 결정론적 샘플링 리스(`GET /v1/policy`)와 원격 로그 수집 작업을 제어 루프로 수신합니다.
-- **순수 Go 제로 CGO 올인원 엔진**: 단일 바이너리(`CGO_ENABLED=0`) 안에서 Fail-Closed 멀티테넌트 RBAC, Zero-Lie `DDSketch (±2%)` 통계·프로파일링 엔진, 6종 포맷 프로세스 내 심볼라이저(R8, SourceMap v3, Mach-O `.dSYM`/ELF `.so` DWARF, Flutter Dart AOT DWARF, Swift 5+ / C++, Breakpad)를 사이드카 없이 실행합니다.
-- **듀얼 모드 스토리지 & 확장 생태계**: 단일 바이너리 Embedded WAL(~50–100 MiB RAM)에서 SDK 변경 없이 **ClickHouse + PostgreSQL + S3/MinIO** 클러스터로 수평 확장하며, Console 2.4 · `caliper-gate` · AI MCP(`2025-06-18`) · 알림 Webhook · OTLP 푸시를 통합 제공합니다.
-
----
-
-## 빠른 시작 (1분 이내)
-
-### Docker Compose (권장)
 ```bash
 git clone https://github.com/caliper-apm/caliper.git
 cd caliper
 docker compose up --build
-# http://localhost:8080 접속 시 v1.0.0 -> v1.1.0(회귀) -> v1.2.0(복구) 14일 시나리오 즉시 확인
 ```
 
-### 로컬 Docker 없이 실행 (Go 1.23+ & Node 22+)
+데모는 `8080`, `8090` 포트를 인증 없이 개방하므로 신뢰할 수 있는 네트워크에서 실행하세요. `caliper-seed`가 종료 코드 `0`으로 끝나면 [콘솔](http://127.0.0.1:8080/?lang=ko&theme=dark)을 엽니다. `docker compose down`을 실행하면 데이터 볼륨은 유지한 채 서비스가 중지됩니다.
+
+<details>
+<summary>소스에서 실행하려면 Go 1.23 이상, Node.js 22.12 이상, npm이 필요합니다</summary>
+
+저장소를 복제한 후 Compose 단계는 건너뛰고 저장소 루트에서 아래 스크립트를 실행하세요. 주소가 출력되면 [콘솔](http://127.0.0.1:8080/?lang=ko&theme=dark)을 엽니다. 종료하려면 Ctrl+C를 누르세요.
+
 ```bash
 ./scripts/dev-quickstart.sh
 ```
 
-### AI 코딩 에이전트 연동 (Cursor / Claude Code / Codex / Antigravity)
-```json
-{
-  "mcpServers": {
-    "caliper-apm": {
-      "command": "caliper-mcp",
-      "args": ["--server", "http://127.0.0.1:8080"],
-      "env": { "CALIPER_API_KEY": "${CALIPER_VIEWER_KEY}" }
-    }
-  }
-}
+</details>
+
+<a name="release-gate"></a>
+
+## 앱 시작이 느려졌는데 왜 GATED로 표시될까요?
+
+**Android → 앱 대시보드**에서 `1.0.0`과 `1.1.0`을 비교하고 **Decision details**를 펼치세요. 다음으로 `1.1.0`과 `1.2.0`을 비교하세요. 아래는 로컬에서 처음 실행했을 때의 결과입니다.
+
+| Android 데모 | `1.0.0` | `1.1.0` | `1.2.0` |
+| --- | ---: | ---: | ---: |
+| 콜드 스타트 P90 | 993 ms | 1,368 ms | 954 ms |
+| 콜드 스타트 횟수 | 1,109 | 743 | 645 |
+| 콜드 스타트를 보고한 고유 설치 수 | 87 | 65 | 39 |
+| 버전별 전체 고유 설치 수 | 96 | 69 | 43 |
+
+`1.1.0`의 **콜드 스타트 743건은 고유 설치 65개**에서 발생했습니다. 기본 규칙은 지표마다 각 버전에서 관측값 100개 이상과 해당 지표를 보고한 고유 설치 100개 이상을 요구합니다. 두 비교 모두 `GATED`로 판정돼 점수 산정을 보류합니다. 같은 기기에서 앱을 여러 번 실행해도 고유 설치 수는 늘지 않습니다.
+
+데모를 실행한 상태에서 다른 터미널을 열고 저장소 루트에서 첫 번째 비교를 다시 실행하세요.
+
+```bash
+docker compose exec -T caliper caliper-gate \
+  --server http://127.0.0.1:8080 \
+  --app-id dev.caliper.demo --platform android --env prod \
+  --baseline 1.0.0 --candidate 1.1.0 --format text
 ```
 
+<details>
+<summary>소스에서 CLI를 빌드해 같은 검사 실행하기</summary>
+
+```bash
+(cd server && go build -o bin/caliper-gate ./cmd/caliper-gate)
+server/bin/caliper-gate \
+  --server http://127.0.0.1:8080 \
+  --app-id dev.caliper.demo --platform android --env prod \
+  --baseline 1.0.0 --candidate 1.1.0 --format text
+```
+
+</details>
+
+결과에 `verdict=gated score=withheld`와 `insufficient_distinct_installs`가 표시되며 종료 코드는 `3`입니다. 기본적으로 필수 지표 14개를 검사합니다. `--format json`으로 각 그룹의 `distinct_installs.startup`을 확인할 수 있습니다.
+
+| 종료 코드 | 다음 단계 |
+| --- | --- |
+| `0` · `PASS` | 대상 버전의 판정이 `pass`인지 확인한 뒤 배포를 진행하세요. |
+| `2` · `BLOCK` | 성능 저하나 배포를 차단한 규칙을 조사하세요. |
+| `3` · `GATED` | 표본을 추가하거나 빌드, 샘플링 정책, 지표 정의가 비교 가능한지 확인하세요. |
+| `1` | 인수, 서버 연결, 응답을 확인하세요. |
+
+CI에서 [GitHub Action](packages/github-action/release-gate/action.yml)을 사용할 때는 `allow-gated`를 비활성화한 상태로 유지하세요. 임계값과 주요 화면 설정은 [수집 및 마이그레이션 가이드(중국어)](docs/release-safety.md)를 참조하세요.
+
+<a name="sdks"></a>
+
+## 앱에 SDK 연동하기
+
+네이티브 SDK는 독립적으로 사용할 수 있습니다. Flutter와 React Native는 호스트 앱과 세션을 공유할 수 있습니다. 배포하는 앱, 플랫폼, 환경, 버전, 빌드 번호에 맞는 심볼을 업로드하세요.
+
+| 연동 가이드 | 먼저 확인할 항목 | 심볼 |
+| --- | --- | --- |
+| [Android](docs/sdk-android.md) | 메인 스레드에서 지연된 메시지 처리와 `FrameMetrics`를 대조합니다. | R8 / NDK |
+| [iOS](docs/sdk-ios.md) | `CADisplayLink` 지연과 Watchdog 스택을 대조합니다. | dSYM |
+| [Flutter](docs/sdk-flutter.md) | [예제 앱](demo-app/flutter-sample/README.md)에서 UI 스레드와 래스터 스레드의 지연을 구분합니다. | Dart AOT DWARF |
+| [React Native](docs/sdk-react-native.md) | JS 장기 작업을 같은 시간대의 네이티브 프레임과 대조합니다. | Hermes Source Map |
+
+첫 프레임 표시 시점(TTID)과 주요 콘텐츠 표시 완료 시점(TTFD)을 각각 기록하세요. TTFD를 보고하지 않으면 결측값으로 남습니다. 요청의 최종 성공 여부는 DNS, TCP, TLS 소요 시간과 별도로 기록하세요.
+
+<details>
+<summary>콘솔에서 세션과 화면 진단 예시 보기</summary>
+
+| 세션 타임라인 | 스팬 워터폴 |
+| --- | --- |
+| ![세션 타임라인](docs/assets/console-session-timeline-dark.png) | ![스팬 워터폴](docs/assets/console-span-waterfall-dark.png) |
+| 화면 로드 및 TTFD 보고율 | 마스킹된 크래시 와이어프레임 |
+| ![화면 로드 및 TTFD 보고율](docs/assets/console-screen-load-dark.png) | ![마스킹된 크래시 와이어프레임](docs/assets/console-masked-artifact-dark.png) |
+
+마스킹된 와이어프레임 수집은 기본적으로 꺼져 있습니다. 세션과 레이아웃을 조회하려면 권한과 감사용 사유가 필요합니다.
+
+</details>
+
+## 배포 및 도구 연동
+
+- **[자체 호스팅](docs/self-hosting.md)** · 단일 노드에서는 내장 WAL을 사용하고, 클러스터는 Helm으로 배포해 ClickHouse, PostgreSQL, 객체 스토리지를 연결할 수 있습니다. 스토리지와 수집 서버를 먼저 업데이트한 다음 콘솔, CLI, SDK를 업데이트하세요.
+- **[아키텍처](docs/architecture.md)** · OTLP로 트레이스와 로그를 수신하고 트레이스와 지표를 내보냅니다. Slack, Feishu, Discord 또는 HTTP 웹훅으로 알림을 보낼 수 있습니다.
+- **[MCP](docs/mcp.md)** · HTTP 또는 표준 입출력을 통해 읽기 전용 도구 24개로 배포 판정과 크래시를 조회합니다.
+
+<a name="benchmarks"></a>
+
+## SDK의 성능 오버헤드는 얼마나 될까요?
+
+[실기기 보고서](benchmarks/REPORT.md)는 `v1.8.1` 기준입니다. [Android 에뮬레이터 비교](benchmarks/android-emulator.md)에서 최적화한 SDK를 켰을 때 단일 코어 기준 평균 CPU 사용률이 껐을 때보다 **0.34%p** 높았습니다. 두 실험 모두 콜드 스타트 P95 증가량이 목표인 15 ms를 넘었습니다. **[v1.12의 Android 및 iOS 실기기 Release 빌드 검증](docs/roadmap-v1.12.md)은 아직 완료되지 않았습니다.**
+
 ---
 
-## 실기기 벤치마크 (Release 빌드 OFF vs ON)
-
-전체 방법론 및 원본 수치: [`benchmarks/REPORT.md`](benchmarks/REPORT.md)
-
-| 플랫폼 / 구성 요소 | 테스트 조건 (Release OFF vs ON) | 실측 결과 |
-|---|---|---|
-| **Android 실기기 (`vivo V2343A`, API 34, AOT)** | 콜드 스타트 20회 + 스크롤 15회 + PSS + APK | 콜드 스타트 **`+6.0 ms` P50** · Jank **`+0.00%`** · PSS **`+2.67 MiB`** · APK **`+28.0 KiB`** · 자체 크래시 **`0`** |
-| **iOS 실기기 (`iPhone 13 Pro Max`, `-O`)** | 콜드 스타트 18회 + ProMotion 스크롤 + `phys_footprint` | 콜드 스타트 **`+3.98 ms` P50** · Jank **`+0.00%`** · 메모리 **`+0.34 MiB`** · CPU **`+0.10%`** · 바이너리 **`+247.5 KiB`** |
-| **Go 서버 (단일 바이너리 + WAL)** | 30,002건 Gzip 리플레이 + 릴리즈 통계 비교 | **40,489 events/s** · 비교 응답 **1.55–2.47 ms** · RSS **15.2 → 69.0 MiB** |
-| **RN 어댑터 (`sdk-react-native`)** | 10만 API 호출 + 1만 LongTask | **42 ns / API** · **브리지 호출 550× 절감** |
-
----
-
-## 라이선스
-
-[Apache License 2.0](LICENSE)으로 공개되어 있습니다.
+[지표 정의](spec/metrics-contract.md) · [세션 명세](spec/session-context-contract.md) · [Measure.sh 비교](docs/competitive/measure-sh.md) · [변경 이력](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안](SECURITY.md) · [Apache 2.0](LICENSE)
