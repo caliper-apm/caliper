@@ -1,0 +1,151 @@
+name: Publish Mobile SDKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer release version without leading v (e.g. 1.12.0)"
+        required: true
+        default: "1.12.0"
+      dry_run:
+        description: "Validate & stage artifacts without uploading to public registries"
+        type: boolean
+        required: true
+        default: true
+      publish_maven:
+        description: "Stage / upload Android SDK & Gradle plugins to Maven Central Portal"
+        type: boolean
+        required: true
+        default: true
+      publish_npm:
+        description: "Pack / publish @caliper-apm/react-native to npm"
+        type: boolean
+        required: true
+        default: true
+      publish_pubdev:
+        description: "Validate / publish caliper_flutter to pub.dev"
+        type: boolean
+        required: true
+        default: true
+      verify_swiftpm:
+        description: "Verify root SwiftPM package and standalone consumer on macOS"
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify-swiftpm:
+    if: ${{ inputs.verify_swiftpm }}
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify root Package.swift builds & passes tests
+        run: |
+          swift package dump-package >/dev/null
+          swift test
+      - name: Verify nested sdk-ios consumer
+        run: bash scripts/check-swift-consumer.sh
+
+  publish-maven-central:
+    if: ${{ inputs.publish_maven }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.12"
+      - name: Install Android SDK components (API 35 + CMake + NDK)
+        run: |
+          sdk_manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdk_manager" ]]; then
+            sdk_manager="$(find -L "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print -quit)"
+          fi
+          "$sdk_manager" 'platforms;android-35' 'cmake;3.22.1' 'ndk;24.0.8215888'
+      - name: Stage Maven Central bundle (caliper-core, caliper-android, gradle-plugin)
+        env:
+          CALIPER_SIGNING_KEY: ${{ secrets.CALIPER_SIGNING_KEY }}
+          CALIPER_SIGNING_PASSWORD: ${{ secrets.CALIPER_SIGNING_PASSWORD }}
+        run: |
+          STAGING="$RUNNER_TEMP/maven-staging"
+          mkdir -p "$STAGING"
+          (
+            cd packages/sdk-android
+            gradle -PwithAndroid=true -PcaliperNdkVersion=24.0.8215888 \
+              -PcaliperVersion="${{ inputs.version }}" -PcaliperMavenStagingDir="$STAGING" \
+              :caliper-core:test :caliper-core:publishAllPublicationsToStagingDirRepository \
+              :caliper-android:publishReleasePublicationToStagingDirRepository
+          )
+          (
+            cd packages/gradle-plugin
+            gradle -PcaliperVersion="${{ inputs.version }}" -PcaliperMavenStagingDir="$STAGING" \
+              test publishAllPublicationsToStagingDirRepository
+          )
+          # Generate MD5/SHA1 checksums required by Sonatype Central Portal bundle upload.
+          find "$STAGING" -type f \( -name '*.jar' -o -name '*.aar' -o -name '*.pom' -o -name '*.module' \) | while read -r f; do
+            md5sum "$f" | awk '{print $1}' > "${f}.md5"
+            sha1sum "$f" | awk '{print $1}' > "${f}.sha1"
+          done
+          (cd "$STAGING" && zip -r "$RUNNER_TEMP/caliper-maven-bundle-${{ inputs.version }}.zip" io/)
+          ls -lh "$RUNNER_TEMP/caliper-maven-bundle-${{ inputs.version }}.zip"
+      - name: Upload bundle to Sonatype Central Portal
+        if: ${{ !inputs.dry_run }}
+        env:
+          CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+        run: |
+          test -n "$CENTRAL_PORTAL_USERNAME" && test -n "$CENTRAL_PORTAL_PASSWORD"
+          AUTH_B64="$(printf '%s:%s' "$CENTRAL_PORTAL_USERNAME" "$CENTRAL_PORTAL_PASSWORD" | base64 -w0)"
+          curl -fsS --request POST \
+            --header "Authorization: Bearer ${AUTH_B64}" \
+            --form "bundle=@${RUNNER_TEMP}/caliper-maven-bundle-${{ inputs.version }}.zip" \
+            "https://central.sonatype.com/api/v1/publisher/upload?name=caliper-apm-${{ inputs.version }}&publishingType=USER_MANAGED"
+
+  publish-npm:
+    if: ${{ inputs.publish_npm }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Test & pack @caliper-apm/react-native
+        working-directory: packages/sdk-react-native
+        run: |
+          node --test tests/*.test.ts
+          npm pack --dry-run
+      - name: Publish @caliper-apm/react-native to npm
+        if: ${{ !inputs.dry_run }}
+        working-directory: packages/sdk-react-native
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public --provenance
+
+  publish-pubdev:
+    if: ${{ inputs.publish_pubdev }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Analyze, test & dry-run pub.dev publish
+        working-directory: packages/sdk-flutter
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          dart pub publish --dry-run
+      - name: Publish caliper_flutter to pub.dev
+        if: ${{ !inputs.dry_run }}
+        working-directory: packages/sdk-flutter
+        run: dart pub publish --force

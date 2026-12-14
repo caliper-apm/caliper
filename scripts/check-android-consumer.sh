@@ -7,7 +7,9 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$root/packages/sdk-android"
 "${GRADLE_BIN:-gradle}" "$@" -PwithAndroid=true :caliper-core:jar :caliper-android:assembleRelease
 cp caliper-android/build/outputs/aar/caliper-android-release.aar "$tmp/agent.aar"
-cp caliper-core/build/libs/caliper-core-1.9.0.jar "$tmp/core.jar"
+core_jar="$(find caliper-core/build/libs -maxdepth 1 -name 'caliper-core-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)"
+test -f "$core_jar"
+cp "$core_jar" "$tmp/core.jar"
 cd "$tmp"
 cat > settings.gradle.kts <<'KTS'
 pluginManagement {

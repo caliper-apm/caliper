@@ -2,7 +2,9 @@
 
 # Caliper APM
 
-**Open-source mobile APM built for mobile engineers: Native-first SDKs, first-class Flutter & React Native fusion, Zero-PII session timelines & W3C span analytics, ultra-low measured Release overhead, and Zero-Lie statistical release gating.**
+**Self-hosted mobile APM (Android, iOS, Flutter & React Native) in a single ~100 MiB Go binary.**
+
+*Pure-Go 6-format symbolication · Zero-Lie `DDSketch` CI release gates · Ultra-low measured Release overhead · 24-tool RBAC MCP server (zero server-side LLM keys).*
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Interactive%20Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -26,11 +28,14 @@
 
 ---
 
-## At a Glance
+## At a Glance — Why Switch?
 
-| Single-Binary Footprint | Zero-Lie Statistical Gate | Measured Release Overhead\* | AI-Native MCP (Zero LLM Keys) |
-|---|---|---|---|
-| **1 Zero-CGO Go binary** (`~50–100 MiB` RAM, `< 60 s` boot) with built-in 6-format symbolicator; scales out to ClickHouse + PostgreSQL 16 + S3/MinIO + Helm | Pure-Go **`DDSketch (±2%)`**, `DDSketchKSTest`, window-clustered Z-tests, **Benjamini-Hochberg FDR**, sample gates & CI **`caliper-gate`** PR Action | Android `vivo V2343A`: **`+6.0 ms`** P50, **`+28 KiB`** APK · iOS `iPhone 13 Pro Max`: **`+3.98 ms`** P50, **`+0.34 MiB`** mem · **`0`** self-crashes | **24 read-only MCP tools** (`POST /v1/mcp` + `caliper-mcp` stdio) with tenant RBAC & fail-closed audit logs for Cursor, Claude Code, Codex & Antigravity |
+| | Traditional Self-Hosted / SaaS APM | **Caliper APM (Apache-2.0)** |
+|---|---|---|
+| **Self-Host Footprint** | 15–20+ containers, 16–32 GB RAM, external symbolicator sidecar & message queues | **1 zero-CGO Go binary (`~50–100 MiB` RAM, `< 60 s` boot)** with built-in 6-format symbolication; scales out to ClickHouse + PostgreSQL 16 + S3/MinIO + Helm |
+| **Release Math & CI Gate** | Averaged daily P90s, zero-frame windows counted as 0% jank, noisy manual triage | **Zero-Lie `DDSketch (±2%)`**, `DDSketchKSTest`, window-clustered Z-tests, **BH-FDR**, sample gates & **`caliper-gate`** PR Action |
+| **Mobile SDK Overhead\*** | Heavy cross-platform wrappers, private-API hooks, or client-only libs with no backend | Android `vivo V2343A`: **`+6.0 ms`** P50, **`+28 KiB`** APK · iOS `iPhone 13 Pro Max`: **`+3.98 ms`** P50, **`+0.34 MiB`** mem · **`0`** self-crashes |
+| **AI Debugging (MCP)** | Requires server-side LLM API keys & sends telemetry to third-party model APIs | **24 read-only MCP tools** (`POST /v1/mcp` + `caliper-mcp` stdio) with tenant RBAC, fail-closed audit logs & **zero server-side LLM keys** for Cursor, Claude Code, Codex & Antigravity |
 
 > \* Hardware overhead was measured on `v1.8.1` Release builds ([`benchmarks/REPORT.md`](benchmarks/REPORT.md)); re-benchmarking for Flutter & `v1.12` collectors (`M4b-Bench`) is tracked transparently in [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md).
 
@@ -294,6 +299,7 @@ caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform
 | [`benchmarks/android-emulator.md`](benchmarks/android-emulator.md) | Android Looper microbenchmark (**416.9 → 53.5 ns** of thread CPU per message), process CPU, cold starts and frame counts |
 | [`docs/architecture.md`](docs/architecture.md) | End-to-end topology, Zero-Lie histogram & statistical gate semantics, clean-room invariants |
 | [`docs/self-hosting.md`](docs/self-hosting.md) | Embedded WAL single-binary vs ClickHouse + PG + S3 HA cluster, Helm, RBAC, PR gate & Prometheus |
+| [`docs/sdk-publishing.md`](docs/sdk-publishing.md) | Public registry publishing runbook & dry-run verification (SwiftPM, Maven Central, npm, pub.dev) |
 | [`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md) | Source-verified capability comparison with Measure.sh (snapshot 2026-12-10) |
 | [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md) | v1.12–v1.13 roadmap & milestone verification status (`M1a`–`M6a` & `P2-8b` shipped; `M4b-Bench` tracked) |
 | [`spec/session-context-contract.md`](spec/session-context-contract.md) | Cross-platform `session_id`, 200-item / 32 KiB Go-JSON breadcrumbs, launch types & span contract |

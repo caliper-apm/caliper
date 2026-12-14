@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'CaliperSDK'
-  s.version          = '1.11.0'
+  s.version          = '1.12.0'
   s.summary          = 'Caliper APM Native-First iOS SDK (Zero React Native / Flutter dependencies).'
   s.description      = 'Lightweight, fail-closed, Zero-Lie Native iOS APM SDK with C/Mach crash capture, FOOM detection, Watchdog, CADisplayLink fluency, phys_footprint/CPU sampling, and W3C traceparent propagation.'
   s.homepage         = 'https://github.com/caliper-apm/caliper'

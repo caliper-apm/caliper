@@ -1,11 +1,48 @@
 {
   "name": "@caliper-apm/react-native",
-  "version": "0.1.0",
+  "version": "1.12.0",
   "description": "Optional first-class React Native adapter (Fabric / TurboModule / Hermes) for Caliper APM Native SDKs.",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "android",
+    "ios",
+    "README.md",
+    "LICENSE"
+  ],
   "license": "Apache-2.0",
+  "homepage": "https://github.com/caliper-apm/caliper#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/caliper-apm/caliper.git",
+    "directory": "packages/sdk-react-native"
+  },
+  "bugs": {
+    "url": "https://github.com/caliper-apm/caliper/issues"
+  },
+  "keywords": [
+    "caliper-apm",
+    "apm",
+    "react-native",
+    "hermes",
+    "observability",
+    "crash-reporting",
+    "performance",
+    "opentelemetry",
+    "w3c-trace-context"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node --test tests/*.test.ts"
   },

@@ -2,7 +2,9 @@
 
 # Caliper APM
 
-**专为客户端工程师打造的开源移动端 APM：Native 优先、Flutter & React Native 一等融合、Zero-PII 会话时间线与 W3C Span 聚合分析、双端真机实测超低开销、统计学零谎言（Zero-Lie）。**
+**单二进制（~100 MiB 内存）开源自托管移动端 APM：全栈覆盖 Android / iOS / Flutter / React Native。**
+
+*纯 Go 内置 6 格式符号化 · 统计学零谎言（Zero-Lie）CI 发版门禁 · 双端真机实测超低开销 · 24 工具强审计 MCP（服务端零 LLM Key）。*
 
 [![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-Console%202.4%20%E6%BC%94%E7%A4%BA%E5%90%8E%E5%8F%B0-00b42a)](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -26,11 +28,14 @@
 
 ---
 
-## 核心指标速览
+## 核心差异速览
 
-| 单二进制极简自托管 | Zero-Lie 统计学发版门禁 | 物理真机实测开销\* | AI 原生 MCP（零服务端 LLM Key） |
-|---|---|---|---|
-| **1 个零 CGO Go 二进制**（`~50–100 MiB` 内存，`< 60 s` 启动），内置 6 格式符号化；支持平滑扩容至 ClickHouse + PG 16 + S3/MinIO + Helm | 纯 Go **`DDSketch (±2%)`**、`DDSketchKSTest`、窗口聚类 Z 检验、**Benjamini-Hochberg FDR**、样本门禁与 CI **`caliper-gate`** PR Action | Android `vivo V2343A`：**`+6.0 ms`** P50、**`+28 KiB`** APK · iOS `iPhone 13 Pro Max`：**`+3.98 ms`** P50、**`+0.34 MiB`** 内存 · **`0`** 自崩溃 | **24 个只读 MCP 工具**（`POST /v1/mcp` + `caliper-mcp` stdio），多租户 RBAC + Fail-Closed 审计，即插即用 Cursor / Claude Code / Codex / Antigravity |
+| 维度 | 传统自托管 / 商业 APM | **Caliper APM（Apache-2.0）** |
+|---|---|---|
+| **自托管资源门槛** | 动辄 15–20+ 容器、16–32 GB 内存、外置符号化 sidecar 与消息队列 | **1 个零 CGO Go 二进制（`~50–100 MiB` 内存，`< 60 s` 启动）**内置 6 格式符号化；支持平滑扩容至 ClickHouse + PG 16 + S3/MinIO + Helm |
+| **统计学与发版门禁** | 日均 P90 直接求平均、零帧窗口算 0% 卡顿、人工盯大盘 | **Zero-Lie 纯 Go `DDSketch (±2%)`**、`DDSketchKSTest`、窗口聚类 Z 检验、**BH-FDR**、样本门禁与 CI **`caliper-gate`** PR Action |
+| **端侧真机实测开销\*** | 重度跨端封装、易崩私有 API Hook，或有端无后端的诊断库 | Android `vivo V2343A`：**`+6.0 ms`** P50、**`+28 KiB`** APK · iOS `iPhone 13 Pro Max`：**`+3.98 ms`** P50、**`+0.34 MiB`** 内存 · **`0`** 自崩溃 |
+| **AI 原生排障（MCP）** | 服务端需托管第三方 LLM Key，存在数据出境与越权风险 | **24 个只读 MCP 工具**（`POST /v1/mcp` + `caliper-mcp` stdio），多租户 RBAC + Fail-Closed 审计且**服务端零 LLM Key**，即插即用 Cursor / Claude Code / Codex / Antigravity |
 
 > \* 真机基准数据基于 `v1.8.1` Release 包实测（[`benchmarks/REPORT.md`](benchmarks/REPORT.md)）；`caliper_flutter` 及 `v1.12` 新采集器的物理真机复测（`M4b-Bench`）持续透明追踪于 [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md)。
 
@@ -294,6 +299,7 @@ caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform
 | [`benchmarks/android-emulator.md`](benchmarks/android-emulator.md) | Android 模拟器 Looper 微基准（单条消息的线程 CPU 耗时 **416.9 → 53.5 ns**），附整进程 CPU、冷启动和帧数核验 |
 | [`docs/architecture.md`](docs/architecture.md) | 端到端系统拓扑、Zero-Lie 直方图与统计门禁原理、Clean-Room 架构设计 |
 | [`docs/self-hosting.md`](docs/self-hosting.md) | Embedded WAL 单二进制 vs ClickHouse + PG + S3 高可用集群、Helm 部署、RBAC、PR 门禁与 Prometheus |
+| [`docs/sdk-publishing.md`](docs/sdk-publishing.md) | 公共包仓发布手册与本地预检闭环（SwiftPM、Maven Central、npm、pub.dev） |
 | [`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md) | 与 Measure.sh 的源码核验能力对比（2026-12-10 快照） |
 | [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md) | v1.12–v1.13 路线图与里程碑验收状态（`M1a`–`M6a` 与 `P2-8b` 已交付，物理真机复测见 `M4b-Bench`） |
 | [`spec/session-context-contract.md`](spec/session-context-contract.md) | 四端统一 `session_id`、200 条/32 KiB Go-JSON 面包屑、启动类型与 Span 契约 |
