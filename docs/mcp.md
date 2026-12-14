@@ -4,7 +4,7 @@ The running Caliper server exposes 24 read-only tools over `POST /v1/mcp`. A loc
 
 ## Try the release gate
 
-Start the [local demo](../README.md#quickstart) first. In another terminal, run this request against the local server.
+Start the [local demo](../README.md#1-minute-local-quickstart) first. In another terminal, run this request against the local server.
 
 ```bash
 curl -fsS http://127.0.0.1:8080/v1/mcp \
@@ -27,7 +27,7 @@ curl -fsS http://127.0.0.1:8080/v1/mcp \
   }'
 ```
 
-On a fresh replay the tool reports `verdict: gated` and `exit_code: 3` in the result. The request itself succeeds. A deployment job should use [`caliper-gate`](../README.md#release-gate) to get a shell exit status.
+On a fresh replay the tool reports `verdict: gated` and `exit_code: 3` in the result. The request itself succeeds. A deployment job should use [`caliper-gate`](release-safety.md) to get a shell exit status.
 
 ## Connect a stdio client
 
