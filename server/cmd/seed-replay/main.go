@@ -443,6 +443,39 @@ func main() {
 	}
 }
 
+// Flutter reports Dart frames on either host. Other windows sample the
+// platform main thread, including native frames on React Native screens.
+func replayStallStack(platform, scene string) []string {
+	switch scene {
+	case "flutter_checkout":
+		return []string{"CheckoutSummary.paint (package:atlas_flutter/checkout/summary.dart:48)", "RenderObject.paint (package:flutter/src/rendering/object.dart:3350)"}
+	case "flutter_catalog":
+		return []string{"CatalogGridBuilder.buildTile (package:atlas_flutter/catalog/grid.dart:96)", "Element.rebuild (package:flutter/src/widgets/framework.dart:5192)"}
+	}
+	if platform == "ios" {
+		switch scene {
+		case "home_feed":
+			// Match the decoder and scroll callback in the demo dSYM.
+			return []string{"ImageDecoder.decodeFrame(_:) (ImageDecoder.swift:84)", "HomeFeedController.scrollViewDidScroll(_:) (HomeFeedController.swift:112)"}
+		case "media_gallery":
+			return []string{"GalleryDecoder.decodeWebP(_:) (GalleryDecoder.swift:114)", "GalleryController.collectionView(_:cellForItemAt:) (GalleryController.swift:73)"}
+		case "streaming_reader":
+			return []string{"MarkdownLayoutEngine.measureParagraph(_:) (MarkdownLayoutEngine.swift:205)", "ReaderTextView.draw(_:) (ReaderTextView.swift:88)"}
+		}
+	}
+	if platform == "android" {
+		switch scene {
+		case "home_feed":
+			return []string{"com.caliper.demo.feed.FeedImageDecoder.decodeSync(FeedImageDecoder.kt:92)", "com.caliper.demo.feed.FeedAdapter.onBindViewHolder(FeedAdapter.kt:148)"}
+		case "media_gallery":
+			return []string{"com.caliper.demo.gallery.GalleryDecoder.decodeWebP(GalleryDecoder.kt:114)", "com.caliper.demo.gallery.GalleryGridAdapter.bindTile(GalleryGridAdapter.kt:73)"}
+		case "streaming_reader":
+			return []string{"com.caliper.demo.reader.MarkdownLayoutEngine.measureParagraph(MarkdownLayoutEngine.kt:205)", "com.caliper.demo.reader.ReaderTextView.onDraw(ReaderTextView.kt:88)"}
+		}
+	}
+	return nil
+}
+
 func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter string, p releaseProfile, tier deviceTier, dayFactor float64, ts int64) protocol.Event {
 	id := fmt.Sprintf("replay-%s-%s-%07d", platform, p.version, seq)
 	slot := seq / 6
@@ -537,30 +570,7 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 		}
 		var stall []string
 		if p.jankRate*sc.jankMult > 0.020 && frames > 0 && rng.Float64() < 0.22 {
-			switch scene {
-			case "media_gallery":
-				stall = []string{
-					"com.caliper.demo.gallery.GalleryDecoder.decodeWebP(GalleryDecoder.kt:114)",
-					"com.caliper.demo.gallery.GalleryGridAdapter.bindTile(GalleryGridAdapter.kt:73)",
-				}
-			case "streaming_reader":
-				stall = []string{
-					"com.caliper.demo.reader.MarkdownLayoutEngine.measureParagraph(MarkdownLayoutEngine.kt:205)",
-					"com.caliper.demo.reader.ReaderTextView.onDraw(ReaderTextView.kt:88)",
-				}
-			case "flutter_checkout":
-				stall = []string{"CheckoutSummary.paint (package:atlas_flutter/checkout/summary.dart:48)", "RenderObject.paint (package:flutter/src/rendering/object.dart:3350)"}
-			case "flutter_catalog":
-				stall = []string{
-					"CatalogGridBuilder.buildTile (package:atlas_flutter/catalog/grid.dart:96)",
-					"Element.rebuild (package:flutter/src/widgets/framework.dart:5192)",
-				}
-			default:
-				stall = []string{
-					"com.caliper.demo.feed.FeedImageDecoder.decodeSync(FeedImageDecoder.kt:92)",
-					"com.caliper.demo.feed.FeedAdapter.onBindViewHolder(FeedAdapter.kt:148)",
-				}
-			}
+			stall = replayStallStack(platform, scene)
 		}
 		payload, _ := json.Marshal(protocol.FluencyWindowPayload{
 			Algorithm:            algo,
@@ -1240,9 +1250,13 @@ func buildRichFaultSessionBatches(platform string, prof releaseProfile, tier dev
 	s2Screen, _ := json.Marshal(protocol.ScreenLoadPayload{
 		ScreenName: "streaming_reader", TTIDMS: floatPtr(410), TTFDMS: floatPtr(1450), Result: "success",
 	})
+	readerStack := []string{"StreamingReader.parseTokenChunk(StreamingReader.kt:146)", "ReaderController.updateText(ReaderController.kt:72)"}
+	if platform == "ios" {
+		readerStack = []string{"StreamingReader.parseTokenChunk(_:) (StreamingReader.swift:146)", "ReaderController.updateText(_:) (ReaderController.swift:72)"}
+	}
 	s2Fluency, _ := json.Marshal(protocol.FluencyWindowPayload{
 		Algorithm: fluencyAlgo, WindowDurationMS: 10000, FrameCount: 420, JankFrameCount: 46, SevereJankFrameCount: 12,
-		RefreshRateHz: 60, StallStack: []string{"StreamingReader.parseTokenChunk", "JSONDecoder.decodeSync"},
+		RefreshRateHz: 60, StallStack: readerStack,
 	})
 	s2LongTask, _ := json.Marshal(protocol.JSLongTaskPayload{
 		WindowDurationMS: 10000, LongTaskCount: 7, TotalBlockingMS: 3240, MaxTaskMS: 1480,

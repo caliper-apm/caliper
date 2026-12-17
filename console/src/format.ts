@@ -112,3 +112,16 @@ export function statTestLabel(test?: string): string {
   if (test === 'threshold_only') return 'Threshold gate';
   return '—';
 }
+
+// A report contains a bounded sample of stacks, not every stall window.
+// Group identical ordered frame lists without conflating different callers.
+export function groupStackSamples(samples: string[][] = []) {
+  const groups = new Map<string, { frames: string[]; count: number }>();
+  for (const frames of samples) {
+    const key = JSON.stringify(frames);
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { frames, count: 1 });
+  }
+  return Array.from(groups.values());
+}

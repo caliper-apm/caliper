@@ -22,3 +22,15 @@ export function scenarioTarget(scenario: string | null, platform: Platform) {
     default: return null;
   }
 }
+
+export const experiences = ['load', 'scroll', 'refresh'] as const;
+export type Experience = typeof experiences[number];
+export const demoVersions = ['1.0.0', '1.1.0', '1.2.0'] as const;
+
+export function readExperience(value: string | null) {
+  return experiences.find(key => key === value);
+}
+
+export function readDemoVersion(value: string | null) {
+  return demoVersions.find(version => version === value) ?? '1.1.0';
+}

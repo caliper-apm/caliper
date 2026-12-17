@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 import { api } from '../api.ts';
+import type { Experience } from '../demoScope.ts';
+import { feed, refreshJourney } from '../performanceExample.ts';
 import { EChart } from '../components/EChart.tsx';
-import { formatQuantile, formatValue, missingLabel } from '../format.ts';
+import { formatQuantile, formatValue, groupStackSamples, missingLabel } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
 import type { CustomJourneyReport, DailyTrendPoint, FluencySceneReport, GlobalFilters, ScreenLoadReport, StartupReport } from '../types.ts';
 
 interface Props {
+  focus?: Experience;
   filters: GlobalFilters;
   refreshTick: number;
   lang: Lang;
@@ -14,7 +17,7 @@ interface Props {
 
 const STAGE_PALETTE = ['#165dff', '#0fc6c2', '#722ed1', '#ff7d00', '#00b42a', '#f53f3f'];
 
-export function FluencyPage({ filters, refreshTick, lang }: Props) {
+export function FluencyPage({ filters, refreshTick, lang, focus }: Props) {
   const [startup, setStartup] = useState<StartupReport | null>(null);
   const [launchTab, setLaunchTab] = useState<'cold' | 'warm' | 'hot'>('cold');
   const [scenes, setScenes] = useState<FluencySceneReport[]>([]);
@@ -46,6 +49,23 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
       .catch(err => { if (active) setError(String(err)); });
     return () => { active = false; };
   }, [JSON.stringify(filters), refreshTick]);
+
+  // A shared example link should open the matching sample only once. Never
+  // reopen a dismissed drawer on refresh or show another scene as a fallback.
+  const inspected = useRef(false);
+  useEffect(() => {
+    if (inspected.current || !focus) return;
+    if (focus === 'scroll') {
+      const row = scenes.find(s => s.scene === feed);
+      if (!row?.sample_stall_stacks?.length) return;
+      setStallDrawer(row);
+    } else if (focus === 'refresh') {
+      const row = journeys.find(j => j.journey_name === refreshJourney);
+      if (!row) return;
+      setJourneyDrawer(row);
+    }
+    inspected.current = true;
+  }, [focus, scenes, journeys]);
 
   const nat = startup?.native_init_p90_ms.value ?? 0;
   const rt = startup?.runtime_init_p90_ms.value ?? 0;
@@ -365,12 +385,12 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
         </div>
       </div>
 
-      <div className="grid-3-2">
+      <div className="grid-3-2" data-focus={focus === 'scroll' || undefined}>
         <div className="card">
           <div className="card-header">
             <div>
               <h2 className="card-title">{lang === 'zh' ? '分场景流畅度明细（按算法严格隔离）' : 'Per-Scene Fluency Breakdown (Algorithm-Isolated)'}</h2>
-              <p className="card-sub">{lang === 'zh' ? '零帧窗口永不计入流畅度分母 · 同一时间窗口的卡顿栈已自动符号化' : 'Zero-frame windows excluded · same-window stall stacks auto-symbolicated'}</p>
+              <p className="card-sub">{lang === 'zh' ? '只统计有帧的窗口。有采样时，可查看同一时间窗口的卡顿栈。' : 'Windows without frames are excluded. Open the stack when a sample is available.'}</p>
             </div>
           </div>
           <div className="table-wrap">
@@ -405,7 +425,7 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
                     <td>
                       {(s.sample_stall_stacks?.length ?? 0) > 0 ? (
                         <button className="btn" onClick={() => setStallDrawer(s)}>
-                          {lang === 'zh' ? `查看 (${s.stall_window_count})` : `Inspect (${s.stall_window_count})`}
+                          {lang === 'zh' ? `查看 (${s.sample_stall_stacks?.length})` : `Inspect (${s.sample_stall_stacks?.length})`}
                         </button>
                       ) : <span className="kpi-meta">—</span>}
                     </td>
@@ -428,14 +448,14 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
         </div>
       </div>
 
-      <div className="card">
+      <div className="card" data-focus={focus === 'load' || undefined}>
         <div className="card-header">
           <div>
             <h2 className="card-title">{t(lang, 'screenLoadTitle')}</h2>
             <p className="card-sub">
               {lang === 'zh'
-                ? 'Zero-Lie 分页面 TTID / TTFD 统计：仅统计 success 加载 · TTFD 永不臆测补齐 · n ≥ 10 样本门禁'
-                : 'Zero-Lie per-screen TTID / TTFD: success loads only · TTFD never imputed · n ≥ 10 display gate'}
+                ? '首次显示（TTID）与内容完整显示（TTFD）分开统计。完整显示由应用标记，样本少于 10 条时不展示分位数。'
+                : 'Time to first display and app-reported full display. Percentiles require at least 10 samples.'}
             </p>
           </div>
           <span className="badge blue">{screenLoads.length} {lang === 'zh' ? '个页面' : 'screens'}</span>
@@ -499,14 +519,14 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
         )}
       </div>
 
-      <div className="card">
+      <div className="card" data-focus={focus === 'refresh' || undefined}>
         <div className="card-header">
           <div>
-            <h2 className="card-title">{lang === 'zh' ? '核心业务链路与自定义页面多阶段追踪 (Custom Journeys)' : 'Custom Business Journey & Page Load Traces'}</h2>
+            <h2 className="card-title">{lang === 'zh' ? '关键操作耗时与阶段明细' : 'Journey duration by stage'}</h2>
             <p className="card-sub">
               {lang === 'zh'
-                ? '对标火山 APM Plus 自定义事件/页面耗时拆解 · 支持 Kotlin / Swift / RN 原生上报 custom_scene 有序子阶段 · 点击行查看分布直方图'
-                : 'Multi-stage business transactions via recordCustomJourney() · click any journey for 19-bucket histogram & error breakdown'}
+                ? '点击操作查看耗时分布。各阶段的 P90 独立计算，不能相加得到总耗时 P90。'
+                : 'Select a journey for its distribution. Stage P90s are independent and do not add up to the overall P90.'}
             </p>
           </div>
           <span className="badge purple">{journeys.length} {lang === 'zh' ? '条核心链路' : 'journeys'}</span>
@@ -519,13 +539,13 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
                 <th>{lang === 'zh' ? '样本数' : 'Samples'}</th>
                 <th>{lang === 'zh' ? '成功率' : 'Success'}</th>
                 <th>P50 / P90 / P99</th>
-                <th>{lang === 'zh' ? '多阶段 P90 瀑布拆解' : 'Stage P90 Waterfall'}</th>
+                <th>{lang === 'zh' ? '各阶段 P90' : 'Stage P90s'}</th>
               </tr>
             </thead>
             <tbody>
               {journeys.map(j => {
                 const stages = j.stages ?? [];
-                const sumStage = Math.max(stages.reduce((acc, st) => acc + (st.p90_ms.value ?? 0), 0), 1);
+                const maxStage = Math.max(1, ...stages.map(st => st.p90_ms.missing_reason ? 0 : st.p90_ms.value ?? 0));
                 return (
                   <tr key={j.journey_name} className="clickable" onClick={() => setJourneyDrawer(j)}>
                     <td className="mono">
@@ -544,24 +564,20 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
                     </td>
                     <td>
                       {stages.length > 0 ? (
-                        <>
-                          <div className="bar-track">
-                            {stages.map((st, idx) => (
-                              <div
-                                key={st.name}
-                                className="bar-seg"
-                                style={{
-                                  width: `${((st.p90_ms.value ?? 0) / sumStage) * 100}%`,
+                        <div className="journey-stages">
+                          {stages.map(({ name, p90_ms: q }, idx) => (
+                            <div key={name}>
+                              <span className="mono">{name}</span>
+                              <span className="metric-track" aria-hidden="true">
+                                {!q.missing_reason && q.value != null && <i style={{
+                                  width: `${100 * q.value / maxStage}%`,
                                   background: STAGE_PALETTE[idx % STAGE_PALETTE.length],
-                                }}
-                                title={`${st.name}: P90 ${Math.round(st.p90_ms.value ?? 0)}ms`}
-                              />
-                            ))}
-                          </div>
-                          <div className="mono kpi-meta">
-                            {stages.map(st => `${st.name} ${Math.round(st.p90_ms.value ?? 0)}ms`).join(' → ')}
-                          </div>
-                        </>
+                                }} />}
+                              </span>
+                              <strong>{formatQuantile(q, 'ms').main}</strong>
+                            </div>
+                          ))}
+                        </div>
                       ) : <span className="kpi-meta">—</span>}
                     </td>
                   </tr>
@@ -579,16 +595,33 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
                 <h2 className="card-title">{lang === 'zh' ? '同一时间窗口的卡顿栈' : 'Same-Window Stall Stacks'} · {stallDrawer.scene}</h2>
-                <div className="mono kpi-meta">{stallDrawer.algorithm} · {stallDrawer.stall_window_count} stall windows</div>
+                <div className="mono kpi-meta">
+                  {filters.platform === 'ios' ? 'iOS' : 'Android'} · {filters.appVersion && `${filters.appVersion} · `}{stallDrawer.algorithm}
+                </div>
               </div>
               <button className="btn" onClick={() => setStallDrawer(null)}>{lang === 'zh' ? '关闭' : 'Close'}</button>
             </div>
-            {(stallDrawer.sample_stall_stacks ?? []).map((stack, i) => (
+            <div className="stall-metrics">
+              <div className="kpi-card">
+                <div className="kpi-label">{lang === 'zh' ? '场景卡顿帧占比' : 'Scene jank rate'}</div>
+                <div className="kpi-value">{formatValue(stallDrawer.jank_rate_pct, '%', stallDrawer.missing_reason)}</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">{lang === 'zh' ? '帧耗时 P90' : 'Frame time P90'}</div>
+                <div className="kpi-value">{formatQuantile(stallDrawer.frame_p90_ms, 'ms').main}</div>
+              </div>
+            </div>
+            <div className="card-sub">{lang === 'zh'
+              ? `${stallDrawer.stall_window_count} 个卡顿窗口，以下仅展示返回的 ${stallDrawer.sample_stall_stacks?.length} 份采样。相同堆栈已合并。`
+              : `${stallDrawer.stall_window_count} stall windows. Showing ${stallDrawer.sample_stall_stacks?.length} returned samples, grouped by identical stacks.`}</div>
+            {groupStackSamples(stallDrawer.sample_stall_stacks).map(({ frames, count }, i) => (
               <div key={i}>
-                <div className="kpi-meta" style={{ marginBottom: 6 }}>Sample #{i + 1}</div>
+                <div className="kpi-meta" style={{ marginBottom: 6 }}>
+                  {lang === 'zh' ? `堆栈 ${i + 1} · ${count} 份采样` : `Stack ${i + 1} · ${count} ${count === 1 ? 'sample' : 'samples'}`}
+                </div>
                 <div className="stack-box">
-                  {stack.map((line, j) => (
-                    <div key={j}><span style={{ color: '#6b7280' }}>#{j} </span><span className="stack-inapp">{line}</span></div>
+                  {frames.map((line, j) => (
+                    <div key={j} className="stall-frame"><span>#{j}</span><span className="stack-inapp">{line}</span></div>
                   ))}
                 </div>
               </div>

@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Plataforma de código abierto para monitorizar el rendimiento y diagnosticar fallos en Android, iOS, Flutter y React Native. Puedes alojarla en tu infraestructura.**
+**APM de código abierto para analizar el rendimiento y medir mejoras en la experiencia de uso en Android, iOS, React Native y Flutter. Puedes alojarlo en tu infraestructura.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=es&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -16,11 +16,11 @@
 
 **[Ver la demo](https://caliper-apm.github.io/caliper/?lang=es&theme=dark)** · **[Enviar el primer evento del SDK](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
-<br />
+[¿Cuándo está lista la pantalla de inicio?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=load) · [¿Por qué se entrecorta el desplazamiento?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll) · [¿Qué ralentiza la actualización?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=refresh)
+
+Compara la misma interacción en tres versiones con 14 días de datos simulados.
 
 <a href="https://caliper-apm.github.io/caliper/?lang=es&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Haz clic para abrir la Demo Interactiva" width="100%" /></a>
-
-[Investigar un fallo](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=crash) · [Analizar tirones en Flutter](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=flutter) · [Verificar la solución](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=release)
 
 </div>
 

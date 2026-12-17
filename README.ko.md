@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Android, iOS, Flutter, React Native 앱의 성능을 모니터링하고 장애를 진단하는 자체 호스팅 오픈 소스 플랫폼입니다.**
+**Android, iOS, React Native, Flutter 앱의 성능을 분석하고 사용자 경험이 얼마나 개선됐는지 측정하는 자체 호스팅 오픈 소스 APM입니다.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -16,11 +16,11 @@
 
 **[온라인 데모](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · **[첫 SDK 이벤트 전송](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
-<br />
+[홈 화면은 언제 준비되나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) · [스크롤이 왜 끊기나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) · [새로고침은 어디서 느려지나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh)
+
+14일간의 모의 데이터로 세 버전에서 같은 동작의 성능을 비교하세요.
 
 <a href="https://caliper-apm.github.io/caliper/?lang=ko&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 클릭하여 라이브 데모 열기" width="100%" /></a>
-
-[크래시 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=crash) · [Flutter 화면 끊김 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=flutter) · [수정 효과 검증](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=release)
 
 </div>
 

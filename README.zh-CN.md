@@ -2,9 +2,11 @@
 
 # Caliper APM
 
-**开源、可自托管的移动端性能监控与故障诊断平台**
+**开源、可自托管的移动端性能分析与体验优化平台**
 
-监控 Android、iOS、Flutter 和 React Native 应用的崩溃、启动、卡顿、资源占用和网络请求。沿着用户会话追查故障，定位到源码和请求阶段，再用同一组指标验证修复效果。
+让每一次性能优化，都有据可依。
+
+从用户打开首页、滑动列表、下拉刷新等操作入手，找出性能瓶颈，沿采样栈定位代码，再对比不同版本，看看用户少等了多久、滑动流畅了多少。支持 Android、iOS、React Native 和 Flutter。
 
 **[在线体验](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo) · [自托管部署](docs/self-hosting.md)
 
@@ -17,26 +19,28 @@
 
 </div>
 
-## 从你正在排查的问题开始
+## 用户觉得慢，到底慢在哪？
 
-| 直接打开案例 | 在控制台里看什么 |
-| --- | --- |
-| [用户刷图片时闪退了](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash) | 查看 `1.1.0` 的符号化堆栈，找到 `FeedImageDecoder.kt:92` 或 [iOS 的 `ImageDecoder.swift:84`](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash&platform=ios)。打开「会话时间线」，查看崩溃前的操作和请求。 |
-| [Flutter 页面为什么卡？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=flutter) | 商品列表的 UI 构建超时更多，结算页的 Raster 光栅化超时更多。对比两个阶段的卡顿率，再打开采样栈查找线索。 |
-| [修复后能否继续放量？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=release) | 在 Native 技术栈下，依次切换「首日灰度」「发现回归」「修复复核」。从样本不足 `GATED`、出现新崩溃 `BLOCK`，到修复版 14 项指标可比且无阻断项 `PASS`。 |
+打开案例，点击版本条形图即可切换样本。下表展示 Android 示例中 `1.1.0` 与 `1.2.0` 的对比。
 
-演示应用通过 `/v1/ingest` 上报 14 天模拟流量。在线 Demo 展示服务端计算的静态快照。要接收自己的数据，请[启动本地采集服务](docs/first-event.zh-CN.md)。
+| 体验问题 | 从哪里开始查 | 优化前 → 优化后 |
+| --- | --- | --- |
+| [首页多久能用？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=load) | 首次显示 P90 只有 503 ms，主要内容却要等更久。对照完整显示时间和上报覆盖率，排查首帧之后的加载。 | 完整显示 P90 **1,213 → 751 ms** |
+| [列表为什么卡？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll) | 卡顿窗口的采样栈指向 `FeedImageDecoder.kt:92`。检查列表绑定时是否在主线程解码图片。[查看 iOS 的 Swift 栈](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll&platform=ios) | 卡顿帧占比 **3.73% → 1.55%** |
+| [刷新慢在哪一步？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=refresh) | 网络请求 P90 为 94 ms，JSON 解析却要 265 ms。先查解析逻辑，再看整次刷新的耗时。 | 刷新耗时 P90 **614 → 351 ms** |
 
-<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-zh-dark.png" alt="Caliper 应用大盘，包含三个排查入口、分技术栈卡顿率和每日性能趋势" width="100%" /></a>
+在线 Demo 展示 14 天模拟流量经 `/v1/ingest` 上报、由服务端计算的只读快照。要分析自己的应用，请[启动本地采集服务](docs/first-event.zh-CN.md)。
 
-## 接入时能看到什么
+<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-zh-dark.png" alt="Caliper 首页列表的卡顿采样栈、三个版本的卡顿帧占比和每日趋势" width="100%" /></a>
 
-- **原生与跨端**　[Android](docs/sdk-android.md) 和 [iOS](docs/sdk-ios.md) 可独立使用。[Flutter](docs/sdk-flutter.md) 和 [React Native](docs/sdk-react-native.md) 适配层共享原生会话与上报通道，分别提供帧阶段和 JS 长任务等信息。
-- **页面与网络**　区分首次显示与完整可用，查看慢请求的 DNS、TCP、TLS 与首字节耗时。完整可用时间、用户操作和 HTTP 200 中的业务失败需要应用[显式标记](docs/release-safety.md#sdk-接入与核对)。
-- **资源与故障**　按场景排查 CPU、内存和卡顿栈。已有探针的团队可以[从堆摘要追查引用链](docs/first-event.zh-CN.md#heap-probe)。路径由探针提供，SDK 默认不会扫描整个堆。
-- **修复验证**　[版本检查](docs/release-safety.md)会核对独立安装数、采样策略与算法。原生帧和 Flutter 帧的口径不同，应分开比较。[查看真机开销与测试版本](benchmarks/REPORT.md)。
+## 如何分析自己的应用
 
-两版的崩溃影响率都从 5% 降到 2.5%，为什么要拦下一版？[在本机复现实验](examples/crash-rollout/README.zh-CN.md) · [用自己的调试包试接并反馈](https://github.com/caliper-apm/caliper/discussions/1)
+- **找到卡顿场景**　[Android](docs/sdk-android.md) 和 [iOS](docs/sdk-ios.md) 可独立使用。按页面、机型和版本查看卡顿率。有采样时，可查看同一时间窗口的主线程栈。[React Native](docs/sdk-react-native.md) 可结合 JS 长任务分析，[Flutter](docs/sdk-flutter.md) 可分别排查 UI 构建和光栅化。不同帧算法分开统计。
+- **拆解用户等待时间**　对照首次显示与完整显示，查看请求的 DNS、TCP、TLS 和首字节耗时。由应用[标记内容就绪和关键操作](docs/release-safety.md#sdk-接入与核对)，就能继续追踪解析、图片预取和列表更新等阶段。
+- **排查资源开销**　按场景对照 CPU、内存与卡顿变化。已有探针的团队还可以[从堆摘要追查引用链](docs/first-event.zh-CN.md#heap-probe)。路径由探针提供，SDK 默认不会扫描整个堆。
+- **验证优化效果**　对比同一场景、同一帧算法下的版本指标。[版本检查](docs/release-safety.md)还会核对独立安装数和采样策略。[查看真机开销与测试版本](benchmarks/REPORT.md)。
+
+[用自己的调试包试接并反馈](https://github.com/caliper-apm/caliper/discussions/1)
 
 <a id="local-demo"></a>
 <a id="1-分钟本地极速体验"></a>
@@ -52,7 +56,14 @@ cd caliper
 
 **验证自己的 SDK**　运行 `./scripts/first-event.sh`，打开 [本地接入页](http://127.0.0.1:8088/?lang=zh)。按[接入指南](docs/first-event.zh-CN.md)启动 Android 或 Swift 示例，看到“已收到事件”后，点击「查看启动样本」核对首次启动。此服务仅在本机运行，初始数据为空，仅对指定应用的 `dev` 环境全量采样。
 
-**运行完整演示**　运行 `./scripts/dev-quickstart.sh`，打开[本地演示大盘](http://127.0.0.1:8080/?lang=zh)。也可以用 `docker compose up --build` 启动演示。启动后可在大盘打开三个案例。使用脚本时，还能在另一个终端复核原生版本的判定。
+**运行完整演示**　运行 `./scripts/dev-quickstart.sh`，打开[本地大盘](http://127.0.0.1:8080/?lang=zh&tour=scroll)。在「列表为什么卡？」中点击条形图切换版本，再切到 iOS 查看对应的帧数据。也可以用 `docker compose up --build` 启动演示。
+
+<details>
+<summary>更多案例与命令行版本检查</summary>
+
+[崩溃会话时间线](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash) · [Flutter 帧阶段](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=flutter) · [版本检查](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=release) · [本地复现实验](examples/crash-rollout/README.zh-CN.md)
+
+使用本地脚本启动后，在另一个终端运行以下命令。
 
 ```bash
 server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
@@ -60,6 +71,8 @@ server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo
 ```
 
 回归版返回 `BLOCK`（退出码 2）。把 `--candidate` 改为 `1.2.0` 可验证 `PASS`（退出码 0）。保留 `--adapter native`。混合技术栈的卡顿算法不同，修复版会返回 `GATED`（退出码 3）。
+
+</details>
 
 ## 控制台截图
 

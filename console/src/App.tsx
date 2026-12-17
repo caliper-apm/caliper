@@ -1,4 +1,6 @@
-import { scenarioTarget, scenarios, type Scenario } from './demoScope.ts';
+import { demoVersions, readDemoVersion, readExperience, scenarioTarget, type Experience, type Scenario } from './demoScope.ts';
+import { PerformanceExamples } from './components/PerformanceExamples.tsx';
+import { feed } from './performanceExample.ts';
 import { firstApp } from './onboarding.ts';
 import { FirstEvent } from './components/FirstEvent.tsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -38,6 +40,9 @@ function readInitialQuery() {
   const rawRange = target ? 14 : Number(sp.get('range') ?? '14');
   return {
     setup,
+    example: readExperience(sp.get('tour')) ?? readExperience(sp.get('focus')) ?? 'scroll',
+    exampleVersion: readDemoVersion(sp.get('sample') ?? sp.get('version')),
+    focus: rawTab === 'fluency' ? readExperience(sp.get('focus')) : undefined,
     tab: target?.tab ?? (rawTab && VALID_TABS.includes(rawTab) ? rawTab : ('overview' as Tab)),
     issue: target?.issue ?? (rawTab === 'stability' ? sp.get('issue') : null),
     platform,
@@ -72,6 +77,9 @@ function computeDateWindow(rangeDays: 0 | 7 | 14, latestDay?: string): { startDa
 
 export function App() {
   const init = useMemo(() => readInitialQuery(), []);
+  const [example, setExample] = useState<Experience>(init.example);
+  const [exampleVersion, setExampleVersion] = useState(init.exampleVersion);
+  const [focus, setFocus] = useState(init.focus);
   const [lang, setLang] = useState<Lang>(init.lang);
   const [theme, setTheme] = useState<'light' | 'dark'>(init.theme);
   const [tab, setTab] = useState<Tab>(init.tab);
@@ -104,26 +112,6 @@ export function App() {
     document.documentElement.lang = lang;
     window.localStorage.setItem('caliper-lang', lang);
   }, [lang]);
-
-  useEffect(() => {
-    const sp = new URLSearchParams();
-    if (init.setup) sp.set('setup', init.setup);
-    sp.set('tab', tab);
-    if (tab === 'stability' && focusIssueFP) sp.set('issue', focusIssueFP);
-    sp.set('platform', platform);
-    if (env !== 'prod' || init.setup) sp.set('env', env);
-    if (appVersion) sp.set('version', appVersion);
-    if (adapter) sp.set('adapter', adapter);
-    if (scene) sp.set('scene', scene);
-    if (deviceModel) sp.set('device', deviceModel);
-    if (osVersion) sp.set('os', osVersion);
-    if (rangeDays !== 14) sp.set('range', String(rangeDays));
-    sp.set('lang', lang);
-    if (theme === 'dark') sp.set('theme', 'dark');
-    const qs = sp.toString();
-    const basePath = window.location.pathname || '/';
-    window.history.replaceState(null, '', qs ? `${basePath}?${qs}` : basePath);
-  }, [tab, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, lang, theme, focusIssueFP]);
 
   function openIssueDetail(fingerprint: string) {
     setFocusIssueFP(fingerprint);
@@ -206,6 +194,7 @@ export function App() {
   const refreshAfterReceipt = useCallback(() => setRefreshTick(n => n + 1), []);
 
   function resetFilters() {
+    setFocus(undefined);
     setEnv(init.setup ? 'dev' : 'prod');
     setAppVersion('');
     setAdapter('');
@@ -218,9 +207,46 @@ export function App() {
 
   const replay = !init.setup && env === 'prod' && (IS_DEMO_MODE || (
     releases.length > 0 && releases.every(r => r.app_id === 'dev.caliper.demo') &&
-    ['1.0.0', '1.1.0', '1.2.0'].every(v => versions.includes(v))
+    demoVersions.every(v => versions.includes(v))
   ));
   const showPaths = replay && tab === 'overview' && !hasActiveSubFilters;
+
+  const activeFocus = replay && tab === 'fluency' && appVersion === exampleVersion && !adapter &&
+    scene === (focus === 'refresh' ? '' : feed) && rangeDays === 14 && !deviceModel && !osVersion ? focus : undefined;
+
+  useEffect(() => {
+    const sp = new URLSearchParams();
+    if (init.setup) sp.set('setup', init.setup);
+    sp.set('tab', tab);
+    if (showPaths) {
+      sp.set('tour', example);
+      if (exampleVersion !== '1.1.0') sp.set('sample', exampleVersion);
+    }
+    if (activeFocus) sp.set('focus', activeFocus);
+    if (tab === 'stability' && focusIssueFP) sp.set('issue', focusIssueFP);
+    sp.set('platform', platform);
+    if (env !== 'prod' || init.setup) sp.set('env', env);
+    if (appVersion) sp.set('version', appVersion);
+    if (adapter) sp.set('adapter', adapter);
+    if (scene) sp.set('scene', scene);
+    if (deviceModel) sp.set('device', deviceModel);
+    if (osVersion) sp.set('os', osVersion);
+    if (rangeDays !== 14) sp.set('range', String(rangeDays));
+    sp.set('lang', lang);
+    if (theme === 'dark') sp.set('theme', 'dark');
+    const qs = sp.toString();
+    const basePath = window.location.pathname || '/';
+    window.history.replaceState(null, '', qs ? `${basePath}?${qs}` : basePath);
+  }, [tab, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, lang, theme, focusIssueFP, showPaths, example, exampleVersion, activeFocus]);
+
+  function inspectExample() {
+    setFocus(example);
+    setAppVersion(exampleVersion);
+    setScene(example === 'refresh' ? '' : feed);
+    setFiltersOpen(false);
+    setTab('fluency');
+    window.scrollTo(0, 0);
+  }
 
   function launchScenario(scenario?: Scenario) {
     const target = scenarioTarget(scenario ?? null, platform);
@@ -358,7 +384,7 @@ export function App() {
                   <button
                     key={item.id}
                     className={`nav-item ${tab === item.id ? 'active' : ''}`}
-                    onClick={() => { setFocusIssueFP(null); setTab(item.id); }}
+                    onClick={() => { setFocusIssueFP(null); setFocus(undefined); setTab(item.id); }}
                   >
                     <span className="nav-icon" aria-hidden="true">{item.icon}</span>
                     <span>{item.label}</span>
@@ -458,22 +484,13 @@ export function App() {
           </div>
 
           <main className="content">
-            {showPaths && <nav className="demo-paths" aria-label={t(lang, 'allExamples')}>
-              {scenarios.map(scenario => (
-                <button className={`demo-path ${scenario}`} key={scenario} onClick={() => launchScenario(scenario)}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    {scenario === 'crash' ? <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 3.5v.2" /> :
-                      scenario === 'flutter' ? <path d="M2 12h4l4-9 4 18 4-9h4" /> :
-                      <path d="M21 12a9 9 0 1 1-9-9c2 0 3.5.5 5 1.5M8 11l4 4 9-10" />}
-                  </svg>
-                  <span>
-                    <strong>{t(lang, scenario === 'crash' ? 'inspectCrash' : scenario === 'flutter' ? 'inspectFrames' : 'verifyFix')}</strong>
-                    <small>{t(lang, scenario === 'crash' ? 'crashHint' : scenario === 'flutter' ? 'framesHint' : 'verifyHint')}</small>
-                  </span>
-                  <span aria-hidden="true">→</span>
-                </button>
-              ))}
-            </nav>}
+            {showPaths && <PerformanceExamples key={platform + example} filters={filters} lang={lang} refreshTick={refreshTick}
+              example={example} version={exampleVersion} onVersion={setExampleVersion}
+              onExample={key => {
+                if (key !== example) setExampleVersion('1.1.0');
+                setExample(key);
+              }}
+              onInspect={inspectExample} onScenario={launchScenario} />}
             {replay && !showPaths && !IS_DEMO_MODE && <button className="demo-back" onClick={() => launchScenario()}>← {t(lang, 'allExamples')}</button>}
             {init.setup && <FirstEvent key={'receipt-' + platform + env} app={init.setup} platform={platform} lang={lang}
               dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt}
@@ -504,7 +521,7 @@ export function App() {
               />
             )}
             {tab === 'fluency' && (
-              <FluencyPage key={JSON.stringify(filters)} filters={filters} refreshTick={refreshTick} lang={lang} />
+              <FluencyPage key={JSON.stringify(filters)} focus={activeFocus} filters={filters} refreshTick={refreshTick} lang={lang} />
             )}
             {tab === 'resources' && (
               <ResourcesNetworkPage

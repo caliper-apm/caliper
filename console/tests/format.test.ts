@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDelta, formatPValue, formatQuantile, formatValue, statTestLabel } from '../src/format.ts';
+import { formatDelta, formatPValue, formatQuantile, formatValue, groupStackSamples, statTestLabel } from '../src/format.ts';
 
 test('Zero-Lie formatting never turns null or overflow into zero', () => {
   assert.equal(formatValue(null, '%', 'no_observations'), '— (No observations)');
@@ -27,4 +27,13 @@ test('Statistical p-value and test label formatting', () => {
   assert.equal(formatPValue(undefined), '—');
   assert.equal(statTestLabel('two_proportion_z'), '2-Prop Z-test');
   assert.equal(statTestLabel('histogram_ks'), 'Histogram KS');
+});
+
+test('stall samples group only identical stacks and preserve distinct callers', () => {
+  const main = ['decode', 'bind'];
+  const other = ['decode', 'prefetch'];
+  assert.deepEqual(groupStackSamples(), []);
+  assert.deepEqual(groupStackSamples([main, other, [...main]]), [
+    { frames: main, count: 2 }, { frames: other, count: 1 },
+  ]);
 });

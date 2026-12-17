@@ -2,6 +2,7 @@ package main
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/caliper-apm/caliper/server/internal/protocol"
@@ -31,6 +32,32 @@ func TestFlutterReplayStageBudgetsAndFrameSignals(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestReplayStallFramesFollowHostAndRenderer(t *testing.T) {
+	for _, tc := range []struct{ platform, ext, decoder string }{
+		{"ios", ".swift:", "ImageDecoder.swift:84"},
+		{"android", ".kt:", "FeedImageDecoder.kt:92"},
+	} {
+		for _, scene := range []string{"home_feed", "media_gallery", "streaming_reader", "flutter_catalog", "flutter_checkout"} {
+			ext := tc.ext
+			if strings.HasPrefix(scene, "flutter_") {
+				ext = ".dart:"
+			}
+			frames := replayStallStack(tc.platform, scene)
+			if len(frames) == 0 || (scene == "home_feed" && !strings.Contains(frames[0], tc.decoder)) {
+				t.Fatalf("%s %s: unexpected stack %v", tc.platform, scene, frames)
+			}
+			for _, frame := range frames {
+				if !strings.Contains(frame, ext) {
+					t.Errorf("%s %s: wrong renderer in %s", tc.platform, scene, frame)
+				}
+			}
+		}
+		if stack := replayStallStack(tc.platform, "unknown"); len(stack) != 0 {
+			t.Errorf("unrecognized scene inherited frames %v", stack)
 		}
 	}
 }

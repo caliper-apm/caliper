@@ -130,6 +130,39 @@ async function seedDemoExtras() {
   await reqSafe('/v1/alerts/evaluate', { method: 'POST' });
 }
 
+// Reject a mixed-platform stack even if it occurs only in one device slice.
+function checkStallFrames(platform, fluency) {
+  for (const row of fluency.scenes ?? []) {
+    const extension = row.algorithm === 'flutter_frame_timings' ? '.dart:' : platform === 'ios' ? '.swift:' : '.kt:';
+    for (const stack of row.sample_stall_stacks ?? []) {
+      if (!stack.length || stack.some(frame => !frame.includes(extension))) {
+        throw new Error(`${platform} ${row.scene}: expected ${extension} in the sampled stack`);
+      }
+    }
+  }
+}
+
+function checkPerformanceExamples(platform, slices) {
+  const algorithm = platform === 'ios' ? 'ios_display_link' : 'android_frame_metrics_deadline';
+  const source = platform === 'ios' ? 'ImageDecoder.swift:84' : 'FeedImageDecoder.kt:92';
+  for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
+    const slice = slices[sliceKey(version)];
+    const screen = slice.screenLoads.screens?.find(s => s.screen_name === 'home_feed');
+    const feed = slice.fluency.scenes?.find(s => s.scene === 'home_feed' && s.algorithm === algorithm);
+    const refresh = slice.customJourneys.journeys?.find(j => j.journey_name === 'feed_refresh_pipeline');
+    if (screen?.ttid_p90_ms?.value == null || screen.ttfd_p90_ms?.value == null ||
+        !feed?.total_frames || feed.jank_rate_pct == null || refresh?.duration_p90_ms?.value == null ||
+        !['network_fetch', 'json_decode', 'image_prefetch', 'list_diff'].every(name =>
+          refresh.stages?.some(stage => stage.name === name && stage.p90_ms?.value != null))) {
+      throw new Error(`${platform} ${version}: incomplete load, scroll or refresh report`);
+    }
+    if (version === '1.1.0' && !feed.sample_stall_stacks?.some(stack => stack.some(frame => frame.includes(source)))) {
+      throw new Error(`${platform} missing feed stall sample for ${source}`);
+    }
+  }
+  console.log(`[experience] ${platform}: load, scroll and refresh checked · ${source}`);
+}
+
 async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
   const base = {
     platform,
@@ -193,6 +226,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
   }
 
   // The drill-down must use the same version, date and device scope as its row.
+  checkStallFrames(platform, fluency);
   const issueDetails = {};
   for (const issue of issues.issues || []) {
     const fp = issue.fingerprint;
@@ -321,6 +355,7 @@ async function main() {
       }
     }
     console.log(`[scopes] ${platform}: ${checked} filter combinations checked`);
+    checkPerformanceExamples(platform, slices);
     const scenes = slices[sliceKey('1.1.0', 'flutter')].fluency.scenes || [];
     for (const name of ['flutter_catalog', 'flutter_checkout']) {
       const scene = scenes.find(s => s.scene === name && s.algorithm === 'flutter_frame_timings');

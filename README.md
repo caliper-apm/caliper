@@ -2,9 +2,11 @@
 
 # Caliper APM
 
-**Open-source mobile performance monitoring and diagnostics, hosted on your own infrastructure**
+**Open-source, self-hosted mobile APM for Android, iOS, React Native and Flutter**
 
-Monitor crashes, startup, slow frames, CPU, memory and network requests across Android, iOS, Flutter and React Native. Trace a problem through a user session to a source line or request phase, then check whether the fix worked.
+Measure the impact of every performance change.
+
+Find out where users wait or lose frames. Follow sampled stacks and timing breakdowns to the code worth investigating, then compare the same interaction across versions.
 
 **[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo) · [Self-host](docs/self-hosting.md)
 
@@ -17,26 +19,28 @@ Monitor crashes, startup, slow frames, CPU, memory and network requests across A
 
 </div>
 
-## Start with a problem
+## Where does the app feel slow?
 
-| Open an example | What to look for |
-| --- | --- |
-| [A crash while scrolling images](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) | Open the `1.1.0` stack at `FeedImageDecoder.kt:92` or [`ImageDecoder.swift:84` on iOS](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash&platform=ios). Check the session timeline for actions and requests before the crash. |
-| [A Flutter screen drops frames](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter) | The catalog misses more UI deadlines. Checkout misses more Raster deadlines. Compare the rates and inspect a sampled stack from each screen. |
-| [Does the fix hold up?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) | Step through the native rollout. The first canary lacks samples (`GATED`). A new crash blocks `1.1.0` (`BLOCK`). All 14 required checks are comparable in `1.2.0` with no blockers (`PASS`). |
+Open an example and select a version bar to inspect its samples. The figures below compare Android builds `1.1.0` and `1.2.0`.
 
-The demo sends 14 days of simulated app activity through `/v1/ingest`. GitHub Pages serves a static snapshot of the results. [Start a local collector](docs/first-event.md) to receive your own data.
+| Try an example | What to investigate | Before → after |
+| --- | --- | --- |
+| [When is the home feed ready?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | First display takes 503 ms at P90. Check what still needs to load and how many successful loads report full display. | Full display P90 **1,213 → 751 ms** |
+| [Why does scrolling stutter?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll) | The stall sample points to `FeedImageDecoder.kt:92`. Check whether image decoding blocks the main thread during row binding. [Inspect the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios) | Janky frames **3.73% → 1.55%** |
+| [What slows down a refresh?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=refresh) | Network P90 is 94 ms. JSON decoding takes 265 ms at P90. Start there, then measure the entire refresh. | Refresh P90 **614 → 351 ms** |
 
-<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper overview with three investigations, per-stack jank rates and daily performance trends" width="100%" /></a>
+The demo shows a read-only snapshot of 14 days of simulated activity sent through `/v1/ingest` and aggregated by the server. [Start a local collector](docs/first-event.md) to analyze your own app.
 
-## What you can investigate
+<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Home feed stall stack, jank rates across three builds and daily trends in Caliper" width="100%" /></a>
 
-- **Native and hybrid apps** · Use [Android](docs/sdk-android.md) or [iOS](docs/sdk-ios.md) independently. The [Flutter](docs/sdk-flutter.md) and [React Native](docs/sdk-react-native.md) adapters share native sessions and delivery, adding Flutter frame timings and JS long tasks.
-- **Screens and requests** · Separate first display from full readiness and inspect DNS, TCP, TLS and time to first byte. [Instrument your app](docs/release-safety.md#sdk-接入与核对) to report full readiness, user actions and business failures inside HTTP 200 responses.
-- **Resources and failures** · Inspect CPU, memory and stall stacks by scene. Follow a [retainer path from a heap summary](docs/first-event.md#heap-probe) supplied by an existing probe. The SDK does not scan the entire heap by default.
-- **Fix verification** · [Release checks](docs/release-safety.md) compare distinct installs, sampling policies and algorithms. Check native and Flutter frames separately because they use different measurements. See the [device benchmarks and tested builds](benchmarks/REPORT.md).
+## Investigate your own app
 
-Two builds cut the crash rate from 5% to 2.5%. Why block one? [Run the experiment](examples/crash-rollout) · [Try your own debug build and report back](https://github.com/caliper-apm/caliper/discussions/1)
+- **Find the screens that stutter.** Use [Android](docs/sdk-android.md) and [iOS](docs/sdk-ios.md) independently. Filter by scene, device and version. When available, inspect a main-thread stack sampled in the same window. Look for JS long tasks in [React Native](docs/sdk-react-native.md) or separate UI and Raster delays in [Flutter](docs/sdk-flutter.md). Each frame algorithm has its own rate.
+- **Break down wait time.** Compare first and full display. Inspect DNS, TCP, TLS and time to first byte. [Mark content readiness and custom journeys](docs/release-safety.md#sdk-接入与核对) to track stages such as JSON decoding, image prefetch and list updates.
+- **Check resource costs.** Compare CPU and memory with frame timing by scene. Follow a [retainer path from a heap summary](docs/first-event.md#heap-probe) supplied by an existing probe. The SDK does not scan the entire heap by default.
+- **Verify the improvement.** Compare versions using the same scene and frame algorithm. [Release checks](docs/release-safety.md) also check distinct installs and sampling policies. See the [device benchmarks and tested builds](benchmarks/REPORT.md).
+
+[Try your own debug build and report back](https://github.com/caliper-apm/caliper/discussions/1)
 
 <a id="local-demo"></a>
 <a id="1-minute-local-quickstart"></a>
@@ -52,7 +56,14 @@ cd caliper
 
 **Verify the SDK** · Run `./scripts/first-event.sh` and open the [local setup page](http://127.0.0.1:8088/?lang=en). Follow the [Android or Swift example](docs/first-event.md) until you see **Events received**. Select **View startup samples** to inspect the first launch. This loopback server starts empty and samples 100% only for the selected app in `dev`.
 
-**Run the full demo** · Run `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en). Docker users can also run `docker compose up --build` for the demo. The quickstart script builds the CLI so you can run the same check from a second terminal.
+**Run the full demo.** Start `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en&tour=scroll). Select a version in the scrolling example, then switch to iOS to see the corresponding sample. You can also start the demo with `docker compose up --build`.
+
+<details>
+<summary>More examples and optional command-line release checks</summary>
+
+[Crash timeline](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) · [Flutter frame stages](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter) · [Release checks](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) · [Local experiment](examples/crash-rollout)
+
+After running the quickstart script, open a second terminal and run the following command.
 
 ```bash
 server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
@@ -60,6 +71,8 @@ server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo
 ```
 
 Expect `BLOCK` (exit 2). Change `--candidate` to `1.2.0` for `PASS` (exit 0). Keep `--adapter native`. Combining different frame algorithms yields `GATED` (exit 3) on the fixed build.
+
+</details>
 
 ## Console screenshots
 
