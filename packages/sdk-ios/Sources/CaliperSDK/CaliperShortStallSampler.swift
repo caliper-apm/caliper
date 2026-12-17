@@ -58,13 +58,15 @@ final class CaliperShortStallSampler: @unchecked Sendable {
     deinit { stop() }
 
     /// Invalidates any in-flight capture before the scene or foreground session changes.
-    func finishWindow() -> CaliperStallEvidence? {
+    func finishWindow(continuingOnMain: Bool = false) -> CaliperStallEvidence? {
         lock.lock()
-        defer { lock.unlock() }
         generation &+= 1
         let result = sample
         sample = nil
         busySince = nil
+        lock.unlock()
+        // setScene can be followed immediately by blocking work in the same callback.
+        if continuingOnMain && Thread.isMainThread { observe(.beforeSources) }
         return result
     }
 

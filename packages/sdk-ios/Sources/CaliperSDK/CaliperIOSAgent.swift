@@ -474,7 +474,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             return
         }
         let elapsedMS = Int64(max(1.0, min(120_000.0, nowMS - _fluencyWindowStartMS)))
-        let short = _shortStalls?.finishWindow()
+        let short = _shortStalls?.finishWindow(continuingOnMain: nextScene != nil)
         let stall = _windowStall ?? short
         _windowGeneration &+= 1
         _windowStall = nil

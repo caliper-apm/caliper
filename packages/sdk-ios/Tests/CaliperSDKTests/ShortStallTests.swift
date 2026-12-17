@@ -64,6 +64,12 @@ final class ShortStallTests: XCTestCase {
     }
 
     #if os(iOS)
+    @inline(never)
+    private static func renderGallery() {
+        CaliperIOSAgent.setScene("gallery")
+        Thread.sleep(forTimeInterval: 0.3) // Verify this call against the simulator dSYM.
+    }
+
     func testUIKitAgentAttachesStackOnlyToBlockedWindowWithoutANR() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         CaliperIOSAgent.resetForTesting()
@@ -77,8 +83,12 @@ final class ShortStallTests: XCTestCase {
             autoInstrumentViewControllers: false, enableThermalMonitor: false, enableDailyDiskAudit: false,
             stateDirectoryURL: dir, enableShortStallStacks: true))
         c.applyLease(policy(["fluency", "anr"]))
-        CaliperIOSAgent.setScene("gallery")
-        blockMain()
+        let done = expectation(description: "route opened")
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
+            ShortStallTests.renderGallery()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 4)
         CaliperIOSAgent.setScene("other")
         CaliperIOSAgent.setScene("done")
         let events = c.pendingEventsSnapshot()
@@ -88,6 +98,13 @@ final class ShortStallTests: XCTestCase {
             return p.stallFrames?.first?.addressKind == "pc" && p.stallStack?.isEmpty == false
         }
         XCTAssertEqual(samples.compactMap(\.scene), ["gallery"])
+        // Carry the exact SDK payload to the loopback collector on the build host.
+        let batch = BatchEnvelope(sentAtMS: Int64(Date().timeIntervalSince1970 * 1000),
+                                  resource: config.resource, events: samples)
+        let attachment = XCTAttachment(data: try JSONEncoder().encode(batch), uniformTypeIdentifier: "public.json")
+        attachment.name = "stall-envelope"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
     #endif
 }

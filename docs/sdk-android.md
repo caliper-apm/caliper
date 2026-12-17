@@ -6,6 +6,8 @@
 
 The [power and thermal integration guide](power.md#android) covers the opt-in source preview, policy switch, measurement limits and verification. These new APIs are absent from the published 1.12.1 package.
 
+See [same-window native stall stacks](short-stalls.md) for the optional short-stall sampler, local collection status and source-line verification on the candidate branch.
+
 ---
 
 ## 1. Quickstart (`Application.onCreate`)
