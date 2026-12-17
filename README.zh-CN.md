@@ -2,11 +2,11 @@
 
 # Caliper APM
 
-**Android 和 iOS 新版本开始灰度，下一步该继续放量吗？**
+**开源、可自托管的移动端性能监控与故障诊断平台**
 
-Caliper 是可自托管的移动端性能监控平台。比较新旧版本的启动耗时、卡顿和崩溃，查看对应的源码行，再用同一组指标复核修复效果。支持 Flutter 和 React Native。
+监控 Android、iOS、Flutter 和 React Native 应用的崩溃、启动、卡顿、资源占用和网络请求。沿着用户会话追查故障，定位到源码和请求阶段，再用同一组指标验证修复效果。
 
-**[打开灰度发布 Demo](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo)
+**[在线体验](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo) · [自托管部署](docs/self-hosting.md)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
@@ -17,17 +17,24 @@ Caliper 是可自托管的移动端性能监控平台。比较新旧版本的启
 
 </div>
 
-## 一次灰度发布的三个阶段
+## 从你正在排查的问题开始
 
-[在线 Demo](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark) 默认打开第 2 步。点击 **定位崩溃**，查看 Android 的 `FeedImageDecoder.kt:92` 或 iOS 的 `ImageDecoder.swift:84`，再打开面包屑和会话时间线。返回应用大盘，切换到 **修复复核**。
+| 直接打开案例 | 在控制台里看什么 |
+| --- | --- |
+| [用户刷图片时闪退了](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash) | 查看 `1.1.0` 的符号化堆栈，找到 `FeedImageDecoder.kt:92` 或 [iOS 的 `ImageDecoder.swift:84`](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash&platform=ios)。打开「会话时间线」，查看崩溃前的操作和请求。 |
+| [Flutter 页面为什么卡？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=flutter) | 商品列表的 UI 构建超时更多，结算页的 Raster 光栅化超时更多。对比两个阶段的卡顿率，再打开采样栈查找线索。 |
+| [修复后能否继续放量？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=release) | 在 Native 技术栈下，依次切换「首日灰度」「发现回归」「修复复核」。从样本不足 `GATED`、出现新崩溃 `BLOCK`，到修复版 14 项指标可比且无阻断项 `PASS`。 |
 
-| 阶段 | 对比 | 判定与依据 |
-| --- | --- | --- |
-| 首日灰度 | `1.0.0 → 1.1.0` | **GATED**　独立安装数不足 100，继续收集数据。 |
-| 发现回归 | `1.0.0 → 1.1.0` | **BLOCK**　冷启动 P90 变慢，并出现新的图片解码崩溃。 |
-| 修复复核 | `1.0.0 → 1.2.0` | **PASS**　14 项必需指标均可比，默认规则未发现阻断项。 |
+演示应用通过 `/v1/ingest` 上报 14 天模拟流量。在线 Demo 展示服务端计算的静态快照。要接收自己的数据，请[启动本地采集服务](docs/first-event.zh-CN.md)。
 
-演示应用通过 `/v1/ingest` 上报 14 天的模拟流量。GitHub Pages 展示服务端计算出的静态快照，不能接收你的上报。[门禁规则与退出码](docs/release-safety.md) · [真机开销与测试版本](benchmarks/REPORT.md)
+<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-zh-dark.png" alt="Caliper 应用大盘，包含三个排查入口、分技术栈卡顿率和每日性能趋势" width="100%" /></a>
+
+## 接入时能看到什么
+
+- **原生与跨端**　[Android](docs/sdk-android.md) 和 [iOS](docs/sdk-ios.md) 可独立使用。[Flutter](docs/sdk-flutter.md) 和 [React Native](docs/sdk-react-native.md) 适配层共享原生会话与上报通道，分别提供帧阶段和 JS 长任务等信息。
+- **页面与网络**　区分首次显示与完整可用，查看慢请求的 DNS、TCP、TLS 与首字节耗时。完整可用时间、用户操作和 HTTP 200 中的业务失败需要应用[显式标记](docs/release-safety.md#sdk-接入与核对)。
+- **资源与故障**　按场景排查 CPU、内存和卡顿栈。已有 Matrix、KOOM 等探针的团队可接入堆诊断数据。引用路径取决于探针实际上传的内容，SDK 默认不会扫描整个堆。
+- **修复验证**　[版本检查](docs/release-safety.md)会核对独立安装数、采样策略与算法。原生帧和 Flutter 帧的口径不同，应分开比较。[查看真机开销与测试版本](benchmarks/REPORT.md)。
 
 两版的崩溃影响率都从 5% 降到 2.5%，为什么要拦下一版？[在本机复现实验](examples/crash-rollout/README.zh-CN.md) · [用自己的调试包试接并反馈](https://github.com/caliper-apm/caliper/discussions/1)
 
@@ -43,26 +50,24 @@ git clone https://github.com/caliper-apm/caliper.git
 cd caliper
 ```
 
-**验证自己的 SDK**　运行 `./scripts/first-event.sh`，打开 [本地接入页](http://127.0.0.1:8088/?lang=zh)。按[接入指南](docs/first-event.zh-CN.md)启动 Android 或 Swift 示例，看到“已收到事件”即代表数据已入库。此服务仅在本机运行，初始数据为空，仅对指定应用的 `dev` 环境全量采样。
+**验证自己的 SDK**　运行 `./scripts/first-event.sh`，打开 [本地接入页](http://127.0.0.1:8088/?lang=zh)。按[接入指南](docs/first-event.zh-CN.md)启动 Android 或 Swift 示例，看到“已收到事件”后，点击「查看启动样本」核对首次启动。此服务仅在本机运行，初始数据为空，仅对指定应用的 `dev` 环境全量采样。
 
-**复现灰度发布**　运行 `./scripts/dev-quickstart.sh`，打开[本地演示大盘](http://127.0.0.1:8080/?lang=zh)。也可以用 `docker compose up --build` 启动演示。用脚本启动时，可另开终端复核判定。
+**运行完整演示**　运行 `./scripts/dev-quickstart.sh`，打开[本地演示大盘](http://127.0.0.1:8080/?lang=zh)。也可以用 `docker compose up --build` 启动演示。启动后可在大盘打开三个案例。使用脚本时，还能在另一个终端复核原生版本的判定。
 
 ```bash
 server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
-  --platform android --env prod --baseline 1.0.0 --candidate 1.1.0
+  --platform android --env prod --adapter native --baseline 1.0.0 --candidate 1.1.0
 ```
 
-回归版按预期返回 `BLOCK`（退出码 2）。把 `--candidate` 改为 `1.2.0` 即可验证 `PASS`（退出码 0）。
+回归版返回 `BLOCK`（退出码 2）。把 `--candidate` 改为 `1.2.0` 可验证 `PASS`（退出码 0）。保留 `--adapter native`。混合技术栈的卡顿算法不同，修复版会返回 `GATED`（退出码 3）。
 
 ## 控制台截图
-
-<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 点击直接进入在线演示 Web 后台" width="100%" /></a>
 
 | **页面加载性能 Zero-Lie TTID / TTFD** | **通用 W3C Span 瀑布与实时 OTLP 导出** |
 | :---: | :---: |
 | <img src="docs/assets/console-screen-load-dark.png" alt="分页面 TTID 与 TTFD 零谎言统计" width="100%" /> | <img src="docs/assets/console-span-waterfall-dark.png" alt="通用 W3C Span 瀑布、Checkpoint 打点与实时 OTLP Trace 导出" width="100%" /> |
-| **强审计会话时间线与面包屑轨迹** | **按需打码崩溃线框图预览（Zero-PII）** |
-| <img src="docs/assets/console-session-timeline-dark.png" alt="强审计会话时间线、事件构成图与崩溃面包屑" width="100%" /> | <img src="docs/assets/console-masked-artifact-dark.png" alt="强审计零 PII 打码线框截图预览" width="100%" /> |
+| **强审计会话时间线与面包屑轨迹** | **按需打码崩溃线框图预览** |
+| <img src="docs/assets/console-session-timeline-dark.png" alt="强审计会话时间线、事件构成图与崩溃面包屑" width="100%" /> | <img src="docs/assets/console-masked-artifact-dark.png" alt="打码线框预览" width="100%" /> |
 
 <details>
 <summary><strong>展开查看更多 Console 2.4 视图：冷启动三阶段、网络 5 域失败、CPU 火焰图与亮色模式</strong></summary>
@@ -201,7 +206,7 @@ caliper-symbols upload \
   --binary-file app/build/outputs/apk/release/app-release.apk
 
 # CI 灰度发布质量阻断门禁（退出码 0 PASS / 2 BLOCK / 3 GATED）
-caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform android --baseline 1.0.0 --candidate 1.1.0 --format markdown
+caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform android --adapter native --baseline 1.0.0 --candidate 1.1.0 --format markdown
 ```
 
 </details>
@@ -221,7 +226,7 @@ caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform
 1. **Native 内核零 RN / Flutter 依赖**：纯原生 App 零额外跨端依赖；`libcaliper_native.so` 零 `libc++_shared.so`，iOS Mach 崩溃内核仅 `8.4 KiB`。
 2. **零高危全局 Hook + `CaliperExternalProbeBridge`**：核心 SDK 拒绝易崩私有 API Hook，同时在 Android / iOS 双端开放外部探针桥接，将 **Matrix / KOOM / MetricKit / 自研探针** 数据直接接入统一符号化、堆 Dominator 对比与发布门禁。
 3. **Fail-Closed 确定性采样与有界离线队列**：基于 FNV-1a 的设备租约（`GET /v1/policy`）、24h 硬上限与有界 FIFO 磁盘队列 + 指数退避熔断，绝不撑爆磁盘或引发 OOM。
-4. **构造即零 PII**：仅传非 PII 十六进制哈希、环形日志与面包屑自动脱敏、崩溃线框图双开关默认关闭且永不读取文本或原始像素、单点/产物查询强制写入不可篡改审计日志。
+4. **诊断隐私**　使用假名化标识。掩码线框默认关闭。上线前请抽查自定义字段、异常消息、日志和面包屑，并验证访问权限与保留策略。
 
 > *能力边界诚实说明*：服务端火焰图、堆 Dominator 跨版本 Diff、Android `CaliperCpuProfiler` 与 iOS `CaliperIOSCPUProfiler` 均已实装并纳入 CI；Dart VM / Hermes 自动 CPU 采样器与端侧可选 HPROF 自动裁剪采集规划在 v2.0，现阶段可通过 `CaliperExternalProbeBridge` 接入现有堆诊断探针。
 

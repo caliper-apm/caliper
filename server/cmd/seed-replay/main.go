@@ -147,11 +147,13 @@ func main() {
 	totalEvents := flag.Int("events", 30000, "Total telemetry events to replay via POST /v1/ingest")
 	apiKey := flag.String("api-key", "", "Optional X-Caliper-Key")
 	verify := flag.Bool("verify", true, "Verify cross-version comparison query latency and verdicts after replay")
-	includeFlutter := flag.Bool("include-flutter", false, "Also replay realistic 14-day Flutter adapter traffic (flutter_frame_timings + UI/Raster breakdown + Dart AOT traces)")
+	includeFlutter := flag.Bool("include-flutter", false, "Add independent Flutter installations with UI/Raster timings over the same 14 days")
 	flag.Parse()
 
 	rng := rand.New(rand.NewSource(20261124))
 	pageRNG := rand.New(rand.NewSource(20261217))
+	flutterRNG := rand.New(rand.NewSource(20261218))
+	flutterSeq := 0
 	client := &http.Client{Timeout: 30 * time.Second}
 
 	// Dynamically anchor the 14-day window to end on today UTC (zero artificial date gap).
@@ -161,7 +163,7 @@ func main() {
 
 	start := time.Now()
 	sentEvents := 0
-	batchesSent := 0
+	batchesSent, nativeBatches := 0, 0
 	seq := 0
 
 	perPlatformDay := *totalEvents / (2 * len(canaryMix14d))
@@ -216,13 +218,28 @@ func main() {
 					continue
 				}
 
-				for tierIdx, tier := range pool {
+				for _, tier := range pool {
 					tierEvents := int(math.Round(float64(profEvents) * tier.weight))
 					if tierEvents < 3 {
 						continue
 					}
 
-					// Split traffic across Native, React Native, and optional Flutter slices cleanly.
+					// Independent event IDs and random stream keep the native/RN replay
+					// reproducible with or without the additional Flutter sample.
+					if *includeFlutter {
+						for n := int(math.Round(float64(tierEvents) / 24)); n > 0; n-- {
+							flutterSeq++
+							dayMS := min(int64(86_400_000), nowUTC.Sub(dayDate).Milliseconds())
+							ts := dayDate.UnixMilli() + flutterRNG.Int63n(max(dayMS, 1))
+							batch := flutterBatch(flutterRNG, flutterSeq, platform, prof, tier, dayFactor, ts)
+							batch.SentAtMS = nowUTC.UnixMilli()
+							if err := postGzip(client, *target+"/v1/ingest", *apiKey, batch); err != nil {
+								log.Fatalf("Flutter ingest failed on batch %d: %v", flutterSeq, err)
+							}
+							sentEvents += len(batch.Events)
+							batchesSent++
+						}
+					}
 					adapterSpecs := []struct {
 						name  string
 						count int
@@ -230,20 +247,6 @@ func main() {
 						{"native", int(math.Round(float64(tierEvents) * 0.72))},
 						{"react-native", tierEvents - int(math.Round(float64(tierEvents)*0.72))},
 					}
-					if *includeFlutter {
-						nCnt := int(math.Round(float64(tierEvents) * 0.56))
-						rnCnt := int(math.Round(float64(tierEvents) * 0.24))
-						fltCnt := tierEvents - nCnt - rnCnt
-						adapterSpecs = []struct {
-							name  string
-							count int
-						}{
-							{"native", nCnt},
-							{"react-native", rnCnt},
-							{"flutter", fltCnt},
-						}
-					}
-
 					for _, adapterSpec := range adapterSpecs {
 						if adapterSpec.count <= 0 {
 							continue
@@ -256,15 +259,11 @@ func main() {
 							// An envelope represents one simulated installation. Include its own
 							// screen timing, rather than counting many views on a single device.
 							first := batchEvents[0]
-							batchEvents = append(batchEvents, firstPage(pageRNG, prof, first))
+							batchEvents = append(batchEvents, firstPage(pageRNG, prof, first, "home_feed"))
 							installHash := fmt.Sprintf("%016x", rng.Uint64())
 							userHash := ""
-							if batchesSent%4 == 0 {
+							if nativeBatches%4 == 0 {
 								userHash = tier.demoUser
-							}
-							sdkName := "caliper-" + platform
-							if adapterSpec.name == "flutter" {
-								sdkName = "caliper-flutter"
 							}
 							env := protocol.BatchEnvelope{
 								SchemaVersion: 1,
@@ -278,7 +277,7 @@ func main() {
 									GitSHA:      prof.gitSHA,
 									SymbolID:    fmt.Sprintf("sym-%s-%s-%s", platform, prof.version, prof.build),
 									Adapter:     adapterSpec.name,
-									SDKName:     sdkName,
+									SDKName:     "caliper-" + platform,
 									SDKVersion:  "1.11.0",
 									InstallHash: installHash,
 									UserHash:    userHash,
@@ -292,6 +291,7 @@ func main() {
 							}
 							sentEvents += len(batchEvents)
 							batchesSent++
+							nativeBatches++
 							batchEvents = batchEvents[:0]
 						}
 
@@ -313,7 +313,7 @@ func main() {
 							}
 						}
 						flush()
-						_ = tierIdx
+
 					}
 				}
 			}
@@ -473,7 +473,8 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 		native := total * (0.28 + rng.Float64()*0.06)
 		var runtimeInit *float64
 		if adapter == "flutter" {
-			rt := total * (0.32 + rng.Float64()*0.05)
+			// Reserve room for up to 34% native init and 30% first frame.
+			rt := total * (0.31 + rng.Float64()*0.05)
 			runtimeInit = &rt
 		}
 		firstFrame := total * (0.24 + rng.Float64()*0.06)
@@ -511,8 +512,11 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 		severe := jank / 4
 		var uiJank, rasterJank int64
 		if adapter == "flutter" && jank > 0 {
-			uiJank = int64(math.Round(float64(jank) * 0.62))
-			rasterJank = int64(math.Round(float64(jank) * 0.45))
+			uiJank = int64(math.Round(float64(jank) * 0.78))
+			rasterJank = int64(math.Round(float64(jank) * 0.34))
+			if scene == "flutter_checkout" {
+				uiJank, rasterJank = rasterJank, uiJank
+			}
 			if uiJank > frames {
 				uiJank = frames
 			}
@@ -544,7 +548,9 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 					"com.caliper.demo.reader.MarkdownLayoutEngine.measureParagraph(MarkdownLayoutEngine.kt:205)",
 					"com.caliper.demo.reader.ReaderTextView.onDraw(ReaderTextView.kt:88)",
 				}
-			case "flutter_catalog", "flutter_checkout":
+			case "flutter_checkout":
+				stall = []string{"CheckoutSummary.paint (package:atlas_flutter/checkout/summary.dart:48)", "RenderObject.paint (package:flutter/src/rendering/object.dart:3350)"}
+			case "flutter_catalog":
 				stall = []string{
 					"CatalogGridBuilder.buildTile (package:atlas_flutter/catalog/grid.dart:96)",
 					"Element.rebuild (package:flutter/src/widgets/framework.dart:5192)",
@@ -834,10 +840,27 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 	}
 }
 
-func firstPage(rng *rand.Rand, p releaseProfile, first protocol.Event) protocol.Event {
+// Each Flutter install contributes one startup, one coherent scene window
+// (frames, resources and logical requests), and a measured page load.
+func flutterBatch(rng *rand.Rand, seq int, platform string, p releaseProfile, tier deviceTier, factor float64, ts int64) protocol.BatchEnvelope {
+	events := make([]protocol.Event, 0, 5)
+	for kind := 0; kind < 4; kind++ {
+		e := buildSyntheticEvent(rng, seq*6+kind, platform, "flutter", p, tier, factor, ts)
+		e.EventID = "flutter-" + e.EventID
+		events = append(events, e)
+	}
+	events = append(events, firstPage(rng, p, events[0], events[1].Scene))
+	return protocol.BatchEnvelope{SchemaVersion: 1, Resource: protocol.Resource{
+		AppID: "dev.caliper.demo", Platform: platform, Env: "prod", AppVersion: p.version, BuildNumber: p.build,
+		GitSHA: p.gitSHA, Adapter: "flutter", SDKName: "caliper-flutter", SDKVersion: "1.11.0",
+		InstallHash: fmt.Sprintf("%016x", rng.Uint64()), DeviceModel: tier.model, OSVersion: tier.osVersion,
+	}, Events: events}
+}
+
+func firstPage(rng *rand.Rand, p releaseProfile, first protocol.Event, scene string) protocol.Event {
 	ttid := logNormal(rng, p.startupMedMS*0.45, 0.22, 80, 1500)
 	ttfd := ttid + logNormal(rng, p.apiMedMS*1.8, 0.25, 60, 3000)
-	screen := protocol.ScreenLoadPayload{ScreenName: "home_feed", TTIDMS: &ttid, TTFDMS: &ttfd, Result: "success"}
+	screen := protocol.ScreenLoadPayload{ScreenName: scene, TTIDMS: &ttid, TTFDMS: &ttfd, Result: "success"}
 	payload, _ := json.Marshal(screen)
 	return protocol.Event{EventID: "page-" + first.EventID, Kind: protocol.KindScreenLoad, OccurredAtMS: first.OccurredAtMS, ContractVersion: 1, Scene: screen.ScreenName, Payload: payload}
 }

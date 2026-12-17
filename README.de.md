@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Selbst gehostetes Mobile APM für Android und iOS. Vergleiche Startzeiten, Ruckler und Abstürze, bevor du den Rollout ausweitest.**
+**Quelloffene Plattform für Performance-Monitoring und Fehlerdiagnose in Android-, iOS-, Flutter- und React-Native-Apps. Betrieb auf eigener Infrastruktur.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,13 +14,13 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch**
 
-**[Rollout testen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · **[Erstes SDK-Ereignis senden](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
+**[Zur Online-Demo](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · **[Erstes SDK-Ereignis senden](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
 <br />
 
 <a href="https://caliper-apm.github.io/caliper/?lang=de&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Klicken für Interaktive Live-Demo" width="100%" /></a>
 
-Anhand simulierter Daten kannst du die erste Stichprobe prüfen, eine Regression untersuchen und die Korrektur verifizieren. `GATED → BLOCK → PASS`
+[Absturz untersuchen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=crash) · [Flutter-Ruckler analysieren](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=flutter) · [Korrektur prüfen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=release)
 
 </div>
 

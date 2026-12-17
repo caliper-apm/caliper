@@ -47,13 +47,13 @@ echo "[4/4] Uploading sample symbols & seeding v1.0.0 -> v1.1.0 (regressed) -> v
 "$BIN_DIR/caliper-symbols" upload --server "http://127.0.0.1:$PORT" --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind r8_mapping --file "$ROOT_DIR/demo-app/chaos-lab/symbols/atlas-android-1.1.0-110.r8.txt" >/dev/null
 "$BIN_DIR/caliper-symbols" upload --server "http://127.0.0.1:$PORT" --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind hermes_sourcemap --file "$ROOT_DIR/demo-app/chaos-lab/symbols/atlas-rn-1.1.0-110.sourcemap.json" >/dev/null
 "$BIN_DIR/caliper-symbols" upload --server "http://127.0.0.1:$PORT" --app-id dev.caliper.demo --platform ios --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind dsym --file "$ROOT_DIR/demo-app/chaos-lab/symbols/atlas-ios-1.1.0-110.dsym.json" >/dev/null
-"$BIN_DIR/seed-replay" --target "http://127.0.0.1:$PORT" --events 30000 --verify=true
+"$BIN_DIR/seed-replay" --target "http://127.0.0.1:$PORT" --events 30000 --include-flutter --verify=true
 
 echo ""
 echo "=============================================================="
 echo "  Caliper APM Console:  http://127.0.0.1:$PORT/"
 echo "  Atlas mock-api:       http://127.0.0.1:$MOCK_PORT/"
-echo "  Release check: server/bin/caliper-gate --server http://127.0.0.1:$PORT --app-id dev.caliper.demo --platform android --env prod --baseline 1.0.0 --candidate 1.1.0"
+echo "  Release check: server/bin/caliper-gate --server http://127.0.0.1:$PORT --app-id dev.caliper.demo --platform android --env prod --adapter native --baseline 1.0.0 --candidate 1.1.0"
 echo "  For an empty dev collector, run ./scripts/first-event.sh separately."
 echo "  Press Ctrl+C to stop both services cleanly."
 echo "=============================================================="

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -491,6 +492,8 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"install_hash":     batch.Resource.InstallHash,
 				"user_hash":        batch.Resource.UserHash,
 				"session_id":       ev.SessionID,
+				"scene":            scene,
+				"policy_id":        ev.PolicyID,
 				"fingerprint":      p.Fingerprint,
 				"kind":             ev.Kind,
 				"title":            p.Title,
@@ -1194,60 +1197,12 @@ func (s *Store) QueryIssues(ctx context.Context, f storage.QueryFilter, limit in
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	where := buildWhereClause(f, false, false)
-	q := fmt.Sprintf(`
-SELECT
-    fingerprint,
-    any(kind) AS kind,
-    any(title) AS title,
-    max(fatal) AS fatal,
-    any(exception_type) AS exception_type,
-    any(exit_reason) AS exit_reason,
-    count() AS event_count,
-    uniqExact(install_hash) AS affected_installs,
-    min(occurred_at_ms) AS first_seen_ms,
-    max(occurred_at_ms) AS last_seen_ms,
-    groupUniqArray(concat(app_version, ' (', build_number, ')')) AS releases,
-    argMax(frames_json, occurred_at_ms) AS frames_json,
-    argMax(breadcrumbs_json, occurred_at_ms) AS breadcrumbs_json,
-    argMaxIf(session_id, occurred_at_ms, session_id != '') AS sample_session_id,
-    argMaxIf(event_id, occurred_at_ms, session_id != '') AS sample_event_id
-FROM %s.caliper_stability_events FINAL
-WHERE %s
-GROUP BY fingerprint
-ORDER BY event_count DESC, last_seen_ms DESC
-LIMIT %d
-FORMAT JSON`, s.database, where, limit)
-
-	return s.decodeIssueRows(ctx, q)
+	return s.queryIssueRows(ctx, buildWhereClause(f, true, false), limit)
 }
 
 func (s *Store) GetIssue(ctx context.Context, fingerprint string, f storage.QueryFilter) (*storage.IssueSummary, bool, error) {
-	where := buildWhereClause(f, false, false) + " AND fingerprint = " + quoteSQLString(fingerprint)
-	q := fmt.Sprintf(`
-SELECT
-    fingerprint,
-    any(kind) AS kind,
-    any(title) AS title,
-    max(fatal) AS fatal,
-    any(exception_type) AS exception_type,
-    any(exit_reason) AS exit_reason,
-    count() AS event_count,
-    uniqExact(install_hash) AS affected_installs,
-    min(occurred_at_ms) AS first_seen_ms,
-    max(occurred_at_ms) AS last_seen_ms,
-    groupUniqArray(concat(app_version, ' (', build_number, ')')) AS releases,
-    argMax(frames_json, occurred_at_ms) AS frames_json,
-    argMax(breadcrumbs_json, occurred_at_ms) AS breadcrumbs_json,
-    argMaxIf(session_id, occurred_at_ms, session_id != '') AS sample_session_id,
-    argMaxIf(event_id, occurred_at_ms, session_id != '') AS sample_event_id
-FROM %s.caliper_stability_events FINAL
-WHERE %s
-GROUP BY fingerprint
-LIMIT 1
-FORMAT JSON`, s.database, where)
-
-	rows, err := s.decodeIssueRows(ctx, q)
+	where := buildWhereClause(f, true, false) + " AND fingerprint = " + quoteSQLString(fingerprint)
+	rows, err := s.queryIssueRows(ctx, where, 1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1257,7 +1212,35 @@ FORMAT JSON`, s.database, where)
 	return &rows[0], true, nil
 }
 
-func (s *Store) decodeIssueRows(ctx context.Context, q string) ([]storage.IssueSummary, error) {
+// Use the same predicates and the same session-linked sample for the list,
+// detail and symbol lookup, including when events arrive out of order.
+func (s *Store) queryIssueRows(ctx context.Context, where string, limit int) ([]storage.IssueSummary, error) {
+	q := fmt.Sprintf(`
+SELECT
+    fingerprint,
+    any(kind) AS kind,
+    any(title) AS title,
+    max(fatal) AS fatal,
+    any(exception_type) AS exception_type,
+    any(exit_reason) AS exit_reason,
+    count() AS event_count,
+    uniqExact(install_hash) AS affected_installs,
+    min(occurred_at_ms) AS first_seen_ms,
+    max(occurred_at_ms) AS last_seen_ms,
+    groupUniqArray(concat(app_version, '(', build_number, ')')) AS releases,
+    argMax(frames_json, tuple(session_id != '', occurred_at_ms, event_id)) AS sample_frames,
+    argMax(breadcrumbs_json, tuple(session_id != '', occurred_at_ms, event_id)) AS sample_crumbs,
+    argMax(app_version, tuple(session_id != '', occurred_at_ms, event_id)) AS sample_version,
+    argMax(build_number, tuple(session_id != '', occurred_at_ms, event_id)) AS sample_build,
+    argMax(session_id, tuple(session_id != '', occurred_at_ms, event_id)) AS sample_session_id,
+    argMax(event_id, tuple(session_id != '', occurred_at_ms, event_id)) AS sample_event_id
+FROM %s.caliper_stability_events FINAL
+WHERE %s
+GROUP BY fingerprint
+ORDER BY event_count DESC, last_seen_ms DESC
+LIMIT %d
+FORMAT JSON`, s.database, where, limit)
+
 	var resp chJSONResp[struct {
 		Fingerprint      string    `json:"fingerprint"`
 		Kind             string    `json:"kind"`
@@ -1270,8 +1253,10 @@ func (s *Store) decodeIssueRows(ctx context.Context, q string) ([]storage.IssueS
 		FirstSeenMS      flexInt64 `json:"first_seen_ms"`
 		LastSeenMS       flexInt64 `json:"last_seen_ms"`
 		Releases         []string  `json:"releases"`
-		FramesJSON       string    `json:"frames_json"`
-		BreadcrumbsJSON  string    `json:"breadcrumbs_json"`
+		FramesJSON       string    `json:"sample_frames"`
+		BreadcrumbsJSON  string    `json:"sample_crumbs"`
+		SampleVersion    string    `json:"sample_version"`
+		SampleBuild      string    `json:"sample_build"`
 		SampleSessionID  string    `json:"sample_session_id"`
 		SampleEventID    string    `json:"sample_event_id"`
 	}]
@@ -1301,9 +1286,10 @@ func (s *Store) decodeIssueRows(ctx context.Context, q string) ([]storage.IssueS
 			LastSeenMS:       int64(r.LastSeenMS),
 			Releases:         r.Releases,
 			SampleFrames:     frames,
-			SampleCrumbs:     crumbs,
-			SampleSessionID:  r.SampleSessionID,
-			SampleEventID:    r.SampleEventID,
+			SampleVersion:    r.SampleVersion, SampleBuild: r.SampleBuild,
+			SampleCrumbs:    crumbs,
+			SampleSessionID: r.SampleSessionID,
+			SampleEventID:   r.SampleEventID,
 		})
 	}
 	return out, nil
@@ -1440,6 +1426,38 @@ FORMAT JSON`, s.database, where)
 		}
 		out = append(out, pt)
 	}
+	// A fault can be the only event on a day. Preserve those days without
+	// inventing a startup measurement or a zero-duration quantile.
+	var faults chJSONResp[struct {
+		Day   string    `json:"day"`
+		Crash flexInt64 `json:"crashes"`
+		ANR   flexInt64 `json:"anrs"`
+		Exit  flexInt64 `json:"exits"`
+	}]
+	q = fmt.Sprintf(`SELECT toString(day_utc) AS day,
+    countIf(kind = 'crash') AS crashes, countIf(kind = 'anr') AS anrs,
+    countIf(kind = 'abnormal_exit') AS exits
+FROM %s.caliper_stability_events FINAL
+WHERE %s
+GROUP BY day_utc FORMAT JSON`, s.database, buildWhereClause(f, true, false))
+	if err := s.queryJSON(ctx, q, &faults); err != nil {
+		return nil, err
+	}
+	byDay := make(map[string]int, len(out))
+	for i, pt := range out {
+		byDay[pt.DayUTC] = i
+	}
+	for _, r := range faults.Data {
+		idx, ok := byDay[r.Day]
+		if !ok {
+			idx = len(out)
+			out = append(out, storage.DailyTrendPoint{DayUTC: r.Day})
+		}
+		out[idx].CrashEvents = int64(r.Crash)
+		out[idx].ANREvents = int64(r.ANR)
+		out[idx].AbnormalExits = int64(r.Exit)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DayUTC < out[j].DayUTC })
 	return out, nil
 }
 

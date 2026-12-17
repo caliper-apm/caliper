@@ -279,8 +279,7 @@ export function StabilityPage({
           const hit = list.find(i => i.fingerprint === initialFingerprint);
           if (hit) {
             openDetail(hit);
-          }
-          onClearInitialFingerprint?.();
+          } else onClearInitialFingerprint?.();
         }
       })
       .catch(err => { if (active) setError(String(err)); });
@@ -289,15 +288,18 @@ export function StabilityPage({
 
   const counts = useMemo(() => {
     let crash = 0, anr = 0, exit = 0, installs = 0, openCount = 0;
+    // Totals cover all events. The drill-down list can be capped at 50 fingerprints.
+    for (const day of trends) {
+      crash += day.crash_events;
+      anr += day.anr_events;
+      exit += day.abnormal_exit_events;
+    }
     for (const i of issues) {
       installs += i.affected_installs;
       if ((i.status ?? 'open') === 'open' || i.status === 'in_progress') openCount++;
-      if (i.kind === 'crash') crash += i.event_count;
-      else if (i.kind === 'anr') anr += i.event_count;
-      else exit += i.event_count;
     }
     return { crash, anr, exit, installs, openCount };
-  }, [issues]);
+  }, [issues, trends]);
 
   const filteredIssues = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -383,8 +385,7 @@ export function StabilityPage({
     clearArtifactPreview();
     api.issueDetail(item.fingerprint, filters)
       .then(full => {
-        setSelected(full);
-        hydrateTriageForm(full);
+        setSelected(current => current?.fingerprint === full.fingerprint ? full : current);
       })
       .catch(() => {});
   }
@@ -464,13 +465,14 @@ export function StabilityPage({
     [timelineRes?.events, lang],
   );
 
+  if (error) return <div className="banner red" role="alert">{error}</div>;
+
   return (
     <>
-      {error && <div className="banner red"><span>{error}</span></div>}
 
       <div className="kpi-grid-5">
         <div className="kpi-card">
-          <div className="kpi-head"><span className="kpi-label">Crash</span><span className="badge red">Fatal</span></div>
+          <div className="kpi-head"><span className="kpi-label">Crash</span><span className="badge red">Events</span></div>
           <div className="kpi-value">{counts.crash.toLocaleString('en-US')}</div>
           <div className="kpi-meta">{lang === 'zh' ? '原生崩溃 & JS 未捕获异常' : 'Native & JS crashes'}</div>
         </div>
@@ -485,9 +487,9 @@ export function StabilityPage({
           <div className="kpi-meta">{lang === 'zh' ? '系统强杀与异常退出标记' : 'ApplicationExitInfo / Watchdog'}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-head"><span className="kpi-label">{lang === 'zh' ? '受影响设备' : 'Affected Devices'}</span><span className="badge slate">Unique</span></div>
+          <div className="kpi-head"><span className="kpi-label">{lang === 'zh' ? '各问题影响安装数之和' : 'Install impacts'}</span><span className="badge slate">Σ</span></div>
           <div className="kpi-value">{counts.installs.toLocaleString('en-US')}</div>
-          <div className="kpi-meta">{issues.length} {lang === 'zh' ? '个聚类指纹' : 'fingerprints'}</div>
+          <div className="kpi-meta">{issues.length} {lang === 'zh' ? '类问题，跨问题可重复' : 'issues · summed per issue'}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-head"><span className="kpi-label">{lang === 'zh' ? '待跟进问题' : 'Active Issues'}</span><span className="badge blue">Triage</span></div>
@@ -547,7 +549,7 @@ export function StabilityPage({
                   <th>{lang === 'zh' ? '状态 / 负责人' : 'Status / Owner'}</th>
                   <th>{lang === 'zh' ? '问题摘要与指纹' : 'Issue & Fingerprint'}</th>
                   <th>{lang === 'zh' ? '发生次数' : 'Events'}</th>
-                  <th>{lang === 'zh' ? '影响设备' : 'Devices'}</th>
+                  <th>{lang === 'zh' ? '受影响安装' : 'Installs'}</th>
                   <th>{lang === 'zh' ? '涉及版本' : 'Releases'}</th>
                   <th>{lang === 'zh' ? '最近上报' : 'Last Seen'}</th>
                 </tr>
@@ -585,7 +587,7 @@ export function StabilityPage({
       </div>
 
       {selected && (
-        <div className="drawer-backdrop" onClick={() => { setSelected(null); clearArtifactPreview(); }}>
+        <div className="drawer-backdrop" onClick={() => { setSelected(null); onClearInitialFingerprint?.(); clearArtifactPreview(); }}>
           <div className="drawer" onClick={e => e.stopPropagation()}>
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
@@ -623,7 +625,7 @@ export function StabilityPage({
                           ? 'user_hash'
                           : 'install_hash';
                       const targetHash = selected.sample_session_id || selected.sample_user_hash || selected.sample_install_hash || '';
-                      setSelected(null);
+                      setSelected(null); onClearInitialFingerprint?.();
                       clearArtifactPreview();
                       onTraceUser(targetType, targetHash);
                     }}
@@ -631,41 +633,44 @@ export function StabilityPage({
                     {lang === 'zh' ? '深度诊断追查 ↗' : 'Deep Lookup ↗'}
                   </button>
                 )}
-                <button className="btn" onClick={() => { setSelected(null); clearArtifactPreview(); }}>{lang === 'zh' ? '关闭' : 'Close'}</button>
+                <button className="btn" onClick={() => { setSelected(null); onClearInitialFingerprint?.(); clearArtifactPreview(); }}>{lang === 'zh' ? '关闭' : 'Close'}</button>
               </div>
             </div>
 
-            <form onSubmit={saveTriage} className="drawer-subtle-box">
-              <div className="form-grid">
-                <label className="field">{lang === 'zh' ? '流转状态' : 'Triage Status'}
-                  <select value={triageStatus} onChange={e => setTriageStatus(e.target.value as IssueStatus)}>
-                    <option value="open">{statusLabel('open', lang)}</option>
-                    <option value="in_progress">{statusLabel('in_progress', lang)}</option>
-                    <option value="resolved">{statusLabel('resolved', lang)}</option>
-                    <option value="ignored">{statusLabel('ignored', lang)}</option>
-                  </select>
-                </label>
-                <label className="field">{lang === 'zh' ? '指派负责人' : 'Assignee'}
-                  <input value={triageAssignee} onChange={e => setTriageAssignee(e.target.value)} placeholder="e.g. mobile-oncall" />
-                </label>
-                <label className="field">{lang === 'zh' ? '修复版本' : 'Resolved In'}
-                  <input value={triageResolvedVer} onChange={e => setTriageResolvedVer(e.target.value)} placeholder="e.g. 1.2.0" />
-                </label>
-                <label className="field">{lang === 'zh' ? '排查备注' : 'Note'}
-                  <input value={triageNote} onChange={e => setTriageNote(e.target.value)} placeholder={lang === 'zh' ? '根因或修复 PR 链接' : 'Root cause or PR link'} />
-                </label>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                <span className="kpi-meta" style={{ color: triageMsg ? 'var(--green)' : 'var(--muted)' }}>
-                  {triageMsg || (lang === 'zh' ? '状态变更会自动记录至不可篡改审计日志' : 'Triage updates are recorded in the immutable audit trail')}
-                </span>
-                <button className="btn primary" type="submit">{lang === 'zh' ? '保存处置状态' : 'Save Triage'}</button>
-              </div>
-            </form>
+            <details className="triage-details">
+              <summary>{lang === 'zh' ? '指派与处置' : 'Assign & triage'}</summary>
+              <form onSubmit={saveTriage} className="drawer-subtle-box">
+                <div className="form-grid">
+                  <label className="field">{lang === 'zh' ? '流转状态' : 'Triage Status'}
+                    <select value={triageStatus} onChange={e => setTriageStatus(e.target.value as IssueStatus)}>
+                      <option value="open">{statusLabel('open', lang)}</option>
+                      <option value="in_progress">{statusLabel('in_progress', lang)}</option>
+                      <option value="resolved">{statusLabel('resolved', lang)}</option>
+                      <option value="ignored">{statusLabel('ignored', lang)}</option>
+                    </select>
+                  </label>
+                  <label className="field">{lang === 'zh' ? '指派负责人' : 'Assignee'}
+                    <input value={triageAssignee} onChange={e => setTriageAssignee(e.target.value)} placeholder="e.g. mobile-oncall" />
+                  </label>
+                  <label className="field">{lang === 'zh' ? '修复版本' : 'Resolved In'}
+                    <input value={triageResolvedVer} onChange={e => setTriageResolvedVer(e.target.value)} placeholder="e.g. 1.2.0" />
+                  </label>
+                  <label className="field">{lang === 'zh' ? '排查备注' : 'Note'}
+                    <input value={triageNote} onChange={e => setTriageNote(e.target.value)} placeholder={lang === 'zh' ? '根因或修复 PR 链接' : 'Root cause or PR link'} />
+                  </label>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                  <span className="kpi-meta" style={{ color: triageMsg ? 'var(--green)' : 'var(--muted)' }}>
+                    {triageMsg || (lang === 'zh' ? '状态变更会自动记录至不可篡改审计日志' : 'Triage updates are recorded in the immutable audit trail')}
+                  </span>
+                  <button className="btn primary" type="submit">{lang === 'zh' ? '保存处置状态' : 'Save Triage'}</button>
+                </div>
+              </form>
+            </details>
 
             <div className="kpi-grid-5">
               <div className="kpi-card"><div className="kpi-label">{lang === 'zh' ? '发生次数' : 'Events'}</div><div className="kpi-value">{selected.event_count}</div></div>
-              <div className="kpi-card"><div className="kpi-label">{lang === 'zh' ? '影响设备' : 'Devices'}</div><div className="kpi-value">{selected.affected_installs}</div></div>
+              <div className="kpi-card"><div className="kpi-label">{lang === 'zh' ? '受影响安装' : 'Installs'}</div><div className="kpi-value">{selected.affected_installs}</div></div>
               <div className="kpi-card"><div className="kpi-label">{lang === 'zh' ? '首次发现' : 'First Seen'}</div><div className="mono" style={{ marginTop: 6 }}>{formatTime(selected.first_seen_ms)}</div></div>
             </div>
 

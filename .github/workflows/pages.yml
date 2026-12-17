@@ -55,7 +55,7 @@ jobs:
           "$TMP_DIR/caliper-symbols" upload --server http://127.0.0.1:18080 --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind r8_mapping --file demo-app/chaos-lab/symbols/atlas-android-1.1.0-110.r8.txt >/dev/null
           "$TMP_DIR/caliper-symbols" upload --server http://127.0.0.1:18080 --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind hermes_sourcemap --file demo-app/chaos-lab/symbols/atlas-rn-1.1.0-110.sourcemap.json >/dev/null
           "$TMP_DIR/caliper-symbols" upload --server http://127.0.0.1:18080 --app-id dev.caliper.demo --platform ios --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind dsym --file demo-app/chaos-lab/symbols/atlas-ios-1.1.0-110.dsym.json >/dev/null
-          "$TMP_DIR/seed-replay" --target http://127.0.0.1:18080 --events 30000 --verify=true
+          "$TMP_DIR/seed-replay" --target http://127.0.0.1:18080 --events 30000 --include-flutter --verify=true
 
           node scripts/export-demo-snapshot.mjs --server http://127.0.0.1:18080 --out console/public/demo-snapshot.json
 

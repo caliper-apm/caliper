@@ -735,15 +735,9 @@ func (h *Handler) handleIssues(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleIssueDetail(w http.ResponseWriter, r *http.Request) {
 	fp := r.PathValue("fingerprint")
 	q := r.URL.Query()
-	appID, ok := h.resolveAppScopeOrWriteError(w, r, q.Get("app_id"))
+	f, ok := h.parseFilterOrWriteError(w, r)
 	if !ok {
 		return
-	}
-	f := storage.QueryFilter{
-		AppID:       appID,
-		Platform:    q.Get("platform"),
-		AppVersion:  q.Get("app_version"),
-		BuildNumber: q.Get("build_number"),
 	}
 	issue, ok, err := h.store.GetIssue(r.Context(), fp, f)
 	if err != nil {
@@ -775,11 +769,13 @@ func (h *Handler) handleIssueDetail(w http.ResponseWriter, r *http.Request) {
 		BuildNumber: f.BuildNumber,
 		SymbolID:    q.Get("symbol_id"),
 	}
-	if scope.AppVersion == "" && len(issue.Releases) > 0 {
+	if issue.SampleVersion != "" {
+		scope.AppVersion, scope.BuildNumber = issue.SampleVersion, issue.SampleBuild
+	} else if scope.AppVersion == "" && len(issue.Releases) == 1 {
 		// Releases are formatted as "1.1.0(110)"
 		rel := issue.Releases[0]
 		if open := strings.IndexByte(rel, '('); open > 0 && strings.HasSuffix(rel, ")") {
-			scope.AppVersion = rel[:open]
+			scope.AppVersion = strings.TrimSpace(rel[:open])
 			scope.BuildNumber = rel[open+1 : len(rel)-1]
 		}
 	}

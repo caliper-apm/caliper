@@ -9,6 +9,8 @@
  */
 
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 
 function parseArgs(argv) {
@@ -53,8 +55,19 @@ function qs(params) {
   return s ? `?${s}` : '';
 }
 
-function sliceKey(appVersion = '', adapter = '', scene = '') {
-  return `v=${appVersion}|a=${adapter}|s=${scene}`;
+function sliceKey(appVersion = '', adapter = '', { scene = '', device_model = '', os_version = '', start_day_utc } = {}) {
+  const device = device_model || os_version ? `|d=${device_model}|o=${os_version}` : '';
+  return `v=${appVersion}|a=${adapter}|s=${scene}${device}${start_day_utc ? '@7' : ''}`;
+}
+
+// Keep the landing page small. Only the selected combination is fetched.
+// Content-addressed files cannot accidentally mix results from two builds.
+const sliceDir = path.join(path.dirname(outFile), 'demo-data');
+function chunk(data, compressed = false) {
+  const json = JSON.stringify(data);
+  const name = createHash('sha256').update(json).digest('hex').slice(0, 24) + (compressed ? '.json.gz' : '.json');
+  fs.writeFileSync(path.join(sliceDir, name), compressed ? gzipSync(json) : json);
+  return name;
 }
 
 async function seedDemoExtras() {
@@ -117,13 +130,13 @@ async function seedDemoExtras() {
   await reqSafe('/v1/alerts/evaluate', { method: 'POST' });
 }
 
-async function exportSlice(platform, env, appVersion, adapter, scene) {
+async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
   const base = {
     platform,
     env,
     app_version: appVersion || undefined,
     adapter: adapter || undefined,
-    scene: scene || undefined,
+    ...filters,
   };
   const q = qs(base);
 
@@ -168,17 +181,36 @@ async function exportSlice(platform, env, appVersion, adapter, scene) {
   const breakdowns = {};
   for (const dim of ['version', 'adapter', 'scene', 'device', 'os']) {
     const dimParams = {
-      platform,
-      env,
+      ...base,
+      device_model: dim === 'device' ? undefined : filters.device_model,
+      os_version: dim === 'os' ? undefined : filters.os_version,
       app_version: dim === 'version' ? undefined : (appVersion || undefined),
       adapter: dim === 'adapter' ? undefined : (adapter || undefined),
-      scene: dim === 'scene' ? undefined : (scene || undefined),
+      scene: dim === 'scene' ? undefined : filters.scene,
       dimension: dim,
     };
     breakdowns[dim] = await req(`/v1/analytics/breakdown${qs(dimParams)}`);
   }
 
+  // The drill-down must use the same version, date and device scope as its row.
+  const issueDetails = {};
+  for (const issue of issues.issues || []) {
+    const fp = issue.fingerprint;
+    const detail = await req(`/v1/stability/issues/${encodeURIComponent(fp)}${q}`);
+    if (issue.event_count !== detail.event_count || issue.sample_event_id !== detail.sample_event_id ||
+        (appVersion && detail.releases.some(tag => !tag.startsWith(appVersion + '(')))) {
+      throw new Error(`Issue detail differs from the filtered list for ${fp}${q}`);
+    }
+    issueDetails[fp] = detail;
+  }
+  for (const [kind, column] of [['anr', 'anr_events'], ['crash', 'crash_events'], ['abnormal_exit', 'abnormal_exit_events']]) {
+    const count = (issues.issues || []).filter(i => i.kind === kind).reduce((n, i) => n + i.event_count, 0);
+    const trend = (timeseries.points || []).reduce((n, point) => n + point[column], 0);
+    if (count !== trend) throw new Error(`${column}${q}: list ${count} vs trend ${trend}`);
+  }
+
   return {
+    issueDetails,
     overview,
     timeseries,
     startup,
@@ -201,6 +233,7 @@ async function exportSlice(platform, env, appVersion, adapter, scene) {
 }
 
 async function main() {
+  fs.mkdirSync(sliceDir, { recursive: true });
   await seedDemoExtras();
 
   const health = await req('/healthz');
@@ -231,23 +264,22 @@ async function main() {
     }
 
     const versions = Array.from(new Set((releasesRes.releases || []).map((r) => r.app_version))).sort();
-    const scenes = (dimensions.scenes || []).slice(0, 6);
-
-    const slices = {};
-    // 1. Platform default
-    slices[sliceKey('', '', '')] = await exportSlice(platform, env, '', '', '');
-    // 2. Per release version
-    for (const v of versions) {
-      slices[sliceKey(v, '', '')] = await exportSlice(platform, env, v, '', '');
-    }
-    // 3. Per adapter (native vs react-native vs flutter)
-    for (const a of ['native', 'react-native', 'flutter']) {
-      slices[sliceKey('', a, '')] = await exportSlice(platform, env, '', a, '');
-    }
-    // 4. Per scene
-    for (const s of scenes) {
-      slices[sliceKey('', '', s)] = await exportSlice(platform, env, '', '', s);
-    }
+    const adapters = ['', 'native', 'react-native', 'flutter'];
+    const slices = { [sliceKey()]: await exportSlice(platform, env, '', '') };
+    const sliceFiles = {};
+    const sampleUserHashes = new Set(['0000111122223333']);
+    const sampleInstallHashes = new Set();
+    const sampleSessionIds = new Set();
+    const sampleEventIds = new Set();
+    const recordSamples = sl => {
+      for (const detail of Object.values(sl.issueDetails)) {
+        if (detail.sample_user_hash) sampleUserHashes.add(detail.sample_user_hash);
+        if (detail.sample_install_hash) sampleInstallHashes.add(detail.sample_install_hash);
+        if (detail.sample_session_id) sampleSessionIds.add(detail.sample_session_id);
+        if (detail.sample_event_id) sampleEventIds.add(detail.sample_event_id);
+      }
+    };
+    recordSamples(slices[sliceKey()]);
 
     // Preserve the direction of every comparison. Never return a forward
     // decision for a reversed pair. The first canary arrived on day five.
@@ -260,26 +292,70 @@ async function main() {
       { suffix: '@7', start_day_utc: days.at(-7), end_day_utc: days.at(-1) },
       { suffix: '@early', start_day_utc: days.at(-14), end_day_utc: earlyDay },
     ];
-    for (const baseline of versions) {
-      for (const candidate of versions) {
-        if (baseline === candidate) continue;
-        const pair = `${baseline}->${candidate}`;
-        for (const { suffix, ...dates } of windows) {
-          if (suffix === '@early' && pair !== '1.0.0->1.1.0') continue;
-          const body = { app_id: appId, platform, env, baseline_version: baseline, candidate_version: candidate, ...dates };
-          const post = (url, data = body, request = req) => request(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data),
-          });
-          const [compare, scanRegressions, releaseGate, releaseGateSym, compareHeap] = await Promise.all([
-            post('/v1/analytics/compare'),
-            post('/v1/analytics/regressions/scan'),
-            post('/v1/analytics/release-gate'),
-            post('/v1/analytics/release-gate', { ...body, require_symbol_bound: true }),
-            suffix ? null : post('/v1/diagnostics/heap/compare', body, reqSafe),
-          ]);
-          compares[pair + suffix] = { compare, scanRegressions, releaseGate, releaseGateSym, compareHeap };
+    // Export exact intersections, including empty ones. Query with all
+    // dimensions set so that changing two filters never broadens the result.
+    let checked = 1;
+    for (const v of ['', ...versions]) {
+      for (const a of adapters) {
+        for (const range of [{}, { start_day_utc: days.at(-7), end_day_utc: days.at(-1) }]) {
+          for (const scene of ['', ...dimensions.scenes]) {
+            // A small compressed file groups related device/OS intersections.
+            const group = {};
+            const key = sliceKey(v, a, { scene, ...range });
+            for (const device_model of ['', ...dimensions.devices]) {
+              for (const os_version of ['', ...dimensions.os_versions]) {
+                const filters = { scene, device_model, os_version, ...range };
+                const id = sliceKey(v, a, filters);
+                if (id === sliceKey()) continue;
+                const sl = await exportSlice(platform, env, v, a, filters);
+                checked++;
+                recordSamples(sl);
+                if (id === key && !scene && !range.start_day_utc && (!a || (a === 'flutter' && (!v || v === '1.1.0')))) {
+                  slices[id] = sl;
+                } else group[id] = sl;
+              }
+            }
+            sliceFiles[key] = chunk(group, true);
+          }
+        }
+      }
+    }
+    console.log(`[scopes] ${platform}: ${checked} filter combinations checked`);
+    const scenes = slices[sliceKey('1.1.0', 'flutter')].fluency.scenes || [];
+    for (const name of ['flutter_catalog', 'flutter_checkout']) {
+      const scene = scenes.find(s => s.scene === name && s.algorithm === 'flutter_frame_timings');
+      if (!scene?.total_frames || !scene.sample_stall_stacks?.length ||
+          !(scene.ui_jank_rate_pct > 0 && scene.raster_jank_rate_pct > 0) ||
+          (scene.ui_jank_rate_pct > scene.raster_jank_rate_pct) !== (name === 'flutter_catalog')) {
+        throw new Error(`${platform} ${name}: missing Flutter frame data or sample stacks`);
+      }
+    }
+    const compareFiles = {};
+    for (const adapter of adapters) {
+      for (const baseline of versions) {
+        for (const candidate of versions) {
+          if (baseline === candidate) continue;
+          const pair = `${baseline}->${candidate}`;
+          for (const { suffix, ...dates } of windows) {
+            if (suffix === '@early' && (adapter !== 'native' || pair !== '1.0.0->1.1.0')) continue;
+            const body = { app_id: appId, platform, env, adapter, baseline_version: baseline, candidate_version: candidate, ...dates };
+            const post = (url, data = body, request = req) => request(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(data),
+            });
+            const [compare, scanRegressions, releaseGate, releaseGateSym, compareHeap] = await Promise.all([
+              post('/v1/analytics/compare'),
+              post('/v1/analytics/regressions/scan'),
+              post('/v1/analytics/release-gate'),
+              post('/v1/analytics/release-gate', { ...body, require_symbol_bound: true }),
+              suffix || adapter ? null : post('/v1/diagnostics/heap/compare', body, reqSafe),
+            ]);
+            const bundle = { compare, scanRegressions, releaseGate, releaseGateSym, compareHeap };
+            const key = (adapter ? adapter + ':' : '') + pair + suffix;
+            if ((adapter === 'native' && !suffix && baseline < candidate) || suffix === '@early' || (!adapter && !suffix)) compares[key] = bundle;
+            else compareFiles[key] = chunk(bundle);
+          }
         }
       }
     }
@@ -288,7 +364,7 @@ async function main() {
       ['1.0.0->1.1.0@early', 'gated'], ['1.0.0->1.1.0', 'block'],
       ['1.0.0->1.2.0', 'pass'], ['1.1.0->1.2.0', 'pass'],
     ]) {
-      const gate = compares[key].releaseGate;
+      const gate = compares['native:' + key].releaseGate;
       if (gate.verdict !== expected || (expected === 'gated'
         ? gate.candidate_cohort.installs >= 100 || gate.score_valid
         : gate.evaluated_count !== 14 || gate.missing_required?.length)) {
@@ -297,32 +373,14 @@ async function main() {
       console.log(`[gate] ${platform} ${key} ${gate.verdict} (${gate.candidate_cohort.installs} installs)`);
     }
 
-    // Issue details for every unique fingerprint across all slices
-    const fps = new Set();
-    for (const sl of Object.values(slices)) {
-      for (const iss of sl.issues?.issues || []) {
-        if (iss.fingerprint) fps.add(iss.fingerprint);
-      }
+    const issueDetails = slices[sliceKey()].issueDetails;
+    const mixed = compares['1.0.0->1.2.0'].releaseGate;
+    if (mixed.verdict !== 'gated' || !mixed.missing_required?.includes('fluency_jank_rate_pct')) {
+      throw new Error(`${platform}: mixed frame algorithms must not pass the release gate`);
     }
-    const issueDetails = {};
-    const sampleUserHashes = new Set(['0000111122223333']);
-    const sampleInstallHashes = new Set();
-    const sampleSessionIds = new Set();
-    const sampleEventIds = new Set();
-    for (const fp of fps) {
-      const detail = await reqSafe(`/v1/stability/issues/${encodeURIComponent(fp)}${qs({ platform, env })}`);
-      if (detail) {
-        issueDetails[fp] = detail;
-        if (detail.sample_user_hash) sampleUserHashes.add(detail.sample_user_hash);
-        if (detail.sample_install_hash) sampleInstallHashes.add(detail.sample_install_hash);
-        if (detail.sample_session_id) sampleSessionIds.add(detail.sample_session_id);
-        if (detail.sample_event_id) sampleEventIds.add(detail.sample_event_id);
-      }
-    }
-
     const decoder = issueDetails['fp-decoder-crash-' + platform];
     if (!decoder?.resolved_frames || !decoder.sample_session_id || decoder.releases?.join() !== '1.1.0(110)' ||
-        !compares['1.0.0->1.1.0'].releaseGate.new_fatal_issues) {
+        !compares['native:1.0.0->1.1.0'].releaseGate.new_fatal_issues) {
       throw new Error(platform + ': the regressed decoder crash needs a symbolicated stack and session');
     }
 
@@ -416,9 +474,10 @@ async function main() {
       remoteLogTasks: remoteLogTasksRes,
       remoteLogContents,
       slices,
+      sliceFiles,
       compares,
+      compareFiles,
       earlyDay,
-      issueDetails,
       flamegraphs,
       traceSpans,
       otlpTraces,

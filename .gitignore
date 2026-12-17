@@ -38,6 +38,7 @@ build/
 .vite/
 *.tsbuildinfo
 console/public/demo-snapshot.json
+console/public/demo-data/
 
 # Android / Gradle / Kotlin
 .gradle/

@@ -6,6 +6,7 @@ import { EChart, Sparkline } from '../components/EChart.tsx';
 import { formatDelta, formatPValue, formatQuantile, formatValue, metricLabel, missingLabel, statTestLabel } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
 import type {
+  AdapterFilter,
   CompareReport,
   DailyTrendPoint,
   DimensionSlice,
@@ -48,11 +49,11 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   const tour = filters.env === 'prod' && filters.rangeDays === 14 && filters.startDayUtc &&
     releases.length > 0 && releases.every(r => r.app_id === 'dev.caliper.demo') &&
     ['1.0.0', '1.1.0', '1.2.0'].every(v => uniqueVersions.includes(v)) &&
-    !filters.adapter && !filters.scene && !filters.appVersion && !filters.deviceModel && !filters.osVersion;
+    filters.adapter === 'native' && !filters.scene && !filters.appVersion && !filters.deviceModel && !filters.osVersion;
   const firstDay = tour && early && baseline === '1.0.0' && candidate === '1.1.0';
   const endDayUtc = firstDay ? canaryCutoff(filters.startDayUtc) : filters.endDayUtc;
-  // Static comparisons are precomputed at platform scope, never filtered by scene or adapter.
-  const scope = { ...filters, endDayUtc };
+  // The static release check follows platform, adapter and time window.
+  const scope = { ...filters, endDayUtc, scene: IS_DEMO_MODE ? '' : filters.scene };
   const chooseStage = (stage: 'early' | 'regression' | 'fixed') => {
     setBaseline('1.0.0');
     setCandidate(stage === 'fixed' ? '1.2.0' : '1.1.0');
@@ -71,11 +72,17 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   useEffect(() => {
     let active = true;
     setError('');
+    // A legacy snapshot can still serve the selected scope even when a
+    // finer breakdown is unavailable. Keep the usable reports visible.
+    const unavailable = (err: unknown) => {
+      if (active) setError(String(err));
+      return { slices: [] };
+    };
     Promise.all([
       api.overview(filters),
       api.timeseries(filters),
-      api.breakdown(filters, dimMode),
-      api.breakdown(filters, 'adapter'),
+      api.breakdown(filters, dimMode).catch(unavailable),
+      api.breakdown(filters, 'adapter').catch(unavailable),
     ])
       .then(([ov, ts, vb, ab]) => {
         if (!active) return;
@@ -84,7 +91,14 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
         setDimBreakdown(vb.slices ?? []);
         setAdapterBreakdown(ab.slices ?? []);
       })
-      .catch(err => { if (active) setError(String(err)); });
+      .catch(err => {
+        if (!active) return;
+        setOverview(null);
+        setTrends([]);
+        setDimBreakdown([]);
+        setAdapterBreakdown([]);
+        setError(String(err));
+      });
     return () => { active = false; };
   }, [JSON.stringify(filters), dimMode, refreshTick]);
 
@@ -133,7 +147,26 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   const totalFrames = validFl.reduce((a, b) => a + b.total_frames, 0);
   const jankFrames = validFl.reduce((a, b) => a + b.jank_frames, 0);
   const zeroFrameWins = (overview?.fluency ?? []).reduce((a, b) => a + b.zero_frame_windows, 0);
-  const overallJank = totalFrames > 0 ? (jankFrames / totalFrames) * 100 : null;
+  const mixedFrames = new Set(validFl.map(row => row.algorithm)).size > 1;
+  const overallJank = !mixedFrames && totalFrames > 0 ? (jankFrames / totalFrames) * 100 : null;
+
+  // Native and Flutter frames have different timing contracts. Keep daily
+  // series separate and align by UTC date, including missing days.
+  const [frameTrends, setFrameTrends] = useState<{ name: string; rates: Map<string, number | null> }[]>([]);
+  useEffect(() => {
+    setFrameTrends([]);
+    if (trendTab !== 'fluency' || !mixedFrames || filters.adapter) return;
+    let active = true;
+    const stacks: AdapterFilter[] = ['native', 'react-native', 'flutter'];
+    Promise.all(stacks.map(async adapter => {
+      const { points } = await api.timeseries({ ...filters, adapter });
+      const name = adapter === 'react-native' ? 'React Native' : adapter === 'flutter' ? 'Flutter' : 'Native';
+      return { name, rates: new Map((points ?? []).map(p => [p.day_utc, p.jank_rate_pct])) };
+    })).then(rows => {
+      if (active) setFrameTrends(rows.filter(row => [...row.rates.values()].some(p => p != null)));
+    }).catch(err => { if (active) setError(String(err)); });
+    return () => { active = false; };
+  }, [trendTab, mixedFrames, JSON.stringify(filters), refreshTick]);
 
   const peakMemMiB = useMemo(() => {
     let maxVal: number | null = null;
@@ -151,7 +184,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
     issue.fingerprint === 'fp-decoder-crash-' + filters.platform && issue.fatal &&
     issue.releases?.length === 1 && issue.releases[0].startsWith('1.1.0('));
   const cold = gate?.metrics?.find(metric => metric.metric_id === 'startup_cold_p90_ms');
-  const crashEvents = (overview?.top_issues ?? []).reduce((a, b) => a + b.event_count, 0);
+  const crashEvents = trends.reduce((n, p) => n + p.crash_events + p.anr_events + p.abnormal_exit_events, 0);
 
   // Release rollout markers (detect day when dominant_version changes!)
   const rolloutMarkLines = useMemo(() => {
@@ -211,7 +244,14 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
         grid: baseGrid,
         xAxis: { type: 'category', data: xData, axisLabel: { color: '#86909c', fontSize: 11 } },
         yAxis: { type: 'value', name: '%', nameGap: 14, splitLine: { lineStyle: { color: '#f2f3f5' } } },
-        series: [
+        series: mixedFrames ? frameTrends.map(({ name, rates }, index) => ({
+          name,
+          type: 'line',
+          connectNulls: false,
+          data: trends.map(p => rates.get(p.day_utc) ?? null),
+          itemStyle: { color: ['#4080ff', '#ff9a2e', '#0fc6c2'][index] },
+          markLine: index === 0 ? markLine : undefined,
+        })) : [
           {
             name: lang === 'zh' ? '卡顿率 (%)' : 'Jank Rate (%)',
             type: 'line',
@@ -273,7 +313,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
         { name: 'Abnormal Exit', type: 'bar', stack: 'stab', barMaxWidth: 24, data: trends.map(p => p.abnormal_exit_events), itemStyle: { color: '#722ed1', borderRadius: [3, 3, 0, 0] } },
       ],
     };
-  }, [trends, trendTab, rolloutMarkLines, lang]);
+  }, [trends, trendTab, rolloutMarkLines, lang, mixedFrames, frameTrends]);
 
   const dimChartOption: ECBasicOption = useMemo(() => ({
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -294,6 +334,8 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
     ],
   }), [dimBreakdown, dimMode, lang]);
 
+  if (error && !overview) return <div className="banner red" role="alert">{error}</div>;
+
   return (
     <>
       {error && <div className="banner red"><span>{error}</span></div>}
@@ -301,7 +343,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
       {tour && (
         <section className="rollout-tour card">
           <div className="tour-steps">
-            <h2 className="card-title">{t(lang, 'rolloutTitle')}</h2>
+            <h2 className="card-title">Native · {t(lang, 'rolloutTitle')}</h2>
             <div className="sub-tabs" role="group" aria-label={t(lang, 'rolloutTitle')}>
               {(['early', 'regression', 'fixed'] as const).map((item, i) => (
                 <button key={item} type="button" aria-pressed={stage === item}
@@ -373,10 +415,21 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
               {totalFrames.toLocaleString('en-US')} {lang === 'zh' ? '帧' : 'frames'}
             </span>
           </div>
-          <div className="kpi-value">{formatValue(overallJank, '%', 'no_observations')}</div>
-          <Sparkline values={trends.map(p => p.jank_rate_pct)} color="#ff7d00" />
+          {mixedFrames ? (
+            <div className="frame-split">
+              {adapterBreakdown.filter(row => row.fluency_windows > 0).map(row => (
+                <div key={row.key}><span>{row.key === 'react-native' ? 'React Native' : row.key === 'flutter' ? 'Flutter' : 'Native'}</span>
+                  <b>{formatValue(row.jank_rate_pct, '%')}</b></div>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="kpi-value">{formatValue(overallJank, '%', 'no_observations')}</div>
+              <Sparkline values={trends.map(p => p.jank_rate_pct)} color="#ff7d00" />
+            </>
+          )}
           <div className="kpi-meta">
-            {lang === 'zh' ? `已隔离 ${zeroFrameWins} 个零帧窗口` : `${zeroFrameWins} zero-frame windows excluded`}
+            {mixedFrames ? t(lang, 'splitFrames') : lang === 'zh' ? `已隔离 ${zeroFrameWins} 个零帧窗口` : `${zeroFrameWins} zero-frame windows excluded`}
           </div>
         </div>
 
@@ -453,7 +506,9 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
           <div className="card-header">
             <div>
               <h2 className="card-title">{lang === 'zh' ? '多维度性能拆解 (版本 / 机型 / 系统版本)' : 'Multi-Dimension Performance Breakdown'}</h2>
-              <p className="card-sub">{lang === 'zh' ? '对标火山 APM Plus 多维切面归因：按版本、机型或系统版本定位长尾劣化' : 'Slice Cold Start P90 & Jank Rate by Release, Device Model, or OS Version'}</p>
+              <p className="card-sub">{mixedFrames
+                ? (lang === 'zh' ? '卡顿算法不同，请选择单一技术栈查看卡顿率。' : 'Select a single stack for jank rates. Frame algorithms differ.')
+                : lang === 'zh' ? '按版本、机型或系统版本查找慢启动和卡顿。' : 'Slice Cold Start P90 & Jank Rate by Release, Device Model, or OS Version'}</p>
             </div>
             <div className="sub-tabs">
               <button className={dimMode === 'version' ? 'active' : ''} onClick={() => setDimMode('version')}>{lang === 'zh' ? '按版本' : 'Release'}</button>
@@ -468,9 +523,8 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
           <div className="card-header">
             <div>
               <h2 className="card-title">{t(lang, 'adapterBreakdown')}</h2>
-              <p className="card-sub">{lang === 'zh' ? 'Native 核心与 React Native / Flutter 混合页独立归因对比' : 'Pure Native foundation vs React Native & Flutter adapter slices'}</p>
+              <p className="card-sub">{lang === 'zh' ? '按技术栈分开查看各指标。' : 'Performance metrics by application stack'}</p>
             </div>
-            <span className="badge purple">Native + RN</span>
           </div>
           <div className="table-wrap">
             <table>
@@ -488,7 +542,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                   <tr key={s.key}>
                     <td>
                       <span className={`badge ${s.key === 'native' ? 'blue' : 'purple'}`}>
-                        {s.key === 'native' ? (lang === 'zh' ? '纯 Native' : 'Native') : 'React Native'}
+                        {s.key === 'native' ? 'Native' : s.key === 'flutter' ? 'Flutter' : 'React Native'}
                       </span>
                     </td>
                     <td className="mono">{formatValue(s.startup_p90_ms, 'ms')}</td>
@@ -508,7 +562,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
           <div>
             <h2 className="card-title">{t(lang, 'compareTitle')}</h2>
             <p className="card-sub">{t(lang, 'compareSub')}</p>
-            {IS_DEMO_MODE && <p className="card-sub">{t(lang, 'rolloutScope')}</p>}
+            {IS_DEMO_MODE && <p className="card-sub">{t(lang, 'rolloutScope')} · {filters.adapter || t(lang,'adapterAll')}</p>}
           </div>
           <div className="filter-group">
             <label className="filter-chip">
@@ -555,7 +609,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                   <div className="mono kpi-meta" style={{ marginTop: 3 }}>
                     caliper-gate{(filters.appId || tour) && <> --app-id {filters.appId || 'dev.caliper.demo'}</>} --platform {filters.platform} --baseline {gate.baseline_version} --candidate {gate.candidate_version} --env {filters.env}
                     {!IS_DEMO_MODE && filters.scene && <> --scene {filters.scene}</>}
-                    {!IS_DEMO_MODE && filters.adapter && <> --adapter {filters.adapter}</>}
+                    {filters.adapter && <> --adapter {filters.adapter}</>}
                     {filters.startDayUtc && <> --start-day-utc {filters.startDayUtc}</>}
                     {endDayUtc && <> --end-day-utc {endDayUtc}</>}
                     {' · '}

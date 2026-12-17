@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**APM móvil autohospedado para Android e iOS. Compara el arranque, los fotogramas lentos y los fallos antes de ampliar el despliegue.**
+**Plataforma de código abierto para monitorizar el rendimiento y diagnosticar fallos en Android, iOS, Flutter y React Native. Puedes alojarla en tu infraestructura.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=es&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -20,7 +20,7 @@
 
 <a href="https://caliper-apm.github.io/caliper/?lang=es&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Haz clic para abrir la Demo Interactiva" width="100%" /></a>
 
-Explora tres etapas con datos simulados. Comprueba la muestra inicial, investiga la regresión y verifica la corrección. `GATED → BLOCK → PASS`
+[Investigar un fallo](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=crash) · [Analizar tirones en Flutter](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=flutter) · [Verificar la solución](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=release)
 
 </div>
 

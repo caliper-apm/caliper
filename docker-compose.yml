@@ -34,7 +34,7 @@ services:
         caliper-symbols upload --server http://caliper:8080 --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind r8_mapping --file /app/demo-symbols/atlas-android-1.1.0-110.r8.txt &&
         caliper-symbols upload --server http://caliper:8080 --app-id dev.caliper.demo --platform android --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind hermes_sourcemap --file /app/demo-symbols/atlas-rn-1.1.0-110.sourcemap.json &&
         caliper-symbols upload --server http://caliper:8080 --app-id dev.caliper.demo --platform ios --version 1.1.0 --build 110 --git-sha 1100002abcdef --kind dsym --file /app/demo-symbols/atlas-ios-1.1.0-110.dsym.json &&
-        seed-replay --target http://caliper:8080 --events 30000 --verify=true
+        seed-replay --target http://caliper:8080 --events 30000 --include-flutter --verify=true
     restart: "no"
 
   # Optional stateless production HA cluster profile (ClickHouse + PostgreSQL 16):

@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Android と iOS の段階的リリースを続けるべきか、起動時間、カクつき、クラッシュを比較して判断できるセルフホスト型モバイル APM。**
+**Android、iOS、Flutter、React Native に対応したオープンソースのモバイル性能監視・障害診断プラットフォーム。自社環境で運用できます。**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,13 +14,13 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[リリースのデモ](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)** · **[SDK の初回送信](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
+**[オンラインデモ](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)** · **[SDK の初回送信](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
 <br />
 
 <a href="https://caliper-apm.github.io/caliper/?lang=ja&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — クリックしてオンラインデモを開く" width="100%" /></a>
 
-少数の端末で試す段階、問題の検出、修正の確認をシミュレーションデータで体験できます。 `GATED → BLOCK → PASS`
+[クラッシュを調査](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=crash) · [Flutter のカクつきを分析](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=flutter) · [修正を検証](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=release)
 
 </div>
 

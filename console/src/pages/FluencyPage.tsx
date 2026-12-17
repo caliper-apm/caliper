@@ -190,9 +190,47 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
     };
   }, [journeyDrawer]);
 
+  const flutter = scenes.filter(s => s.algorithm === 'flutter_frame_timings' &&
+    (s.ui_jank_rate_pct != null || s.raster_jank_rate_pct != null));
+  const maxRate = Math.ceil(Math.max(1, ...flutter.flatMap(s => [s.ui_jank_rate_pct ?? 0, s.raster_jank_rate_pct ?? 0])));
+
   return (
     <>
       {error && <div className="banner red"><span>{error}</span></div>}
+
+      {flutter.length > 0 && (
+        <section className="card flutter-frames">
+          <h2 className="card-title">{t(lang, 'frameTitle')}</h2>
+          <p className="card-sub">{t(lang, 'frameHint')}</p>
+          <div className="flutter-grid">
+            {flutter.map(row => (
+              <div className="frame-report" key={row.scene}>
+                <div className="frame-heading">
+                  <strong>{row.scene}</strong>
+                  <span className="mono">n={row.total_frames.toLocaleString('en-US')}</span>
+                </div>
+                {(['UI', 'Raster'] as const).map(stage => {
+                  const rate = stage === 'UI' ? row.ui_jank_rate_pct : row.raster_jank_rate_pct;
+                  return (
+                    <div className="frame-rate" key={stage}>
+                      <span>{stage}</span>
+                      <div aria-hidden="true">{rate != null && <i style={{ width: `${100 * rate / maxRate}%`,
+                        background: stage === 'UI' ? 'var(--primary)' : 'var(--cyan)' }} />}</div>
+                      <b>{formatValue(rate, '%')}</b>
+                    </div>
+                  );
+                })}
+                <div className="frame-heading">
+                  <span>{t(lang, 'kpiJankRate')} · {formatValue(row.jank_rate_pct, '%')}</span>
+                  {!!row.sample_stall_stacks?.length && <button className="btn" onClick={() => setStallDrawer(row)}>
+                    {t(lang, 'frameStack')} →
+                  </button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="card">
         <div className="card-header">
@@ -319,7 +357,7 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
         <div className="card">
           <div className="card-header">
             <div>
-              <h2 className="card-title">{lang === 'zh' ? '冷启动 14 天走势 (P50 / P90 / P99)' : 'Daily Cold Start Trend (P50 / P90 / P99)'}</h2>
+              <h2 className="card-title">{lang === 'zh' ? '冷启动每日走势 (P50 / P90 / P99)' : 'Daily Cold Start Trend (P50 / P90 / P99)'}</h2>
               <p className="card-sub">{lang === 'zh' ? '基于 DDSketch (±2%) 按日无损合并计算分位数，绝不平均日 P90' : 'Exact daily mergeable DDSketch (±2%) quantiles'}</p>
             </div>
           </div>
@@ -332,7 +370,7 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
           <div className="card-header">
             <div>
               <h2 className="card-title">{lang === 'zh' ? '分场景流畅度明细（按算法严格隔离）' : 'Per-Scene Fluency Breakdown (Algorithm-Isolated)'}</h2>
-              <p className="card-sub">{lang === 'zh' ? '零帧窗口永不计入流畅度分母 · 同窗主线程卡顿栈已自动符号化' : 'Zero-frame windows excluded · same-window stall stacks auto-symbolicated'}</p>
+              <p className="card-sub">{lang === 'zh' ? '零帧窗口永不计入流畅度分母 · 同一时间窗口的卡顿栈已自动符号化' : 'Zero-frame windows excluded · same-window stall stacks auto-symbolicated'}</p>
             </div>
           </div>
           <div className="table-wrap">
@@ -359,7 +397,7 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
                       </span>
                       {(s.ui_jank_rate_pct != null || s.raster_jank_rate_pct != null) && (
                         <div className="mono kpi-meta" style={{ marginTop: 3 }}>
-                          UI {(s.ui_jank_rate_pct ?? 0).toFixed(2)}% · Raster {(s.raster_jank_rate_pct ?? 0).toFixed(2)}%
+                          UI {formatValue(s.ui_jank_rate_pct, '%')} · Raster {formatValue(s.raster_jank_rate_pct, '%')}
                         </div>
                       )}
                     </td>
@@ -540,7 +578,7 @@ export function FluencyPage({ filters, refreshTick, lang }: Props) {
           <div className="drawer" onClick={e => e.stopPropagation()}>
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
-                <h2 className="card-title">{lang === 'zh' ? '同窗主线程卡顿栈' : 'Same-Window Stall Stacks'} · {stallDrawer.scene}</h2>
+                <h2 className="card-title">{lang === 'zh' ? '同一时间窗口的卡顿栈' : 'Same-Window Stall Stacks'} · {stallDrawer.scene}</h2>
                 <div className="mono kpi-meta">{stallDrawer.algorithm} · {stallDrawer.stall_window_count} stall windows</div>
               </div>
               <button className="btn" onClick={() => setStallDrawer(null)}>{lang === 'zh' ? '关闭' : 'Close'}</button>

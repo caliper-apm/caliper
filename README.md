@@ -2,11 +2,11 @@
 
 # Caliper APM
 
-**Your mobile release is live for a few users. Should you roll it out to everyone?**
+**Open-source mobile performance monitoring and diagnostics, hosted on your own infrastructure**
 
-Caliper is a self-hosted mobile APM for Android and iOS, with Flutter and React Native adapters. Compare startup, jank and crashes across builds, open a symbolicated stack and check the fix against the same baseline.
+Monitor crashes, startup, slow frames, CPU, memory and network requests across Android, iOS, Flutter and React Native. Trace a problem through a user session to a source line or request phase, then check whether the fix worked.
 
-**[Try the rollout demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo)
+**[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo) · [Self-host](docs/self-hosting.md)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
@@ -17,17 +17,24 @@ Caliper is a self-hosted mobile APM for Android and iOS, with Flutter and React 
 
 </div>
 
-## Walk through a rollout
+## Start with a problem
 
-The [interactive demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark) opens on step 2. Select **Inspect crash** to see `FeedImageDecoder.kt:92` on Android or `ImageDecoder.swift:84` on iOS. Inspect the breadcrumbs and session timeline, then return to the overview and select **Fix**.
+| Open an example | What to look for |
+| --- | --- |
+| [A crash while scrolling images](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) | Open the `1.1.0` stack at `FeedImageDecoder.kt:92` or [`ImageDecoder.swift:84` on iOS](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash&platform=ios). Check the session timeline for actions and requests before the crash. |
+| [A Flutter screen drops frames](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter) | The catalog misses more UI deadlines. Checkout misses more Raster deadlines. Compare the rates and inspect a sampled stack from each screen. |
+| [Does the fix hold up?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) | Step through the native rollout. The first canary lacks samples (`GATED`). A new crash blocks `1.1.0` (`BLOCK`). All 14 required checks are comparable in `1.2.0` with no blockers (`PASS`). |
 
-| Stage | Comparison | Decision |
-| --- | --- | --- |
-| First canary | `1.0.0 → 1.1.0` | **GATED** · Fewer than 100 distinct installs. Wait for more evidence. |
-| Regression | `1.0.0 → 1.1.0` | **BLOCK** · Cold start P90 rose and a new image decoder crash appeared. |
-| Fix | `1.0.0 → 1.2.0` | **PASS** · All 14 required metrics are comparable and the default rules find no blockers. |
+The demo sends 14 days of simulated app activity through `/v1/ingest`. GitHub Pages serves a static snapshot of the results. [Start a local collector](docs/first-event.md) to receive your own data.
 
-The demo replays 14 days of simulated app traffic through `/v1/ingest`. GitHub Pages serves a static snapshot of the results. To receive SDK events, run your own collector. [Release rules and exit codes](docs/release-safety.md) · [Device benchmarks and tested versions](benchmarks/REPORT.md)
+<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper overview with three investigations, per-stack jank rates and daily performance trends" width="100%" /></a>
+
+## What you can investigate
+
+- **Native and hybrid apps** · Use [Android](docs/sdk-android.md) or [iOS](docs/sdk-ios.md) independently. The [Flutter](docs/sdk-flutter.md) and [React Native](docs/sdk-react-native.md) adapters share native sessions and delivery, adding Flutter frame timings and JS long tasks.
+- **Screens and requests** · Separate first display from full readiness and inspect DNS, TCP, TLS and time to first byte. [Instrument your app](docs/release-safety.md#sdk-接入与核对) to report full readiness, user actions and business failures inside HTTP 200 responses.
+- **Resources and failures** · Inspect CPU, memory and stall stacks by scene. Connect existing probes such as Matrix or KOOM for heap evidence. Reference paths depend on what the probe uploads. The SDK does not scan the entire heap by default.
+- **Fix verification** · [Release checks](docs/release-safety.md) compare distinct installs, sampling policies and algorithms. Check native and Flutter frames separately because they use different measurements. See the [device benchmarks and tested builds](benchmarks/REPORT.md).
 
 Two builds cut the crash rate from 5% to 2.5%. Why block one? [Run the experiment](examples/crash-rollout) · [Try your own debug build and report back](https://github.com/caliper-apm/caliper/discussions/1)
 
@@ -43,26 +50,24 @@ git clone https://github.com/caliper-apm/caliper.git
 cd caliper
 ```
 
-**Verify the SDK** · Run `./scripts/first-event.sh` and open the [local setup page](http://127.0.0.1:8088/?lang=en). Follow the [Android or Swift example](docs/first-event.md) until you see **Events received**. This loopback server starts empty and samples 100% only for the selected app in `dev`.
+**Verify the SDK** · Run `./scripts/first-event.sh` and open the [local setup page](http://127.0.0.1:8088/?lang=en). Follow the [Android or Swift example](docs/first-event.md) until you see **Events received**. Select **View startup samples** to inspect the first launch. This loopback server starts empty and samples 100% only for the selected app in `dev`.
 
-**Replay the rollout** · Run `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en). Docker users can also run `docker compose up --build` for the demo. The quickstart script builds the CLI so you can run the same check from a second terminal.
+**Run the full demo** · Run `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en). Docker users can also run `docker compose up --build` for the demo. The quickstart script builds the CLI so you can run the same check from a second terminal.
 
 ```bash
 server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
-  --platform android --env prod --baseline 1.0.0 --candidate 1.1.0
+  --platform android --env prod --adapter native --baseline 1.0.0 --candidate 1.1.0
 ```
 
-Expect `BLOCK` (exit 2). Change `--candidate` to `1.2.0` for `PASS` (exit 0).
+Expect `BLOCK` (exit 2). Change `--candidate` to `1.2.0` for `PASS` (exit 0). Keep `--adapter native`. Combining different frame algorithms yields `GATED` (exit 3) on the fixed build.
 
 ## Console screenshots
-
-<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper overview and release trends" width="100%" /></a>
 
 | **Screen Load Performance (Zero-Lie TTID / TTFD)** | **Generic W3C Span Waterfall & OTLP Export** |
 | :---: | :---: |
 | <img src="docs/assets/console-screen-load-dark.png" alt="Per-Screen TTID / TTFD Zero-Lie Analytics" width="100%" /> | <img src="docs/assets/console-span-waterfall-dark.png" alt="Generic W3C Span Waterfall Explorer with Checkpoints and Live OTLP Export" width="100%" /> |
-| **Audited Session Timeline & Breadcrumbs** | **Opt-In Masked Crash Wireframe Preview (Zero-PII)** |
-| <img src="docs/assets/console-session-timeline-dark.png" alt="Audited Session Timeline with Event Mix and Breadcrumbs" width="100%" /> | <img src="docs/assets/console-masked-artifact-dark.png" alt="Audited Masked Crash Wireframe PNG Preview (Zero-PII)" width="100%" /> |
+| **Audited Session Timeline & Breadcrumbs** | **Opt-In Masked Crash Wireframe Preview** |
+| <img src="docs/assets/console-session-timeline-dark.png" alt="Audited Session Timeline with Event Mix and Breadcrumbs" width="100%" /> | <img src="docs/assets/console-masked-artifact-dark.png" alt="Audited Masked Crash Wireframe PNG Preview" width="100%" /> |
 
 <details>
 <summary><strong>More Console 2.4 views: Cold Start 3-Stage, Network 5-Domain Failures, CPU Flamegraphs & Light Mode</strong></summary>
@@ -201,7 +206,7 @@ caliper-symbols upload \
   --binary-file app/build/outputs/apk/release/app-release.apk
 
 # Block regressed releases in CI (exit 0 PASS / 2 BLOCK / 3 GATED)
-caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform android --baseline 1.0.0 --candidate 1.1.0 --format markdown
+caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform android --adapter native --baseline 1.0.0 --candidate 1.1.0 --format markdown
 ```
 
 </details>
@@ -221,7 +226,7 @@ caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform
 1. **Zero RN / Flutter Dependencies in Native Cores**: Pure Native Android/iOS apps ship zero RN/JSI/Flutter/heavy transitive libraries (`libcaliper_native.so` has zero `libc++_shared.so` dependency; iOS Mach crash core is `8.4 KiB`).
 2. **Zero Fragile Global Hooks + Built-In `CaliperExternalProbeBridge`**: Core SDKs avoid brittle private-API hooks while exposing `CaliperExternalProbeBridge` on Android & iOS so existing **Matrix / KOOM / MetricKit / custom probes** feed straight into Caliper's unified symbolication, heap dominator diff, and release gate.
 3. **Fail-Closed Sampling & Bounded Offline Durability**: Deterministic **FNV-1a install-level policy leases** (`GET /v1/policy`), hard per-device 24h caps, and bounded FIFO disk queues with exponential backoff circuit breakers.
-4. **Privacy-First by Construction**: Non-PII hex `user_hash`/`install_hash`, automatic PII scrubbing in ring logs & breadcrumbs, double-gated default-OFF geometric wireframes (never touching raw text/pixels), and immutable audit trails.
+4. **Diagnostic privacy** · Use pseudonymous IDs. Review custom fields, crash messages, logs and breadcrumbs for sensitive content. Masked wireframes are off by default. Test access and retention rules before enabling diagnostics.
 
 > *Honest capability status*: Server flamegraphs, cross-release heap dominator diff, Android `CaliperCpuProfiler`, and iOS `CaliperIOSCPUProfiler` are implemented and CI-verified. Automated Dart VM / Hermes JS CPU sampling and optional client HPROF trimmers remain on the v2.0 roadmap (external probes can bridge in today via `CaliperExternalProbeBridge`).
 

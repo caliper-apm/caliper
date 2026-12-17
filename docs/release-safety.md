@@ -8,14 +8,16 @@
 
 ### 先复现演示的默认判定
 
-从当前主分支的仓库根目录运行 `./scripts/dev-quickstart.sh`。在新终端分别传入两个候选版本。`1.1.0` 应返回 2，`1.2.0` 应返回 0。首日灰度限定到回放第 5 个 UTC 日结束，可在控制台切换到该阶段查看退出码 3。
+从当前主分支的仓库根目录运行 `./scripts/dev-quickstart.sh`。在新终端分别传入两个候选版本。保留 `--adapter native`，与[演示中的原生版本案例](https://caliper-apm.github.io/caliper/?lang=zh&tour=release)一致。`1.1.0` 应返回 2，`1.2.0` 应返回 0。首日灰度限定到回放第 5 个 UTC 日结束，可在控制台切换到该阶段查看退出码 3。
 
 ```bash
 server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
-  --platform android --env prod --baseline 1.0.0 --candidate 1.1.0
+  --platform android --env prod --adapter native --baseline 1.0.0 --candidate 1.1.0
 server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
-  --platform android --env prod --baseline 1.0.0 --candidate 1.2.0
+  --platform android --env prod --adapter native --baseline 1.0.0 --candidate 1.2.0
 ```
+
+当前演示还包括独立的 Flutter 安装样本。用 `--adapter flutter` 可单独评估 Flutter。省略 `--adapter` 时，原生与 Flutter 的帧算法不可直接比较，`1.2.0` 返回 `GATED`，其他已确认的阻断项仍有优先级。线上快照的版本检查按平台、技术栈和时间窗口计算，不随列表的机型、系统和场景筛选而变化。
 
 ### 生产环境的附加要求
 

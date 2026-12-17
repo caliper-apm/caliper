@@ -216,6 +216,8 @@ PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, fingerprint, day_utc, event_id)
 TTL day_utc + INTERVAL 180 DAY;
 ALTER TABLE caliper_stability_events ADD COLUMN IF NOT EXISTS session_id String DEFAULT '';
+ALTER TABLE caliper_stability_events ADD COLUMN IF NOT EXISTS scene LowCardinality(String) DEFAULT 'unknown';
+ALTER TABLE caliper_stability_events ADD COLUMN IF NOT EXISTS policy_id LowCardinality(String) DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS caliper_session_timeline (
     event_id       String,

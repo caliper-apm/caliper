@@ -35,33 +35,6 @@ type rollupKey struct {
 	MemoryKind  string
 }
 
-type issueBucket struct {
-	AppID             string
-	Platform          string
-	Env               string
-	Fingerprint       string
-	Kind              string
-	Title             string
-	Fatal             bool
-	ExcType           string
-	ExitReason        string
-	EventCount        int64
-	FirstSeenMS       int64
-	LastSeenMS        int64
-	Installs          map[string]struct{}
-	Releases          map[string]struct{}
-	Devices           map[string]int64
-	OSVersions        map[string]int64
-	ReleaseCounts     map[string]int64
-	SampleUserHash    string
-	SampleInstallHash string
-	SampleSessionID   string
-	SampleEventID     string
-	Days              map[string]int64
-	Frames            []protocol.StackFrame
-	Breadcrumbs       []protocol.Breadcrumb
-}
-
 type walEntry struct {
 	Resource protocol.Resource `json:"r"`
 	Event    protocol.Event    `json:"e"`
@@ -521,7 +494,7 @@ func (s *EmbeddedStore) compactLocked() error {
 	}
 
 	snap := embeddedSnapshot{
-		Version:          1,
+		Version:          2,
 		TotalEvents:      s.totalEvents,
 		SeenRing:         s.orderedSeenLocked(),
 		InstallTimelines: s.installTimelines,
@@ -723,23 +696,9 @@ func (s *EmbeddedStore) loadSnapshotLocked() error {
 			if b == nil {
 				continue
 			}
-			if b.Installs == nil {
-				b.Installs = map[string]struct{}{}
-			}
-			if b.Releases == nil {
-				b.Releases = map[string]struct{}{}
-			}
-			if b.Devices == nil {
-				b.Devices = map[string]int64{}
-			}
-			if b.OSVersions == nil {
-				b.OSVersions = map[string]int64{}
-			}
-			if b.ReleaseCounts == nil {
-				b.ReleaseCounts = map[string]int64{}
-			}
-			if b.Days == nil {
-				b.Days = map[string]int64{}
+			b.index = make(map[rollupKey]*issueRollup, len(b.Rows))
+			for _, row := range b.Rows {
+				b.index[row.Scope] = row
 			}
 			s.issues[k] = b
 		}
@@ -1097,66 +1056,11 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		iKey := issueMapKey(r.AppID, r.Platform, r.Env, p.Fingerprint)
 		ib := s.issues[iKey]
 		if ib == nil {
-			ib = &issueBucket{
-				AppID:         r.AppID,
-				Platform:      r.Platform,
-				Env:           r.Env,
-				Fingerprint:   p.Fingerprint,
-				Kind:          e.Kind,
-				Title:         p.Title,
-				Fatal:         p.Fatal,
-				ExcType:       p.ExceptionType,
-				ExitReason:    p.ExitReason,
-				FirstSeenMS:   e.OccurredAtMS,
-				LastSeenMS:    e.OccurredAtMS,
-				Installs:      map[string]struct{}{},
-				Releases:      map[string]struct{}{},
-				Devices:       map[string]int64{},
-				OSVersions:    map[string]int64{},
-				ReleaseCounts: map[string]int64{},
-				Days:          map[string]int64{},
-			}
+			ib = &issueBucket{AppID: r.AppID, Platform: r.Platform, Env: r.Env, Fingerprint: p.Fingerprint,
+				index: make(map[rollupKey]*issueRollup)}
 			s.issues[iKey] = ib
 		}
-		ib.EventCount++
-		if e.OccurredAtMS < ib.FirstSeenMS {
-			ib.FirstSeenMS = e.OccurredAtMS
-		}
-		if e.OccurredAtMS > ib.LastSeenMS {
-			ib.LastSeenMS = e.OccurredAtMS
-		}
-		ib.Installs[r.InstallHash] = struct{}{}
-		relTag := r.AppVersion + "(" + r.BuildNumber + ")"
-		ib.Releases[relTag] = struct{}{}
-		ib.ReleaseCounts[relTag]++
-		if r.DeviceModel != "" {
-			ib.Devices[r.DeviceModel]++
-		}
-		if r.OSVersion != "" {
-			ib.OSVersions[r.OSVersion]++
-		}
-		if r.UserHash != "" {
-			ib.SampleUserHash = r.UserHash
-		}
-		if r.InstallHash != "" && ib.SampleInstallHash == "" {
-			ib.SampleInstallHash = r.InstallHash
-		}
-		ib.Days[dayUTC]++
-		if len(p.Frames) > 0 && len(ib.Frames) == 0 {
-			ib.Frames = append([]protocol.StackFrame(nil), p.Frames...)
-		}
-		if len(p.Breadcrumbs) > 0 && len(ib.Breadcrumbs) == 0 {
-			ib.Breadcrumbs = append([]protocol.Breadcrumb(nil), p.Breadcrumbs...)
-		}
-		// Prefer the most recent session-linked occurrence as the drill-down sample so the
-		// Console can open its audited session timeline with matching breadcrumbs.
-		if e.SessionID != "" {
-			ib.SampleSessionID = e.SessionID
-			ib.SampleEventID = e.EventID
-			if len(p.Breadcrumbs) > 0 {
-				ib.Breadcrumbs = append([]protocol.Breadcrumb(nil), p.Breadcrumbs...)
-			}
-		}
+		ib.add(baseKey, r, e, p)
 
 	case protocol.CPUProfilePayload:
 		rec := CPUProfileRecord{
@@ -1685,45 +1589,13 @@ func (s *EmbeddedStore) QueryIssues(_ context.Context, f QueryFilter, limit int)
 	}
 	out := make([]IssueSummary, 0)
 	for _, ib := range s.issues {
-		if f.AppID != "" && ib.AppID != f.AppID {
-			continue
+		scoped, err := ib.filtered(f)
+		if err != nil {
+			return nil, err
 		}
-		if f.Platform != "" && ib.Platform != f.Platform {
-			continue
+		if scoped != nil {
+			out = append(out, s.toIssueSummaryLocked(scoped))
 		}
-		if f.Env != "" && ib.Env != f.Env {
-			continue
-		}
-		if f.AppVersion != "" {
-			matched := false
-			prefix := f.AppVersion + "("
-			for rel := range ib.Releases {
-				if len(rel) >= len(prefix) && rel[:len(prefix)] == prefix {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		if f.DeviceModel != "" {
-			if ib.Devices[f.DeviceModel] == 0 {
-				continue
-			}
-		}
-		if f.OSVersion != "" {
-			if ib.OSVersions[f.OSVersion] == 0 {
-				continue
-			}
-		}
-		sum := s.toIssueSummaryLocked(ib)
-		if f.DeviceModel != "" {
-			sum.EventCount = ib.Devices[f.DeviceModel]
-		} else if f.OSVersion != "" {
-			sum.EventCount = ib.OSVersions[f.OSVersion]
-		}
-		out = append(out, sum)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].EventCount != out[j].EventCount {
@@ -1744,27 +1616,17 @@ func (s *EmbeddedStore) GetIssue(_ context.Context, fingerprint string, f QueryF
 		if ib.Fingerprint != fingerprint {
 			continue
 		}
-		if f.AppID != "" && ib.AppID != f.AppID {
+		scoped, err := ib.filtered(f)
+		if err != nil {
+			return nil, false, err
+		}
+		if scoped == nil {
 			continue
 		}
-		if f.Platform != "" && ib.Platform != f.Platform {
-			continue
-		}
-		summary := s.toIssueSummaryLocked(ib)
+		summary := s.toIssueSummaryLocked(scoped)
 		return &summary, true, nil
 	}
 	return nil, false, nil
-}
-
-func cloneCounts(src map[string]int64) map[string]int64 {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]int64, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
 }
 
 func (s *EmbeddedStore) toIssueSummaryLocked(ib *issueBucket) IssueSummary {
@@ -1785,16 +1647,17 @@ func (s *EmbeddedStore) toIssueSummaryLocked(ib *issueBucket) IssueSummary {
 		FirstSeenMS:       ib.FirstSeenMS,
 		LastSeenMS:        ib.LastSeenMS,
 		Releases:          rels,
-		DeviceBreakdown:   cloneCounts(ib.Devices),
-		OSBreakdown:       cloneCounts(ib.OSVersions),
-		ReleaseBreakdown:  cloneCounts(ib.ReleaseCounts),
+		DeviceBreakdown:   ib.Devices,
+		OSBreakdown:       ib.OSVersions,
+		ReleaseBreakdown:  ib.ReleaseCounts,
 		SampleUserHash:    ib.SampleUserHash,
 		SampleInstallHash: ib.SampleInstallHash,
 		SampleSessionID:   ib.SampleSessionID,
 		SampleEventID:     ib.SampleEventID,
-		Status:            "open",
-		SampleFrames:      ib.Frames,
-		SampleCrumbs:      ib.Breadcrumbs,
+		SampleVersion:     ib.SampleVersion, SampleBuild: ib.SampleBuild,
+		Status:       "open",
+		SampleFrames: ib.Frames,
+		SampleCrumbs: ib.Breadcrumbs,
 	}
 	if st, ok := s.issueStates[ib.Fingerprint]; ok {
 		if st.Status != "" {
@@ -2940,36 +2803,16 @@ func (s *EmbeddedStore) QueryDailyTrends(_ context.Context, f QueryFilter) ([]Da
 		acc.verCount[k.AppVersion] += agg.SummaryWindows
 	}
 	for _, ib := range s.issues {
-		if f.AppID != "" && ib.AppID != f.AppID {
+		scoped, err := ib.filtered(f)
+		if err != nil {
+			return nil, err
+		}
+		if scoped == nil {
 			continue
 		}
-		if f.Platform != "" && ib.Platform != f.Platform {
-			continue
-		}
-		if f.Env != "" && ib.Env != f.Env {
-			continue
-		}
-		if f.AppVersion != "" {
-			matched := false
-			for rel := range ib.Releases {
-				if len(rel) >= len(f.AppVersion) && rel[:len(f.AppVersion)] == f.AppVersion {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		for dayUTC, cnt := range ib.Days {
-			if f.StartDayUTC != "" && dayUTC < f.StartDayUTC {
-				continue
-			}
-			if f.EndDayUTC != "" && dayUTC > f.EndDayUTC {
-				continue
-			}
+		for dayUTC, cnt := range scoped.Days {
 			acc := getDay(dayUTC)
-			switch ib.Kind {
+			switch scoped.Kind {
 			case protocol.KindCrash:
 				acc.crashes += cnt
 			case protocol.KindANR:

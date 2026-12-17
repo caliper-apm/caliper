@@ -234,6 +234,9 @@ type IssueState struct {
 
 // IssueSummary aggregates crash, ANR, and abnormal_exit events by fingerprint.
 type IssueSummary struct {
+	// Internal symbol lookup must follow the sampled occurrence, not the first release tag.
+	SampleVersion     string                `json:"-"`
+	SampleBuild       string                `json:"-"`
 	Fingerprint       string                `json:"fingerprint"`
 	Kind              string                `json:"kind"`
 	Title             string                `json:"title"`

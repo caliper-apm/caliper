@@ -95,6 +95,15 @@ def run(tmp, expected):
                 version, count = gate.generate(base, scenario, i)
                 if count != expected[scenario]["accepted"]:
                     raise AssertionError("ingest mismatch for " + scenario)
+                if scenario in ("crash_added", "new_fatal"):
+                    query = f"?app_id={gate.APP}&platform=android&env=prod&scene=checkout&app_version={version}"
+                    issues = gate.http(base, "/v1/stability/issues" + query)["issues"]
+                    detail = gate.http(base, "/v1/stability/issues/exp-checkout" + query)
+                    points = gate.http(base, "/v1/analytics/timeseries" + query)["points"]
+                    count = 40 if scenario == "crash_added" else 3
+                    assert issues[0]["event_count"] == detail["event_count"] == count
+                    assert sum(p["crash_events"] for p in points) == count
+                    assert detail["sample_frames"][0]["symbol"] == "Checkout.submit"
                 if not i:
                     continue
                 report = gate.http(base, "/v1/analytics/release-gate", dict(

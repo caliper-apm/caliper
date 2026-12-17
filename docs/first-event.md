@@ -42,6 +42,8 @@ Check for `accepted 1` and open the iOS tab. This [command-line sample](../examp
 
 ## 3. Confirm delivery and connect your app
 
+Select **View startup samples** after the receipt appears. Check the successful start count and duration histogram. P90 stays blank with one sample. For hybrid apps, see the stack filter in the [Flutter example](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter).
+
 The page checks every 2.5 seconds until an event arrives. To check `event_count` directly, run the following request. For iOS, change `android` to `ios`.
 
 ```bash

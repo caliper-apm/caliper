@@ -42,6 +42,8 @@ swift run --package-path examples/first-event/swift FirstEvent
 
 ## 3. 确认数据并接入自己的应用
 
+看到「已收到事件」后，点击 **查看启动样本**。检查成功启动次数，再看启动耗时分布。只有一条样本时，P90 暂时留空。Flutter 和 React Native 项目还可对照[跨端演示](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=flutter)，确认技术栈筛选位置。
+
 页面等待期间每 2.5 秒检查一次。也可以直接查看 `event_count`，iOS 请把 `android` 换为 `ios`。
 
 ```bash

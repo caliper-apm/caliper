@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
+  // Static replay bundles are only needed by the public demo.
+  publicDir: process.env.VITE_DEMO_MODE === 'true' ? 'public' : false,
   plugins: [react()],
   server: {
     proxy: {

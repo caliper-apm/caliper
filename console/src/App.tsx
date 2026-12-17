@@ -1,3 +1,4 @@
+import { scenarioTarget, scenarios, type Scenario } from './demoScope.ts';
 import { firstApp } from './onboarding.ts';
 import { FirstEvent } from './components/FirstEvent.tsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -30,19 +31,22 @@ function readInitialQuery() {
   const rawPlatform = sp.get('platform');
   const setup = IS_DEMO_MODE ? '' : firstApp(sp.get('setup'));
   const rawEnv = IS_DEMO_MODE ? 'prod' : sp.get('env') ?? (setup ? 'dev' : 'prod');
-  const rawAdapter = sp.get('adapter');
+  const platform: Platform = rawPlatform === 'ios' ? 'ios' : 'android';
+  const target = !setup && rawEnv === 'prod' ? scenarioTarget(sp.get('tour'), platform) : null;
+  const rawAdapter = target?.adapter ?? sp.get('adapter');
   const rawTheme = sp.get('theme');
-  const rawRange = Number(sp.get('range') ?? '14');
+  const rawRange = target ? 14 : Number(sp.get('range') ?? '14');
   return {
     setup,
-    tab: rawTab && VALID_TABS.includes(rawTab) ? rawTab : ('overview' as Tab),
-    platform: (rawPlatform === 'ios' ? 'ios' : 'android') as Platform,
+    tab: target?.tab ?? (rawTab && VALID_TABS.includes(rawTab) ? rawTab : ('overview' as Tab)),
+    issue: target?.issue ?? (rawTab === 'stability' ? sp.get('issue') : null),
+    platform,
     env: (rawEnv === 'staging' || rawEnv === 'dev' ? rawEnv : 'prod') as EnvName,
-    appVersion: sp.get('version') ?? '',
+    appVersion: target?.version ?? sp.get('version') ?? '',
     adapter: (rawAdapter === 'native' || rawAdapter === 'react-native' || rawAdapter === 'flutter' ? rawAdapter : '') as AdapterFilter,
-    scene: sp.get('scene') ?? '',
-    deviceModel: sp.get('device') ?? '',
-    osVersion: sp.get('os') ?? '',
+    scene: target ? '' : sp.get('scene') ?? '',
+    deviceModel: target ? '' : sp.get('device') ?? '',
+    osVersion: target ? '' : sp.get('os') ?? '',
     lang: detectInitialLang(sp.get('lang')),
     theme: (rawTheme === 'dark' || rawTheme === 'light'
       ? rawTheme
@@ -86,7 +90,7 @@ export function App() {
   const [dims, setDims] = useState<DimensionsResponse>({ devices: [], os_versions: [], scenes: DEFAULT_SCENES });
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
-  const [focusIssueFP, setFocusIssueFP] = useState<string | null>(null);
+  const [focusIssueFP, setFocusIssueFP] = useState<string | null>(init.issue);
   const [focusTraceTarget, setFocusTraceTarget] = useState<{ targetType: 'session_id' | 'user_hash' | 'install_hash'; hash: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -105,6 +109,7 @@ export function App() {
     const sp = new URLSearchParams();
     if (init.setup) sp.set('setup', init.setup);
     sp.set('tab', tab);
+    if (tab === 'stability' && focusIssueFP) sp.set('issue', focusIssueFP);
     sp.set('platform', platform);
     if (env !== 'prod' || init.setup) sp.set('env', env);
     if (appVersion) sp.set('version', appVersion);
@@ -118,7 +123,7 @@ export function App() {
     const qs = sp.toString();
     const basePath = window.location.pathname || '/';
     window.history.replaceState(null, '', qs ? `${basePath}?${qs}` : basePath);
-  }, [tab, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, lang, theme]);
+  }, [tab, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, lang, theme, focusIssueFP]);
 
   function openIssueDetail(fingerprint: string) {
     setFocusIssueFP(fingerprint);
@@ -129,6 +134,10 @@ export function App() {
     setFocusTraceTarget({ targetType, hash });
     setTab('diagnostics');
   }
+
+  useEffect(() => {
+    if (tab !== 'stability') setFocusIssueFP(null);
+  }, [tab]);
 
   function drillToScene(targetScene: string) {
     setScene(targetScene);
@@ -146,6 +155,7 @@ export function App() {
         if (!active) return;
         const list = res.releases ?? [];
         setReleases(list);
+        setAppVersion(current => current && list.some(r => r.app_version === current) ? current : '');
         setDims({
           devices: dimRes.devices ?? [],
           os_versions: dimRes.os_versions ?? [],
@@ -203,6 +213,24 @@ export function App() {
     setDeviceModel('');
     setOsVersion('');
     setRangeDays(14);
+    setFocusIssueFP(null);
+  }
+
+  const replay = !init.setup && env === 'prod' && (IS_DEMO_MODE || (
+    releases.length > 0 && releases.every(r => r.app_id === 'dev.caliper.demo') &&
+    ['1.0.0', '1.1.0', '1.2.0'].every(v => versions.includes(v))
+  ));
+  const showPaths = replay && tab === 'overview' && !hasActiveSubFilters;
+
+  function launchScenario(scenario?: Scenario) {
+    const target = scenarioTarget(scenario ?? null, platform);
+    resetFilters();
+    setFiltersOpen(false);
+    setTab(target?.tab ?? 'overview');
+    setAdapter(target?.adapter ?? '');
+    setAppVersion(target?.version ?? '');
+    setFocusIssueFP(target?.issue ?? null);
+    window.scrollTo(0, 0);
   }
 
   function copyShareLink() {
@@ -259,13 +287,13 @@ export function App() {
           <div className="platform-pills" role="group" aria-label="Platform">
             <button
               className={platform === 'android' ? 'active' : ''}
-              onClick={() => { setPlatform('android'); setAppVersion(''); setDeviceModel(''); setOsVersion(''); }}
+              onClick={() => { setPlatform('android'); setFocusIssueFP(null); setDeviceModel(''); setOsVersion(''); }}
             >
               Android
             </button>
             <button
               className={platform === 'ios' ? 'active' : ''}
-              onClick={() => { setPlatform('ios'); setAppVersion(''); setDeviceModel(''); setOsVersion(''); }}
+              onClick={() => { setPlatform('ios'); setFocusIssueFP(null); setDeviceModel(''); setOsVersion(''); }}
             >
               iOS
             </button>
@@ -306,7 +334,8 @@ export function App() {
         <div className="demo-banner" role="status">
           <div className="demo-banner-left">
             <span className="demo-banner-badge">{t(lang, 'demoBannerBadge')}</span>
-            <span>{t(lang, 'demoBannerText')}</span>
+            {showPaths ? <span>{t(lang, 'demoBannerText')}</span> :
+              <button className="demo-back" onClick={() => launchScenario()}>← {t(lang, 'allExamples')}</button>}
           </div>
           <a
             className="demo-banner-cta"
@@ -329,7 +358,7 @@ export function App() {
                   <button
                     key={item.id}
                     className={`nav-item ${tab === item.id ? 'active' : ''}`}
-                    onClick={() => setTab(item.id)}
+                    onClick={() => { setFocusIssueFP(null); setTab(item.id); }}
                   >
                     <span className="nav-icon" aria-hidden="true">{item.icon}</span>
                     <span>{item.label}</span>
@@ -429,8 +458,29 @@ export function App() {
           </div>
 
           <main className="content">
+            {showPaths && <nav className="demo-paths" aria-label={t(lang, 'allExamples')}>
+              {scenarios.map(scenario => (
+                <button className={`demo-path ${scenario}`} key={scenario} onClick={() => launchScenario(scenario)}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    {scenario === 'crash' ? <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 3.5v.2" /> :
+                      scenario === 'flutter' ? <path d="M2 12h4l4-9 4 18 4-9h4" /> :
+                      <path d="M21 12a9 9 0 1 1-9-9c2 0 3.5.5 5 1.5M8 11l4 4 9-10" />}
+                  </svg>
+                  <span>
+                    <strong>{t(lang, scenario === 'crash' ? 'inspectCrash' : scenario === 'flutter' ? 'inspectFrames' : 'verifyFix')}</strong>
+                    <small>{t(lang, scenario === 'crash' ? 'crashHint' : scenario === 'flutter' ? 'framesHint' : 'verifyHint')}</small>
+                  </span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              ))}
+            </nav>}
+            {replay && !showPaths && !IS_DEMO_MODE && <button className="demo-back" onClick={() => launchScenario()}>← {t(lang, 'allExamples')}</button>}
             {init.setup && <FirstEvent key={'receipt-' + platform + env} app={init.setup} platform={platform} lang={lang}
-              dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt} />}
+              dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt}
+              onInspect={tab === 'fluency' && !hasActiveSubFilters ? undefined : () => {
+                resetFilters();
+                setTab('fluency');
+              }} />}
             {tab === 'overview' && (
               <OverviewPage key={platform + env}
                 filters={filters}
@@ -442,7 +492,7 @@ export function App() {
               />
             )}
             {tab === 'stability' && (
-              <StabilityPage
+              <StabilityPage key={JSON.stringify(filters)}
                 filters={filters}
                 releases={releases}
                 refreshTick={refreshTick}
@@ -454,7 +504,7 @@ export function App() {
               />
             )}
             {tab === 'fluency' && (
-              <FluencyPage filters={filters} refreshTick={refreshTick} lang={lang} />
+              <FluencyPage key={JSON.stringify(filters)} filters={filters} refreshTick={refreshTick} lang={lang} />
             )}
             {tab === 'resources' && (
               <ResourcesNetworkPage

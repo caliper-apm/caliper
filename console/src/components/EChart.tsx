@@ -60,10 +60,17 @@ function applyDarkTheme(option: ECBasicOption): ECBasicOption {
     };
   }
   if (cloned.legend && typeof cloned.legend === 'object' && !Array.isArray(cloned.legend)) {
-    cloned.legend = {
-      textStyle: { color: '#b4bfd1' },
-      ...(cloned.legend as Record<string, unknown>),
-    };
+    const legend = cloned.legend as Record<string, unknown>;
+    legend.textStyle = { color: '#b4bfd1', ...(legend.textStyle as Record<string, unknown>) };
+  }
+  for (const collection of [cloned.xAxis, cloned.yAxis]) {
+    for (const axis of Array.isArray(collection) ? collection : [collection]) {
+      if (!axis || typeof axis !== 'object') continue;
+      const obj = axis as Record<string, unknown>;
+      for (const field of ['axisLabel', 'nameTextStyle']) {
+        obj[field] = { color: '#aebbd0', ...(obj[field] as Record<string, unknown>) };
+      }
+    }
   }
   return cloned as ECBasicOption;
 }

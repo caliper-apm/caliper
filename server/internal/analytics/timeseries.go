@@ -169,15 +169,17 @@ func (e *Engine) Breakdown(ctx context.Context, meta storage.MetaStore, f storag
 			APICalls:       ov.Network.TotalCalls,
 		}
 		var validWin, totalFrames, jankFrames int64
+		algorithms := map[string]bool{}
 		for _, fl := range ov.Fluency {
 			if fl.ValidWindows > 0 {
+				algorithms[fl.Algorithm] = true
 				validWin += fl.ValidWindows
 				totalFrames += fl.TotalFrames
 				jankFrames += fl.JankFrames
 			}
 		}
 		slice.FluencyWindows = validWin
-		if validWin >= contract.DefaultDisplayMinSamples && totalFrames > 0 {
+		if len(algorithms) == 1 && validWin >= contract.DefaultDisplayMinSamples && totalFrames > 0 {
 			jr := (float64(jankFrames) / float64(totalFrames)) * 100.0
 			slice.JankRatePct = &jr
 		}

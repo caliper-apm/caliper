@@ -137,6 +137,8 @@ const liveApi = {
         env: f.env,
         baseline_version: baseline,
         candidate_version: candidate,
+        adapter: f.adapter || undefined,
+        scene: f.scene || undefined,
         start_day_utc: f.startDayUtc,
         end_day_utc: f.endDayUtc,
       }),

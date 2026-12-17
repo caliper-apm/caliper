@@ -1,3 +1,4 @@
+import { compareKey, sliceKey } from './demoScope.ts';
 import type {
   AlertIncident,
   AlertRule,
@@ -40,6 +41,7 @@ import type {
 } from './types.ts';
 
 interface DemoSlice {
+  issueDetails: Record<string, IssueSummary>;
   overview: OverviewReport;
   timeseries: { points: DailyTrendPoint[] };
   startup: StartupReport;
@@ -78,9 +80,10 @@ interface DemoPlatformData {
   remoteLogTasks: { tasks: RemoteLogTask[] };
   remoteLogContents: Record<string, { task: RemoteLogTask; content: string }>;
   slices: Record<string, DemoSlice>;
+  sliceFiles: Record<string, string>;
+  compareFiles: Record<string, string>;
   compares: Record<string, DemoCompareBundle>;
   earlyDay: string;
-  issueDetails: Record<string, IssueSummary>;
   flamegraphs: Record<string, FlamegraphReport>;
   traceSpans?: Record<string, { trace_id: string; spans: SpanRecord[] }>;
   otlpTraces?: Record<string, Record<string, unknown>>;
@@ -122,27 +125,39 @@ function loadSnapshot(): Promise<DemoSnapshot> {
         throw new Error(`Demo snapshot unavailable (HTTP ${resp.status})`);
       }
       return (await resp.json()) as DemoSnapshot;
-    });
+    }).catch(error => { cachedPromise = null; throw error; });
   }
   return cachedPromise;
 }
 
-function keyFor(appVersion = '', adapter = '', scene = ''): string {
-  return `v=${appVersion}|a=${adapter}|s=${scene}`;
+// Share in-flight requests across reports, bound the cache and allow retries.
+const chunks = new Map<string, Promise<unknown>>();
+async function loadChunk<T>(file?: string): Promise<T> {
+  if (!file) throw new Error('This filter combination is unavailable in this demo. Reset the filters to continue.');
+  let pending = chunks.get(file);
+  if (!pending) {
+    if (chunks.size >= 16) chunks.delete(chunks.keys().next().value!);
+    pending = fetch(`${import.meta.env.BASE_URL}demo-data/${file}`).then(resp => {
+      if (!resp.ok) throw new Error(`Demo data unavailable (HTTP ${resp.status})`);
+      // Some hosts serve .gz with Content-Encoding already set. In that
+      // case fetch has decompressed the body for us.
+      if (file.endsWith('.gz') && resp.body && !resp.headers.get('content-encoding')) {
+        return new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).json();
+      }
+      return resp.json();
+    }).catch(error => { chunks.delete(file); throw error; });
+    chunks.set(file, pending);
+  }
+  return pending as Promise<T>;
 }
 
-function pickSlice(p: DemoPlatformData, f: GlobalFilters): DemoSlice {
-  const candidates = [
-    keyFor(f.appVersion || '', f.adapter || '', f.scene || ''),
-    keyFor(f.appVersion || '', '', ''),
-    keyFor('', f.adapter || '', ''),
-    keyFor('', '', f.scene || ''),
-    keyFor('', '', ''),
-  ];
-  for (const k of candidates) {
-    if (p.slices[k]) return p.slices[k];
-  }
-  return Object.values(p.slices)[0];
+async function pickSlice(p: DemoPlatformData, f: GlobalFilters): Promise<DemoSlice> {
+  const key = sliceKey(f);
+  if (p.slices[key]) return p.slices[key];
+  const groupKey = sliceKey({ ...f, deviceModel: '', osVersion: '' });
+  const group = await loadChunk<Record<string, DemoSlice>>(p.sliceFiles[groupKey]);
+  if (!group[key]) throw new Error('Unknown device or OS in demo. Reset the filters to continue.');
+  return group[key];
 }
 
 function applyIssueOverlay(iss: IssueSummary): IssueSummary {
@@ -158,21 +173,9 @@ function applyIssueOverlay(iss: IssueSummary): IssueSummary {
   };
 }
 
-function pickCompare(p: DemoPlatformData, baseline: string, candidate: string, filters?: GlobalFilters): DemoCompareBundle {
-  const suffix = filters?.endDayUtc && filters.endDayUtc === p.earlyDay
-    ? '@early' : filters?.rangeDays === 7 ? '@7' : '';
-  const bundle = p.compares[`${baseline}->${candidate}${suffix}`];
-  if (!bundle) throw new Error('This release comparison is unavailable in the demo snapshot.');
-  return bundle;
-}
-
-function filterPointsByDate(points: DailyTrendPoint[], f: GlobalFilters): DailyTrendPoint[] {
-  if (!f.startDayUtc && !f.endDayUtc) return points;
-  return points.filter((pt) => {
-    if (f.startDayUtc && pt.day_utc < f.startDayUtc) return false;
-    if (f.endDayUtc && pt.day_utc > f.endDayUtc) return false;
-    return true;
-  });
+async function pickCompare(p: DemoPlatformData, baseline: string, candidate: string, filters?: GlobalFilters) {
+  const key = compareKey(baseline, candidate, p.earlyDay, filters);
+  return p.compares[key] ?? loadChunk<DemoCompareBundle>(p.compareFiles[key]);
 }
 
 function recordAudit(action: string, targetType: string, targetHash: string, reason: string, resultCount: number) {
@@ -212,13 +215,12 @@ export const demoApi = {
 
   overview: async (f: GlobalFilters): Promise<OverviewReport> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).overview;
+    return (await pickSlice(snap.platforms[f.platform], f)).overview;
   },
 
   timeseries: async (f: GlobalFilters): Promise<{ points: DailyTrendPoint[] }> => {
     const snap = await loadSnapshot();
-    const pts = pickSlice(snap.platforms[f.platform], f).timeseries.points ?? [];
-    return { points: filterPointsByDate(pts, f) };
+    return (await pickSlice(snap.platforms[f.platform], f)).timeseries;
   },
 
   breakdown: async (
@@ -226,23 +228,23 @@ export const demoApi = {
     dimension: 'version' | 'adapter' | 'scene' | 'device' | 'os',
   ): Promise<{ dimension: string; slices: DimensionSlice[] }> => {
     const snap = await loadSnapshot();
-    const sl = pickSlice(snap.platforms[f.platform], f);
+    const sl = await pickSlice(snap.platforms[f.platform], f);
     return sl.breakdowns[dimension] ?? { dimension, slices: [] };
   },
 
   sourceHealth: async (f: GlobalFilters): Promise<SourceHealthReport> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).sourceHealth;
+    return (await pickSlice(snap.platforms[f.platform], f)).sourceHealth;
   },
 
   compare: async (f: GlobalFilters, baseline: string, candidate: string): Promise<CompareReport> => {
     const snap = await loadSnapshot();
-    return pickCompare(snap.platforms[f.platform], baseline, candidate, f).compare;
+    return (await pickCompare(snap.platforms[f.platform], baseline, candidate, f)).compare;
   },
 
   scanRegressions: async (f: GlobalFilters, baseline: string, candidate: string): Promise<RegressionScanReport> => {
     const snap = await loadSnapshot();
-    return pickCompare(snap.platforms[f.platform], baseline, candidate, f).scanRegressions;
+    return (await pickCompare(snap.platforms[f.platform], baseline, candidate, f)).scanRegressions;
   },
 
   releaseGate: async (
@@ -252,28 +254,28 @@ export const demoApi = {
     requireSymbolBound = false,
   ): Promise<ReleaseGateReport> => {
     const snap = await loadSnapshot();
-    const bundle = pickCompare(snap.platforms[f.platform], baseline, candidate, f);
+    const bundle = await pickCompare(snap.platforms[f.platform], baseline, candidate, f);
     return requireSymbolBound ? bundle.releaseGateSym : bundle.releaseGate;
   },
 
   startup: async (f: GlobalFilters): Promise<StartupReport> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).startup;
+    return (await pickSlice(snap.platforms[f.platform], f)).startup;
   },
 
   fluency: async (f: GlobalFilters): Promise<{ scenes: FluencySceneReport[] }> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).fluency;
+    return (await pickSlice(snap.platforms[f.platform], f)).fluency;
   },
 
   resources: async (f: GlobalFilters): Promise<{ scenes: ResourceSceneReport[] }> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).resources;
+    return (await pickSlice(snap.platforms[f.platform], f)).resources;
   },
 
   network: async (f: GlobalFilters): Promise<NetworkReport> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).network;
+    return (await pickSlice(snap.platforms[f.platform], f)).network;
   },
 
   networkSamples: async (
@@ -283,7 +285,7 @@ export const demoApi = {
     limit = 50,
   ): Promise<{ samples: NetworkTransportSample[] }> => {
     const snap = await loadSnapshot();
-    const sl = pickSlice(snap.platforms[f.platform], f);
+    const sl = await pickSlice(snap.platforms[f.platform], f);
     let samples = (onlyIssues ? sl.networkSamplesIssues.samples : sl.networkSamples.samples) ?? [];
     if (operation) {
       samples = samples.filter((s) => s.operation === operation);
@@ -293,24 +295,24 @@ export const demoApi = {
 
   customJourneys: async (f: GlobalFilters): Promise<{ journeys: CustomJourneyReport[] }> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).customJourneys;
+    return (await pickSlice(snap.platforms[f.platform], f)).customJourneys;
   },
 
   screenLoads: async (f: GlobalFilters): Promise<{ screens: ScreenLoadReport[] }> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).screenLoads ?? { screens: [] };
+    return (await pickSlice(snap.platforms[f.platform], f)).screenLoads ?? { screens: [] };
   },
 
   spanMetrics: async (f: GlobalFilters, limit = 50): Promise<{ count: number; spans: SpanMetricReport[] }> => {
     const snap = await loadSnapshot();
-    const list = pickSlice(snap.platforms[f.platform], f).spanMetrics?.spans ?? [];
+    const list = (await pickSlice(snap.platforms[f.platform], f)).spanMetrics?.spans ?? [];
     const sliced = list.slice(0, limit);
     return { count: sliced.length, spans: sliced };
   },
 
   traces: async (f: GlobalFilters, limit = 50): Promise<{ traces: TraceSummary[] }> => {
     const snap = await loadSnapshot();
-    const list = pickSlice(snap.platforms[f.platform], f).traces?.traces ?? [];
+    const list = (await pickSlice(snap.platforms[f.platform], f)).traces?.traces ?? [];
     return { traces: list.slice(0, limit) };
   },
 
@@ -323,23 +325,15 @@ export const demoApi = {
 
   issues: async (f: GlobalFilters): Promise<{ issues: IssueSummary[] }> => {
     const snap = await loadSnapshot();
-    const sl = pickSlice(snap.platforms[f.platform], f);
-    let list = (sl.issues.issues ?? []).map(applyIssueOverlay);
-    if (f.deviceModel) {
-      list = list.filter((i) => !i.device_breakdown || f.deviceModel in i.device_breakdown);
-    }
-    if (f.osVersion) {
-      list = list.filter((i) => !i.os_breakdown || f.osVersion in i.os_breakdown);
-    }
+    const sl = await pickSlice(snap.platforms[f.platform], f);
+    const list = (sl.issues.issues ?? []).map(applyIssueOverlay);
     return { issues: list };
   },
 
   issueDetail: async (fingerprint: string, f: GlobalFilters): Promise<IssueSummary> => {
     const snap = await loadSnapshot();
-    const p = snap.platforms[f.platform];
-    const found =
-      p.issueDetails[fingerprint] ||
-      Object.values(snap.platforms).map((x) => x.issueDetails[fingerprint]).find(Boolean);
+    const sl = await pickSlice(snap.platforms[f.platform], f);
+    const found = sl.issueDetails[fingerprint];
     if (!found) {
       throw new Error(`Issue ${fingerprint} not found in demo snapshot`);
     }
@@ -498,7 +492,7 @@ export const demoApi = {
 
   cpuProfiles: async (f: GlobalFilters, runtime?: string): Promise<{ profiles: CPUProfileRecord[] }> => {
     const snap = await loadSnapshot();
-    let profiles = pickSlice(snap.platforms[f.platform], f).cpuProfiles.profiles ?? [];
+    let profiles = (await pickSlice(snap.platforms[f.platform], f)).cpuProfiles.profiles ?? [];
     if (runtime) {
       profiles = profiles.filter((p) => p.runtime === runtime);
     }
@@ -515,12 +509,12 @@ export const demoApi = {
 
   heapSnapshots: async (f: GlobalFilters): Promise<{ snapshots: HeapSnapshotRecord[] }> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).heapSnapshots;
+    return (await pickSlice(snap.platforms[f.platform], f)).heapSnapshots;
   },
 
   compareHeap: async (f: GlobalFilters, baseline: string, candidate: string): Promise<HeapCompareReport> => {
     const snap = await loadSnapshot();
-    const cmp = pickCompare(snap.platforms[f.platform], baseline, candidate).compareHeap;
+    const cmp = (await pickCompare(snap.platforms[f.platform], baseline, candidate)).compareHeap;
     if (!cmp) {
       throw new Error(`No heap comparison available for ${baseline} -> ${candidate}`);
     }
@@ -599,7 +593,7 @@ export const demoApi = {
 
   otlpExport: async (f: GlobalFilters): Promise<Record<string, unknown>> => {
     const snap = await loadSnapshot();
-    return pickSlice(snap.platforms[f.platform], f).otlpExport;
+    return (await pickSlice(snap.platforms[f.platform], f)).otlpExport;
   },
 
   otlpExportTraces: async (f: GlobalFilters, traceId?: string, _limit = 100): Promise<Record<string, unknown>> => {

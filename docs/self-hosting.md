@@ -4,6 +4,11 @@ Caliper APM supports three deployment tiers using the **same Go binary** (`serve
 
 ---
 
+### Upgrading stability reports
+
+- **Embedded** · New snapshots preserve issue counts, distinct installations and sample context by day, build, adapter, scene and device. A legacy compacted snapshot can still serve whole-bucket totals. If a filter cuts through a legacy bucket, the collector reports the missing dimensions. Widen the scope or rebuild in a separate data directory from retained source events. Keep a backup before upgrading. Old binaries cannot interpret the new issue rows.
+- **ClickHouse** · Apply the [idempotent schema migration](../server/internal/storage/clickhouse/schema.sql) before switching collectors when automatic migration is disabled. The stability table gains `scene` and `policy_id`. Existing rows retain `unknown` and empty policy values until replayed from source.
+
 ## 1. Tier 1 — Single-Binary Embedded Mode (< 1 Minute)
 
 Ideal for local evaluation, QA labs, and small-to-medium apps (handles 30k–75k events/s bursts with sub-millisecond analytical queries):

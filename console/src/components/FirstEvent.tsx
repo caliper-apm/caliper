@@ -11,9 +11,10 @@ type Props = {
   dev: boolean;
   onDev: () => void;
   onReceipt: () => void;
+  onInspect?: () => void;
 };
 
-export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt }: Props) {
+export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt, onInspect }: Props) {
   const [count, setCount] = useState(0);
   const [rate, setRate] = useState<number>();
   const [error, setError] = useState(false);
@@ -54,6 +55,9 @@ export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt }: Props
         {dev && count === 0 && <div>{t(lang, 'setupHelp')}</div>}
       </div>
       <div className="filter-group">
+        {dev && count > 0 && !error && onInspect && (
+          <button className="btn primary" onClick={onInspect}>{t(lang, 'setupInspect')} →</button>
+        )}
         {!dev && <button className="btn" onClick={onDev}>{t(lang, 'setupOpenDev')}</button>}
         <a href={'https://github.com/caliper-apm/caliper/blob/main/docs/' + guide} target="_blank" rel="noreferrer">{t(lang, 'setupGuide')} ↗</a>
       </div>
