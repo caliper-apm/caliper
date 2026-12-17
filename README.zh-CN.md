@@ -6,7 +6,7 @@
 
 让每一次性能优化，都有据可依。
 
-从用户打开首页、滑动列表、下拉刷新等操作入手，找出性能瓶颈，沿采样栈定位代码，再对比不同版本，看看用户少等了多久、滑动流畅了多少。支持 Android、iOS、React Native 和 Flutter。
+图片缓存为什么一直占着内存？应用退到后台后，哪些任务还在跑？请求返回了，为什么用户仍然操作失败？Caliper 把这些问题关联到具体场景、代码和版本，帮你决定先改哪里，再验证改动效果。支持 Android、iOS、React Native 和 Flutter。
 
 **[在线体验](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo) · [自托管部署](docs/self-hosting.md)
 
@@ -19,11 +19,24 @@
 
 </div>
 
-## 用户觉得慢，到底慢在哪？
+## 从一个用户问题，找到值得改的代码
 
-打开案例，点击版本条形图即可切换样本。下表展示 Android 示例中 `1.1.0` 与 `1.2.0` 的对比。
+在线 Demo 使用 14 天模拟流量。点击问题，再选一个版本查看样本。表中数字来自 Android 示例，依次为基线 `1.0.0`、问题版 `1.1.0`、修复版 `1.2.0`。
 
-| 体验问题 | 从哪里开始查 | 优化前 → 优化后 |
+| 用户遇到的问题 | 顺着哪些线索排查 | 三个版本的观测值 |
+| --- | --- | --- |
+| [内存被谁占着？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=memory) | 图片缓存的实例数从 145 增到 420。沿引用链找到持有缓存的对象，再确认回收策略。 | 缓存保留内存 **44 → 112 → 44 MiB** |
+| [哪些代码消耗 CPU？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=cpu) | 首页进程 CPU 升高。展开 Native 火焰图，查看图片解码路径在 100 次采样中出现了多少次。 | 首页进程 CPU **16.95% → 24.83% → 15.66%** |
+| [请求返回了，操作为什么失败？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=business) | 问题版有 34,434 次逻辑请求，其中业务失败 64 次、解析失败 53 次。按最终结果拆分，避免重试把请求数算多。 | 业务失败 **26 → 64 → 13 次** |
+| [退到后台为什么还在耗电？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=power) | 查看后台进程 CPU、流量、定位和唤醒锁，再核对同一时段的整机掉电和热状态。 | 后台进程 CPU **0.82% → 8.32% → 0.82%** |
+
+[用 MCP 复查这次回归](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=mcp) · [打开功耗与发热看板](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tab=power) · [查看两端采集范围与复现命令](docs/power.md#mcp)
+
+掉电速度反映整台设备的变化，无法单独归因给应用。新功耗采集器仅在源码中提供，需显式接入并开启策略，待真机开销验证后发布。已发布的 `1.12.1` 温控快照可由新服务端按原始单位展示。
+
+### 启动、滑动和关键操作
+
+| 体验问题 | 从哪里开始查 | 问题版 → 修复版 |
 | --- | --- | --- |
 | [首页多久能用？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=load) | 首次显示 P90 只有 503 ms，主要内容却要等更久。对照完整显示时间和上报覆盖率，排查首帧之后的加载。 | 完整显示 P90 **1,213 → 751 ms** |
 | [列表为什么卡？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll) | 卡顿窗口的采样栈指向 `FeedImageDecoder.kt:92`。检查列表绑定时是否在主线程解码图片。[查看 iOS 的 Swift 栈](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll&platform=ios) | 卡顿帧占比 **3.73% → 1.55%** |
@@ -31,7 +44,7 @@
 
 在线 Demo 展示 14 天模拟流量经 `/v1/ingest` 上报、由服务端计算的只读快照。要分析自己的应用，请[启动本地采集服务](docs/first-event.zh-CN.md)。
 
-<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-zh-dark.png" alt="Caliper 首页列表的卡顿采样栈、三个版本的卡顿帧占比和每日趋势" width="100%" /></a>
+<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-zh-dark.png" alt="Caliper 图片缓存引用链、三个版本的保留内存和每日性能趋势" width="100%" /></a>
 
 ## 如何分析自己的应用
 
@@ -56,7 +69,7 @@ cd caliper
 
 **验证自己的 SDK**　运行 `./scripts/first-event.sh`，打开 [本地接入页](http://127.0.0.1:8088/?lang=zh)。按[接入指南](docs/first-event.zh-CN.md)启动 Android 或 Swift 示例，看到“已收到事件”后，点击「查看启动样本」核对首次启动。此服务仅在本机运行，初始数据为空，仅对指定应用的 `dev` 环境全量采样。
 
-**运行完整演示**　运行 `./scripts/dev-quickstart.sh`，打开[本地大盘](http://127.0.0.1:8080/?lang=zh&tour=scroll)。在「列表为什么卡？」中点击条形图切换版本，再切到 iOS 查看对应的帧数据。也可以用 `docker compose up --build` 启动演示。
+**运行完整演示**　运行 `./scripts/dev-quickstart.sh`，打开[本地大盘](http://127.0.0.1:8080/?lang=zh&tour=memory)。在「内存被谁占着？」中查看三个版本的引用链，或运行 `node scripts/investigate-power.mjs --platform ios` 读取 iOS 后台活动。也可以用 `docker compose up --build` 启动演示。
 
 <details>
 <summary>更多案例与命令行版本检查</summary>

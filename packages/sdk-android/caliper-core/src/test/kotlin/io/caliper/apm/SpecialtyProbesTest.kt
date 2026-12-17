@@ -27,14 +27,32 @@ class SpecialtyProbesTest {
                 issuedAtMs = System.currentTimeMillis() - 1000L,
                 leaseTtlMs = 3_600_000L,
                 maxEvents24h = 100,
-                enabledCollectors = setOf("startup", "crash", "anr", "fluency", "resources", "network", "custom_scene"),
+                enabledCollectors = setOf("startup", "crash", "anr", "fluency", "resources", "network", "custom_scene", "power_window"),
             )
         )
         return c
     }
 
     @Test
-    fun thermalBatteryEvaluatorDetectsSevereThermalAndRecordsJourney() {
+    fun powerBoundariesKeepUnitsAndExcludeInvalidIntervals() {
+        val initial = PowerReading(100, "battery", "nominal", 64, 35.8, 2300000, 20, 100)
+        val end = PowerReading(600100, "battery", "severe", 62, 43.8, 2250000, 110, 100)
+        val interval = requireNotNull(end.encodeSince(initial, "background", wakeLockMs = 1234))
+        for (field in listOf("\"cpu_time_ms\":90", "\"battery_temp_c\":43.8", "\"battery_pct\":62",
+            "\"start_battery_pct\":64", "\"network_bytes\":0", "\"charge_used_uah\":50000", "\"wake_lock_ms\":1234"))
+            assertTrue(interval, interval.contains(field))
+        assertFalse(interval.contains("duration_ms"))
+        assertFalse(interval.contains("location_ms"))
+        val mixed = requireNotNull(end.encodeSince(initial, "foreground", true))
+        assertTrue(mixed.contains("\"power_source\":\"mixed\""))
+        assertFalse(mixed.contains("charge_used_uah"))
+        assertFalse(requireNotNull(end.copy(uidBytes = 0).encodeSince(initial, "foreground")).contains("network_bytes"))
+        assertTrue(initial.encodeSince(end, "background") == null)
+        assertTrue(PowerReading(0, "unknown", "unknown").encodeSince(null, "unknown") == null)
+    }
+
+    @Test
+    fun thermalBatteryEvaluatorDetectsSevereThermalAndRecordsPowerPoint() {
         val client = makeActiveClient()
         val normal = ThermalBatterySnapshot("nominal", 88, 34.2, false, "home_feed")
         val severe = ThermalBatterySnapshot("severe", 62, 43.8, true, "video_editor")

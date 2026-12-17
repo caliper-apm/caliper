@@ -16,6 +16,8 @@
 
 **[オンラインデモ](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)** · **[SDK の初回送信](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
+[メモリの保持元](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=memory) · [CPU の負荷](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=cpu) · [業務エラー](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=business) · [バックグラウンドの消費電力](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=power) · [MCP で調査](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=mcp)
+
 [ホームはいつ使える？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=load) · [スクロールが引っかかるのはなぜ？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll) · [更新のどこで時間がかかる？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=refresh)
 
 14 日分のシミュレーションデータで、同じ操作を 3 つのバージョンで比較できます。

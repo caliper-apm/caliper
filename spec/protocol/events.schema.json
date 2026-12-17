@@ -90,6 +90,37 @@
         }
       }
     },
+    "power_window": {
+      "type": "object",
+      "required": ["state", "power_source", "thermal_state", "window_ms"],
+      "if": {"properties": {"state": {"const": "system_report"}}},
+      "then": {
+        "required": ["metric_kit"],
+        "properties": {"window_ms": {"minimum": 1}, "power_source": {"const": "unknown"}, "thermal_state": {"const": "unknown"}},
+        "propertyNames": {"enum": ["state", "window_ms", "power_source", "thermal_state", "metric_kit"]}
+      },
+      "else": {"properties": {"window_ms": {"maximum": 86400000}}, "not": {"required": ["metric_kit"]}},
+      "properties": {
+        "state": {"enum": ["foreground", "background", "unknown", "system_report"]},
+        "power_source": {"enum": ["battery", "external", "mixed", "unknown"]},
+        "thermal_state": {"enum": ["unknown", "nominal", "light", "fair", "moderate", "severe", "serious", "critical", "emergency"]},
+        "window_ms": {"type": "integer", "minimum": 0, "maximum": 172800000},
+        "metric_kit": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"enum": ["foreground_ms", "background_ms", "background_location_ms", "background_audio_ms", "cpu_ms", "gpu_ms", "wifi_bytes", "cellular_bytes"]},
+          "additionalProperties": {"type": "number", "minimum": 0}
+        },
+        "battery_temp_c": {"type": "number", "minimum": -50, "maximum": 120},
+        "battery_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "start_battery_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "charge_used_uah": {"type": "number", "minimum": 0, "maximum": 100000000},
+        "cpu_time_ms": {"type": "number", "minimum": 0},
+        "footprint_mib": {"type": "number", "minimum": 0, "maximum": 1048576},
+        "network_bytes": {"type": "integer", "minimum": 0, "maximum": 1125899906842624},
+        "wake_lock_ms": {"type": "integer", "minimum": 0, "maximum": 86400000},
+        "location_ms": {"type": "integer", "minimum": 0, "maximum": 86400000}
+      }
+    },
     "resource_window": {
       "type": "object",
       "required": ["window_duration_ms", "cpu_pct", "memory_kind", "memory_peak_kib", "sample_count"],

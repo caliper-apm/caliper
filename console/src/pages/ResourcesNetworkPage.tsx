@@ -214,6 +214,10 @@ export function ResourcesNetworkPage({ filters, refreshTick, lang, onTraceUser }
             <span className="badge red">{network?.failed_calls.toLocaleString('en-US') ?? 0}</span>
           </div>
           <EChart option={errorDonutOption} height={240} />
+          {network && network.total_calls > 0 && <p className="card-sub business-failures">
+            {lang === 'zh' ? '业务失败' : 'Business failures'} <strong>{network.failure_breakdown?.business ?? 0}</strong> · {lang === 'zh' ? '解析失败' : 'Parse failures'} <strong>{network.failure_breakdown?.parse ?? 0}</strong>
+            {' · '}{lang === 'zh' ? 'HTTP 200 也可能失败，需由应用标记业务结果。' : 'An HTTP 200 can still fail. Record the business outcome in the app.'}
+          </p>}
         </div>
       </div>
 

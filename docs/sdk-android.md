@@ -4,6 +4,8 @@
 
 `caliper-core` and `caliper-android` are **100% Pure Kotlin / Android SDK** with **zero React Native or heavy third-party dependencies**.
 
+The [power and thermal integration guide](power.md#android) covers the opt-in source preview, policy switch, measurement limits and verification. These new APIs are absent from the published 1.12.1 package.
+
 ---
 
 ## 1. Quickstart (`Application.onCreate`)

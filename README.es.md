@@ -16,6 +16,8 @@
 
 **[Ver la demo](https://caliper-apm.github.io/caliper/?lang=es&theme=dark)** · **[Enviar el primer evento del SDK](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
+[Memoria retenida](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=memory) · [Uso de CPU](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=cpu) · [Fallos de negocio](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=business) · [Batería en segundo plano](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=power) · [Investigar con MCP](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=mcp)
+
 [¿Cuándo está lista la pantalla de inicio?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=load) · [¿Por qué se entrecorta el desplazamiento?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll) · [¿Qué ralentiza la actualización?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=refresh)
 
 Compara la misma interacción en tres versiones con 14 días de datos simulados.

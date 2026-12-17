@@ -102,6 +102,11 @@ jobs:
       - name: Run Swift Package golden contract tests
         working-directory: packages/sdk-ios
         run: swift test
+      - name: Compile iOS lifecycle and power observers for Simulator
+        working-directory: packages/sdk-ios
+        run: |
+          xcodebuild -quiet -scheme CaliperSDK -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/caliper-ios" CODE_SIGNING_ALLOWED=NO build
       - name: Build a standalone SwiftPM consumer
         run: bash scripts/check-swift-consumer.sh
       - uses: actions/setup-go@v5

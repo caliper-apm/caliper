@@ -113,6 +113,25 @@ def run(tmp, expected):
                     if report.get(key) != expected[scenario]["gate"].get(key):
                         raise AssertionError(f"{scenario} differs on {key}")
                 results[scenario] = report
+            # Exercise real Map aggregation, zeroes, and scope isolation in the same SQL engine.
+            resource = dict(app_id=gate.APP, platform="android", env="prod", app_version="2.0.0",
+                            build_number="200", sdk_name="controlled-replay", sdk_version="1",
+                            adapter="native", install_hash="1234567890abcdef")
+            events = [dict(event_id=f"pw-sql-{i}", kind="power_window", scene=scene,
+                           occurred_at_ms=gate.NOW-1000, contract_version=1, policy_id="power_v1",
+                           payload=dict(state="background", window_ms=600000, power_source=source,
+                                        thermal_state="nominal", start_battery_pct=65, battery_pct=64,
+                                        network_bytes=0, cpu_time_ms=810))
+                      for i, (scene, source) in enumerate([("feed", "battery"), ("feed", "external"), ("cart", "battery")])]
+            receipt = gate.http(base, "/v1/ingest", dict(schema_version=1, sent_at_ms=gate.NOW,
+                                                       resource=resource, events=events))
+            assert receipt["accepted"] == 3
+            query = f"?app_id={gate.APP}&platform=android&env=prod&scene=feed&app_version=2.0.0"
+            rows = gate.http(base, "/v1/analytics/power" + query)["buckets"]
+            assert len(rows) == 1 and rows[0]["state"] == "background", rows
+            m = rows[0]["totals"]
+            assert m["samples"] == 2 and m["drain_n"] == 1 and m["drop_pp"] == 1, m
+            assert m["network_bytes"] == 0 and m["cpu_time_ms"] == 1620 and "wake_lock_ms" not in m, m
             return results
         finally:
             proc.terminate()

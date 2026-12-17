@@ -4,6 +4,8 @@
 
 `CaliperSDK` is a **pure Swift Package Manager (Swift 6 Sendable-clean)** native library with **zero React Native or third-party dependencies**.
 
+The [power and thermal integration guide](power.md#ios) covers the opt-in source preview, policy switch, measurement limits and verification. These new APIs are absent from the published 1.12.1 package.
+
 ---
 
 ## 1. Installation (Swift Package Manager)

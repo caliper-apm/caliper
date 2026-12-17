@@ -5,7 +5,7 @@ import { t, type Lang } from '../i18n.ts';
 import type { AlertIncident, AlertRule, AuditLogEntry, GlobalFilters, ReleaseRecord, SamplingPolicy, SourceHealthReport, SymbolRecord } from '../types.ts';
 
 const DEFAULT_COLLECTORS = ['startup', 'fluency', 'resources', 'network', 'crash', 'anr', 'abnormal_exit', 'screen_load'] as const;
-const ALL_COLLECTORS = [...DEFAULT_COLLECTORS, 'stability', 'span', 'ui_action', 'custom_scene', 'js_longtask_window', 'cpu_profile', 'heap_snapshot', 'diagnostic_artifact'] as const;
+const ALL_COLLECTORS = [...DEFAULT_COLLECTORS, 'stability', 'span', 'ui_action', 'custom_scene', 'power_window', 'js_longtask_window', 'cpu_profile', 'heap_snapshot', 'diagnostic_artifact'] as const;
 
 interface Props {
   filters: GlobalFilters;

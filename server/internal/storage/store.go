@@ -491,6 +491,7 @@ type AnalyticsStore interface {
 	IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) (IngestResult, error)
 	QueryStartup(ctx context.Context, f QueryFilter) (StartupAggregate, error)
 	QueryFluency(ctx context.Context, f QueryFilter) ([]FluencyAggregate, error)
+	QueryPower(ctx context.Context, f QueryFilter) ([]PowerBucket, error)
 	QueryResources(ctx context.Context, f QueryFilter) ([]ResourceAggregate, error)
 	QueryNetwork(ctx context.Context, f QueryFilter) (NetworkAggregate, error)
 	QueryNetworkSamples(ctx context.Context, f QueryFilter, operation string, onlyIssues bool, limit int) ([]NetworkTransportSample, error)

@@ -23,7 +23,7 @@ export function scenarioTarget(scenario: string | null, platform: Platform) {
   }
 }
 
-export const experiences = ['load', 'scroll', 'refresh'] as const;
+export const experiences = ['memory', 'cpu', 'business', 'power', 'load', 'scroll', 'refresh', 'mcp'] as const;
 export type Experience = typeof experiences[number];
 export const demoVersions = ['1.0.0', '1.1.0', '1.2.0'] as const;
 
@@ -33,4 +33,11 @@ export function readExperience(value: string | null) {
 
 export function readDemoVersion(value: string | null) {
   return demoVersions.find(version => version === value) ?? '1.1.0';
+}
+
+export function exampleTarget(name: Experience) {
+  if (name === 'memory' || name === 'cpu') return { tab: 'diagnostics', scene: '' } as const;
+  if (name === 'business') return { tab: 'resources', scene: '' } as const;
+  if (name === 'power' || name === 'mcp') return { tab: 'power', scene: '' } as const;
+  return { tab: 'fluency', scene: name === 'refresh' ? '' : 'home_feed' } as const;
 }

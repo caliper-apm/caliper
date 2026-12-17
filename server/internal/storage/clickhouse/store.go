@@ -436,6 +436,14 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"total_sketch_bin":  contract.DDSketchBinForValue(p.TotalMS, contract.DefaultSketchAlpha),
 			})
 
+		case protocol.PowerWindow:
+			tableRows["caliper_power_events"] = append(tableRows["caliper_power_events"], map[string]any{
+				"event_id": ev.EventID, "ingested_at_ms": nowMS, "day_utc": dayUTC,
+				"app_id": batch.Resource.AppID, "platform": batch.Resource.Platform, "env": batch.Resource.Env,
+				"app_version": batch.Resource.AppVersion, "build_number": batch.Resource.BuildNumber, "adapter": adapter,
+				"device_model": batch.Resource.DeviceModel, "os_version": batch.Resource.OSVersion, "policy_id": ev.PolicyID,
+				"scene": scene, "state": p.State, "measures": storage.PowerContribution(p),
+			})
 		case protocol.CustomScenePayload:
 			var dh contract.Histogram
 			dur := 0.0
@@ -1143,6 +1151,18 @@ LIMIT %d FORMAT JSON`, where, limit)
 	return out, nil
 }
 
+func (s *Store) QueryPower(ctx context.Context, f storage.QueryFilter) ([]storage.PowerBucket, error) {
+	q := fmt.Sprintf(`SELECT day_utc,app_version,scene,state,policy_id,sumMap(measures) AS totals
+ FROM %s.caliper_power_events FINAL WHERE %s
+ GROUP BY day_utc,app_version,scene,state,policy_id
+ ORDER BY day_utc,app_version,scene,state,policy_id FORMAT JSON`, s.database, buildWhereClause(f, true, false))
+	var resp chJSONResp[storage.PowerBucket]
+	if err := s.queryJSON(ctx, q, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Data, nil
+}
+
 func (s *Store) QueryCustomScenes(ctx context.Context, f storage.QueryFilter) ([]storage.CustomSceneAggregate, error) {
 	where := buildWhereClause(f, false, false)
 	q := fmt.Sprintf(`
@@ -1156,7 +1176,7 @@ SELECT
     sumForEach(duration_buckets) AS duration_buckets,
     sumMapIf(map(duration_sketch_bin, toUInt64(1)), duration_sketch_bin != -2147483648) AS duration_sketch_bins
 FROM %s.caliper_custom_scene_events FINAL
-WHERE %s
+WHERE %s AND journey_name != 'device_thermal_state'
 GROUP BY journey_name
 ORDER BY total_count DESC
 LIMIT 100 FORMAT JSON`, s.database, where)
@@ -1631,7 +1651,9 @@ SELECT DISTINCT %s AS val FROM (
   SELECT %s FROM caliper_startup_events FINAL WHERE %s AND %s != ''
   UNION ALL
   SELECT %s FROM caliper_fluency_events FINAL WHERE %s AND %s != ''
-) ORDER BY val ASC LIMIT 50 FORMAT JSON`, col, col, where, col, col, where, col)
+  UNION ALL
+  SELECT %s FROM caliper_power_events FINAL WHERE %s AND %s != ''
+) ORDER BY val ASC LIMIT 50 FORMAT JSON`, col, col, where, col, col, where, col, col, where, col)
 
 	var resp chJSONResp[struct {
 		Val string `json:"val"`

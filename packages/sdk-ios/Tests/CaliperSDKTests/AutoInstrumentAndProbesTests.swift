@@ -18,9 +18,42 @@ final class AutoInstrumentAndProbesTests: XCTestCase {
             issuedAtMS: Int64(Date().timeIntervalSince1970 * 1000) - 1000,
             leaseTTLMS: 3_600_000,
             maxEvents24h: 100,
-            enabledCollectors: ["startup", "crash", "anr", "fluency", "resources", "network", "custom_scene"]
+            enabledCollectors: ["startup", "crash", "anr", "fluency", "resources", "network", "custom_scene", "power_window"]
         ))
         return c
+    }
+
+    func testPowerWindowUsesSeparateUnitsAndExcludesReversedCounters() throws {
+        let first = PowerReading(time: 100, source: "battery", battery: 64, thermal: "fair", cpu: 8, footprint: nil)
+        let last = PowerReading(time: 600100, source: "battery", battery: 62, thermal: "serious", cpu: 128, footprint: 140)
+        let p = try XCTUnwrap(last.window(since: first, state: "background", bytes: 0, location: 4000))
+        XCTAssertEqual(p.cpuTimeMS, 120)
+        XCTAssertEqual(p.networkBytes, 0)
+        XCTAssertEqual(p.startBatteryPct, 64)
+        XCTAssertEqual(p.batteryPct, 62)
+        XCTAssertEqual(p.locationMS, 4000)
+        XCTAssertEqual(p.windowMS, 600000)
+        XCTAssertNil(first.window(since: last, state: "foreground"))
+        XCTAssertEqual(last.window(since: first, state: "background", mixed: true)?.powerSource, "mixed")
+        let encoded = try JSONEncoder().encode(p)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("duration_ms"))
+        XCTAssertEqual(try JSONDecoder().decode(PowerWindowPayload.self, from: encoded), p)
+        let point = try XCTUnwrap(last.window(since: nil, state: "unknown"))
+        XCTAssertNil(point.cpuTimeMS)
+        XCTAssertNil(point.startBatteryPct)
+        XCTAssertNil(point.networkBytes)
+    }
+
+    func testSystemReportPreservesZeroAndOmitsUnmeasuredFields() throws {
+        let report = try XCTUnwrap(PowerWindowPayload.systemReport(windowMS: 86_400_000, metrics: [
+            "cpu_ms": 6100, "gpu_ms": .nan, "background_audio_ms": 0, "unexpected": 3,
+        ]))
+        XCTAssertNil(report.batteryPct)
+        XCTAssertNil(report.cpuTimeMS)
+        XCTAssertEqual(report.metricKit, ["cpu_ms": 6100, "background_audio_ms": 0])
+        XCTAssertNil(PowerWindowPayload.systemReport(windowMS: 100, metrics: ["background_ms": 990]))
+        let data = try JSONEncoder().encode(report)
+        XCTAssertEqual(try JSONDecoder().decode(PowerWindowPayload.self, from: data), report)
     }
 
     func testThermalBatteryProbeDetectsSevereStates() {

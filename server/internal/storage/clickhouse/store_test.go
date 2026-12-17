@@ -119,8 +119,8 @@ func TestClickHouseMigrateIngestAndQueries(t *testing.T) {
 	mu.Lock()
 	ddlCount := len(ddls)
 	mu.Unlock()
-	if ddlCount != 14 { // 1 CREATE DATABASE + 13 CREATE TABLE
-		t.Fatalf("expected 14 DDL statements, got %d", ddlCount)
+	if ddlCount != 15 { // 1 CREATE DATABASE + 14 CREATE TABLE
+		t.Fatalf("expected 15 DDL statements, got %d", ddlCount)
 	}
 
 	batch := &protocol.BatchEnvelope{

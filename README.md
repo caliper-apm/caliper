@@ -6,7 +6,7 @@
 
 Measure the impact of every performance change.
 
-Find out where users wait or lose frames. Follow sampled stacks and timing breakdowns to the code worth investigating, then compare the same interaction across versions.
+Which objects hold memory? What keeps running in the background? Why do successful HTTP requests still leave users stuck? Trace the evidence to a scene or function and compare the same experience across releases.
 
 **[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo) · [Self-host](docs/self-hosting.md)
 
@@ -19,11 +19,24 @@ Find out where users wait or lose frames. Follow sampled stacks and timing break
 
 </div>
 
-## Where does the app feel slow?
+## Start with a user problem
 
-Open an example and select a version bar to inspect its samples. The figures below compare Android builds `1.1.0` and `1.2.0`.
+Explore 14 days of simulated traffic. Select a problem, then a version bar to inspect its samples. The Android examples below follow the baseline (`1.0.0`), regression (`1.1.0`) and fix (`1.2.0`).
 
-| Try an example | What to investigate | Before → after |
+| Start here | What to investigate | Across three versions |
+| --- | --- | --- |
+| [What holds memory?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory) | The image cache grows from 145 to 420 instances. Inspect the retainer path and check eviction before concluding there is a leak. | Retained memory **44 → 112 → 44 MiB** |
+| [Which code uses CPU?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu) | Open the native flamegraph. See how often the image decoder appears in 100 samples as home feed CPU rises. | Mean process CPU **16.95% → 24.83% → 15.66%** |
+| [Why did the action fail?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=business) | Of 34,434 logical calls in the regression, 64 failed business checks and 53 failed parsing. Count final outcomes after retries. | Business failures **26 → 64 → 13** |
+| [What keeps running in the background?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=power) | Inspect CPU, traffic, location activity and wake locks alongside device discharge and thermal state. | Background CPU **0.82% → 8.32% → 0.82%** |
+
+[Reproduce the investigation with MCP](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=mcp) · [Explore power and heat](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=power) · [Check platform coverage and run the queries](docs/power.md#mcp)
+
+Battery loss describes the entire device. Other apps and hardware also contribute. The new monitors are opt-in source previews pending physical device overhead tests. The updated server reads existing `1.12.1` thermal snapshots in their original units.
+
+### Startup, scrolling and user journeys
+
+| Try an example | What to investigate | Regression → fix |
 | --- | --- | --- |
 | [When is the home feed ready?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | First display takes 503 ms at P90. Check what still needs to load and how many successful loads report full display. | Full display P90 **1,213 → 751 ms** |
 | [Why does scrolling stutter?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll) | The stall sample points to `FeedImageDecoder.kt:92`. Check whether image decoding blocks the main thread during row binding. [Inspect the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios) | Janky frames **3.73% → 1.55%** |
@@ -31,7 +44,7 @@ Open an example and select a version bar to inspect its samples. The figures bel
 
 The demo shows a read-only snapshot of 14 days of simulated activity sent through `/v1/ingest` and aggregated by the server. [Start a local collector](docs/first-event.md) to analyze your own app.
 
-<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Home feed stall stack, jank rates across three builds and daily trends in Caliper" width="100%" /></a>
+<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Image cache retainer path, retained memory across three builds and daily performance trends" width="100%" /></a>
 
 ## Investigate your own app
 
@@ -56,7 +69,7 @@ cd caliper
 
 **Verify the SDK** · Run `./scripts/first-event.sh` and open the [local setup page](http://127.0.0.1:8088/?lang=en). Follow the [Android or Swift example](docs/first-event.md) until you see **Events received**. Select **View startup samples** to inspect the first launch. This loopback server starts empty and samples 100% only for the selected app in `dev`.
 
-**Run the full demo.** Start `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en&tour=scroll). Select a version in the scrolling example, then switch to iOS to see the corresponding sample. You can also start the demo with `docker compose up --build`.
+**Run the full demo.** Start `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en&tour=memory). Inspect the image cache across releases or run `node scripts/investigate-power.mjs --platform ios` for iOS background activity. You can also start the demo with `docker compose up --build`.
 
 <details>
 <summary>More examples and optional command-line release checks</summary>

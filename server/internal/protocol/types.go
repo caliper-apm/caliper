@@ -617,6 +617,12 @@ func ValidateEvent(e *Event) (any, error) {
 		}
 		return p, nil
 
+	case KindPowerWindow:
+		p, err := decodePower(e.Payload)
+		if p.State == "system_report" && e.Scene != "metrickit" {
+			return nil, errors.New("system report requires metrickit scope")
+		}
+		return p, err
 	case KindCustomScene:
 		var p CustomScenePayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
@@ -643,6 +649,9 @@ func ValidateEvent(e *Event) (any, error) {
 			if !isFiniteNonNeg(st.DurationMS) || st.DurationMS > 600_000 {
 				return nil, errors.New("custom_scene stage duration_ms out of bounds")
 			}
+		}
+		if p.JourneyName == LegacyThermalJourney {
+			return legacyPower(p), nil
 		}
 		return p, nil
 

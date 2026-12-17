@@ -70,6 +70,7 @@
               "abnormal_exit",
               "fluency_window",
               "resource_window",
+              "power_window",
               "js_longtask_window",
               "network_summary",
               "network_transport",

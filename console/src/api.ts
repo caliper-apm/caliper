@@ -168,6 +168,21 @@ const liveApi = {
   fluency: (f: GlobalFilters) =>
     requestJson<{ scenes: FluencySceneReport[] }>(`/v1/analytics/fluency${filterQuery(f)}`),
 
+  exampleMcp: async (f: GlobalFilters): Promise<import('./performanceExample.ts').MCPResources> => {
+    const response = await requestJson<{result?: {isError?: boolean; content: { text: string }[]}}>('/v1/mcp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+        name: 'caliper_resource_report', arguments: { app_id: 'dev.caliper.demo', env: 'prod',
+          platform: f.platform, app_version: f.appVersion, include_power: true },
+      } }),
+    });
+    if (!response.result || response.result.isError) throw new Error('MCP tool unavailable');
+    return JSON.parse(response.result.content[0].text);
+  },
+
+  power: (f: GlobalFilters) =>
+    requestJson<import('./power.ts').PowerReport>(`/v1/analytics/power${filterQuery(f)}`),
+
   resources: (f: GlobalFilters) =>
     requestJson<{ scenes: ResourceSceneReport[] }>(`/v1/analytics/resources${filterQuery(f)}`),
 

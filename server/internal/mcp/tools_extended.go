@@ -138,9 +138,13 @@ func extendedToolDefinitions() []ToolDefinition {
 			Name:        "caliper_resource_report",
 			Description: "Fetch per-scene process CPU averages, DDSketch ±2% resident memory peak quantiles (Android PSS / iOS phys_footprint P50/P90/P95/P99), and React Native JS LongTask summaries.",
 			InputSchema: map[string]any{
-				"type":       "object",
-				"properties": scopeProps(),
-				"required":   []string{"platform"},
+				"type": "object",
+				"properties": func() map[string]any {
+					p := scopeProps()
+					p["include_power"] = map[string]any{"type": "boolean", "description": "Include device thermal and battery evidence plus process activity by foreground/background (never app energy)."}
+					return p
+				}(),
+				"required": []string{"platform"},
 			},
 		},
 		{
@@ -583,11 +587,14 @@ func (s *Server) callExtendedTool(ctx context.Context, principal auth.Principal,
 		return toolJSON(map[string]any{"count": len(rep), "scenes": rep}), true
 
 	case "caliper_resource_report":
-		var args filterArgs
+		var args struct {
+			filterArgs
+			IncludePower bool `json:"include_power"`
+		}
 		if err := unmarshalArgs(rawArgs, &args); err != nil {
 			return toolErr(err.Error()), true
 		}
-		f, errMsg := resolveScopedFilter(principal, args, true)
+		f, errMsg := resolveScopedFilter(principal, args.filterArgs, true)
 		if errMsg != "" {
 			return toolErr(errMsg), true
 		}
@@ -595,7 +602,23 @@ func (s *Server) callExtendedTool(ctx context.Context, principal auth.Principal,
 		if err != nil {
 			return toolErr(err.Error()), true
 		}
-		return toolJSON(map[string]any{"count": len(rep), "scenes": rep}), true
+		result := map[string]any{"count": len(rep), "scenes": rep}
+		if args.IncludePower {
+			rows, err := s.store.QueryPower(ctx, f)
+			if err != nil {
+				return toolErr(err.Error()), true
+			}
+			byState := map[string]storage.PowerTotals{}
+			for _, b := range rows {
+				if byState[b.State] == nil {
+					byState[b.State] = storage.PowerTotals{}
+				}
+				byState[b.State].Add(b.Totals)
+			}
+			result["power_by_state"] = byState
+			result["power_scope"] = "Device battery and thermal context only. Device drop pp/h = drop_pp * 3600000 / drain_ms. CPU % of one core = 100 * cpu_time_ms / cpu_covered_ms. Missing or zero coverage means unavailable. Snapshots cannot estimate power. system_report contains independent MetricKit totals. Divide each mx_* value by its own mx_*_n for a mean per reporting period. Never merge these with scene windows."
+		}
+		return toolJSON(result), true
 
 	case "caliper_screen_loads":
 		var args filterArgs

@@ -16,6 +16,8 @@
 
 **[Zur Online-Demo](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · **[Erstes SDK-Ereignis senden](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
+[Speicherbelegung](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory) · [CPU-Last](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) · [Fachliche Fehler](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) · [Akkuverbrauch im Hintergrund](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) · [Analyse mit MCP](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=mcp)
+
 [Wann ist die Startseite bereit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) · [Warum ruckelt das Scrollen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) · [Was bremst die Aktualisierung?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh)
 
 Vergleiche dieselbe Aktion in drei Versionen anhand von 14 Tagen simulierter Daten.

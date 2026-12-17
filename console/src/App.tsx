@@ -1,6 +1,6 @@
-import { demoVersions, readDemoVersion, readExperience, scenarioTarget, type Experience, type Scenario } from './demoScope.ts';
+import { PowerPage } from './pages/PowerPage.tsx';
+import { demoVersions, exampleTarget, readDemoVersion, readExperience, scenarioTarget, type Experience, type Scenario } from './demoScope.ts';
 import { PerformanceExamples } from './components/PerformanceExamples.tsx';
-import { feed } from './performanceExample.ts';
 import { firstApp } from './onboarding.ts';
 import { FirstEvent } from './components/FirstEvent.tsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -22,9 +22,9 @@ import type {
   ReleaseRecord,
 } from './types.ts';
 
-type Tab = 'overview' | 'stability' | 'fluency' | 'resources' | 'diagnostics' | 'operations';
+type Tab = 'overview' | 'stability' | 'fluency' | 'resources' | 'power' | 'diagnostics' | 'operations';
 
-const VALID_TABS: Tab[] = ['overview', 'stability', 'fluency', 'resources', 'diagnostics', 'operations'];
+const VALID_TABS: Tab[] = ['overview', 'stability', 'fluency', 'resources', 'power', 'diagnostics', 'operations'];
 const DEFAULT_SCENES = ['home_feed', 'media_gallery', 'streaming_reader'];
 
 function readInitialQuery() {
@@ -40,9 +40,9 @@ function readInitialQuery() {
   const rawRange = target ? 14 : Number(sp.get('range') ?? '14');
   return {
     setup,
-    example: readExperience(sp.get('tour')) ?? readExperience(sp.get('focus')) ?? 'scroll',
+    example: readExperience(sp.get('tour')) ?? readExperience(sp.get('focus')) ?? 'memory',
     exampleVersion: readDemoVersion(sp.get('sample') ?? sp.get('version')),
-    focus: rawTab === 'fluency' ? readExperience(sp.get('focus')) : undefined,
+    focus: readExperience(sp.get('focus')),
     tab: target?.tab ?? (rawTab && VALID_TABS.includes(rawTab) ? rawTab : ('overview' as Tab)),
     issue: target?.issue ?? (rawTab === 'stability' ? sp.get('issue') : null),
     platform,
@@ -178,7 +178,7 @@ export function App() {
     },
     {
       label: t(lang, 'grpNetRes'),
-      items: [{ id: 'resources', label: t(lang, 'navNetRes'), icon: '⇄' }],
+      items: [{ id: 'resources', label: t(lang, 'navNetRes'), icon: '⇄' }, { id: 'power', label: t(lang, 'navPower'), icon: 'ϟ' }],
     },
     {
       label: t(lang, 'grpDiagGov'),
@@ -211,8 +211,8 @@ export function App() {
   ));
   const showPaths = replay && tab === 'overview' && !hasActiveSubFilters;
 
-  const activeFocus = replay && tab === 'fluency' && appVersion === exampleVersion && !adapter &&
-    scene === (focus === 'refresh' ? '' : feed) && rangeDays === 14 && !deviceModel && !osVersion ? focus : undefined;
+  const activeFocus = replay && focus && tab === exampleTarget(focus).tab && appVersion === exampleVersion && !adapter &&
+    scene === exampleTarget(focus).scene && rangeDays === 14 && !deviceModel && !osVersion ? focus : undefined;
 
   useEffect(() => {
     const sp = new URLSearchParams();
@@ -242,9 +242,9 @@ export function App() {
   function inspectExample() {
     setFocus(example);
     setAppVersion(exampleVersion);
-    setScene(example === 'refresh' ? '' : feed);
+    setScene(exampleTarget(example).scene);
     setFiltersOpen(false);
-    setTab('fluency');
+    setTab(exampleTarget(example).tab);
     window.scrollTo(0, 0);
   }
 
@@ -269,16 +269,18 @@ export function App() {
   async function exportDiagnosticSnapshot() {
     setExporting(true);
     try {
-      const [overview, trends, journeys, sourceHealth] = await Promise.all([
+      const [overview, trends, journeys, sourceHealth, power] = await Promise.all([
         api.overview(filters),
         api.timeseries(filters),
         api.customJourneys(filters),
         api.sourceHealth(filters),
+        api.power(filters),
       ]);
       const bundle = {
         exported_at: new Date().toISOString(),
         filters,
         source_health: sourceHealth,
+        power,
         overview,
         daily_trends: trends.points,
         custom_journeys: journeys.journeys,
@@ -523,6 +525,7 @@ export function App() {
             {tab === 'fluency' && (
               <FluencyPage key={JSON.stringify(filters)} focus={activeFocus} filters={filters} refreshTick={refreshTick} lang={lang} />
             )}
+            {tab === 'power' && <PowerPage background={activeFocus === 'power' || activeFocus === 'mcp'} key={JSON.stringify(filters)} filters={filters} lang={lang} refreshTick={refreshTick} />}
             {tab === 'resources' && (
               <ResourcesNetworkPage
                 filters={filters}
@@ -532,7 +535,7 @@ export function App() {
               />
             )}
             {tab === 'diagnostics' && (
-              <DiagnosticsPage
+              <DiagnosticsPage focus={activeFocus}
                 filters={filters}
                 releases={releases}
                 refreshTick={refreshTick}

@@ -162,6 +162,27 @@ PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, app_version, operation, day_utc, event_id)
 TTL day_utc + INTERVAL 90 DAY;
 
+CREATE TABLE IF NOT EXISTS caliper_power_events (
+    event_id         String,
+    ingested_at_ms   UInt64,
+    day_utc          Date,
+    app_id           LowCardinality(String),
+    platform         LowCardinality(String),
+    env              LowCardinality(String),
+    app_version      LowCardinality(String),
+    build_number     LowCardinality(String),
+    adapter          LowCardinality(String),
+    device_model     LowCardinality(String) DEFAULT '',
+    os_version       LowCardinality(String) DEFAULT '',
+    policy_id        LowCardinality(String),
+    scene            LowCardinality(String),
+    state            LowCardinality(String),
+    measures         Map(String, Float64)
+) ENGINE = ReplacingMergeTree(ingested_at_ms)
+PARTITION BY toYYYYMM(day_utc)
+ORDER BY (app_id, platform, env, app_version, scene, day_utc, event_id)
+TTL day_utc + INTERVAL 90 DAY;
+
 CREATE TABLE IF NOT EXISTS caliper_custom_scene_events (
     event_id         String,
     ingested_at_ms   UInt64,

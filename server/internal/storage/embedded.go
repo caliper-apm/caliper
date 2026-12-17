@@ -87,6 +87,7 @@ type EmbeddedStore struct {
 	fluencies        map[rollupKey]*FluencyAggregate
 	resources        map[rollupKey]*ResourceAggregate
 	networks         map[rollupKey]*NetworkAggregate
+	power            map[powerKey]PowerTotals
 	customScenes     map[rollupKey]*CustomSceneAggregate
 	screenLoads      map[rollupKey]*ScreenLoadAggregate
 	spans            []SpanRecord
@@ -169,6 +170,7 @@ func OpenEmbedded(dataDir string) (*EmbeddedStore, error) {
 		fluencies:        make(map[rollupKey]*FluencyAggregate),
 		resources:        make(map[rollupKey]*ResourceAggregate),
 		networks:         make(map[rollupKey]*NetworkAggregate),
+		power:            make(map[powerKey]PowerTotals),
 		customScenes:     make(map[rollupKey]*CustomSceneAggregate),
 		screenLoads:      make(map[rollupKey]*ScreenLoadAggregate),
 		issues:           make(map[string]*issueBucket),
@@ -434,6 +436,7 @@ type embeddedSnapshot struct {
 	Fluencies        []fluencySnapshotEntry            `json:"fluencies,omitempty"`
 	Resources        []resourceSnapshotEntry           `json:"resources,omitempty"`
 	Networks         []networkSnapshotEntry            `json:"networks,omitempty"`
+	Power            []powerEntry                      `json:"power,omitempty"`
 	CustomScenes     []customSceneSnapshotEntry        `json:"custom_scenes,omitempty"`
 	ScreenLoads      []screenLoadSnapshotEntry         `json:"screen_loads,omitempty"`
 	Spans            []SpanRecord                      `json:"spans,omitempty"`
@@ -527,6 +530,9 @@ func (s *EmbeddedStore) compactLocked() error {
 	}
 	for k, v := range s.networks {
 		snap.Networks = append(snap.Networks, networkSnapshotEntry{Key: k, Value: v})
+	}
+	for k, v := range s.power {
+		snap.Power = append(snap.Power, powerEntry{k, v})
 	}
 	for k, v := range s.customScenes {
 		snap.CustomScenes = append(snap.CustomScenes, customSceneSnapshotEntry{Key: k, Value: v})
@@ -680,6 +686,9 @@ func (s *EmbeddedStore) loadSnapshotLocked() error {
 			}
 			s.customScenes[entry.Key] = entry.Value
 		}
+	}
+	for _, entry := range snap.Power {
+		s.power[entry.Key] = entry.Totals
 	}
 	for _, entry := range snap.ScreenLoads {
 		if entry.Value != nil {
@@ -1005,6 +1014,12 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 			}
 		}
 
+	case protocol.PowerWindow:
+		key := powerKey{baseKey, p.State}
+		if s.power[key] == nil {
+			s.power[key] = PowerTotals{}
+		}
+		s.power[key].Add(PowerContribution(p))
 	case protocol.CustomScenePayload:
 		ck := baseKey
 		ck.Scene = p.JourneyName
@@ -1525,6 +1540,9 @@ func (s *EmbeddedStore) QueryCustomScenes(_ context.Context, f QueryFilter) ([]C
 	defer s.mu.RUnlock()
 	grouped := map[string]*CustomSceneAggregate{}
 	for k, agg := range s.customScenes {
+		if agg.JourneyName == protocol.LegacyThermalJourney {
+			continue
+		}
 		sub := f
 		sub.Scene = ""
 		if !matchesFilter(k, sub) {
@@ -2060,7 +2078,13 @@ func (s *EmbeddedStore) ListDimensionValues(_ context.Context, f QueryFilter, di
 	for k := range s.networks {
 		collect(k)
 	}
+	for k := range s.power {
+		collect(k.Key)
+	}
 	for k := range s.customScenes {
+		if k.Scene == protocol.LegacyThermalJourney {
+			continue
+		}
 		collect(k)
 	}
 	out := make([]string, 0, len(seen))
@@ -2103,6 +2127,8 @@ func SummarizeEvent(kind string, parsed any) string {
 		return fmt.Sprintf("calls=%d failed=%d", p.CallCount, p.FailureCounts.Total())
 	case protocol.NetworkTransportPayload:
 		return fmt.Sprintf("%s %s status=%d total=%.0fms result=%s", p.Method, p.Operation, p.StatusCode, p.TotalMS, p.Result)
+	case protocol.PowerWindow:
+		return fmt.Sprintf("power state=%s source=%s thermal=%s", p.State, p.Source, p.Thermal)
 	case protocol.CustomScenePayload:
 		return fmt.Sprintf("journey=%s status=%s", p.JourneyName, p.Status)
 	case protocol.CPUProfilePayload:

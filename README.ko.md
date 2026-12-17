@@ -16,6 +16,8 @@
 
 **[온라인 데모](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · **[첫 SDK 이벤트 전송](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
+[메모리 점유](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=memory) · [CPU 사용량](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu) · [비즈니스 실패](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=business) · [백그라운드 배터리 사용량](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=power) · [MCP로 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=mcp)
+
 [홈 화면은 언제 준비되나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) · [스크롤이 왜 끊기나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) · [새로고침은 어디서 느려지나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh)
 
 14일간의 모의 데이터로 세 버전에서 같은 동작의 성능을 비교하세요.

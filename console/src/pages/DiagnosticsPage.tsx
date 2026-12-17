@@ -19,6 +19,7 @@ import type {
 } from '../types.ts';
 
 interface Props {
+  focus?: import('../demoScope.ts').Experience;
   filters: GlobalFilters;
   releases: ReleaseRecord[];
   refreshTick: number;
@@ -116,7 +117,7 @@ function buildWaterfallTree(spans: SpanRecord[]): { items: WaterfallItem[]; trac
   return { items, traceStartMs, traceSpanMs };
 }
 
-export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialTarget, onClearInitialTarget, onMutated }: Props) {
+export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, initialTarget, onClearInitialTarget, onMutated }: Props) {
   const [profiles, setProfiles] = useState<CPUProfileRecord[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [flamegraph, setFlamegraph] = useState<FlamegraphReport | null>(null);
@@ -193,7 +194,8 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
         setSpanMetrics(smRes.spans ?? []);
         if (pList.length > 0) {
           // Prefer regressed v1.1.0 profile by default for immediate symbolicated demo!
-          const preferred = pList.find(p => p.app_version === '1.1.0') ?? pList[0];
+          const preferred = focus === 'cpu' ? pList.find(p => p.runtime === 'native' && p.scene === 'home_feed') ?? pList[0]
+            : pList.find(p => p.app_version === '1.1.0') ?? pList[0];
           setSelectedProfileId(prev => (pList.some(p => p.profile_id === prev) ? prev : preferred.profile_id));
         } else {
           setSelectedProfileId('');
@@ -249,11 +251,12 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
       return;
     }
     let active = true;
-    api.compareHeap(filters, uniqueVersions[0], uniqueVersions[1])
+    const pair = focus === 'memory' && filters.appVersion === '1.2.0' ? ['1.1.0', '1.2.0'] : uniqueVersions;
+    api.compareHeap(filters, pair[0], pair[1])
       .then(d => { if (active) setHeapDiff(d); })
       .catch(() => { if (active) setHeapDiff(null); });
     return () => { active = false; };
-  }, [filters.platform, filters.env, filters.scene, uniqueVersions.join(','), refreshTick]);
+  }, [filters.platform, filters.env, filters.scene, filters.appVersion, focus, uniqueVersions.join(','), refreshTick]);
 
   const heapChartOption: ECBasicOption = useMemo(() => {
     const diffs = (heapDiff?.dominator_diffs ?? []).filter(d => d.comparable !== false).slice(0, 8);
@@ -728,7 +731,7 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
         )}
       </div>
 
-      <div className="grid-2">
+      <div className="grid-2" data-focus={focus === 'memory' || undefined}>
         <div className="card">
           <div className="card-header">
             <div>
@@ -760,7 +763,7 @@ export function DiagnosticsPage({ filters, releases, refreshTick, lang, initialT
                     <td className="mono">
                       <strong>{d.class_name}</strong>
                       {!!d.candidate_retainer_path?.length && (
-                        <details style={{ maxWidth: 340 }}>
+                        <details open={focus === 'memory' && d.suspect || undefined} style={{ maxWidth: 340 }}>
                           <summary style={{ cursor: 'pointer', color: 'var(--accent)' }}>
                             {lang === 'zh' ? '查看候选版引用链' : 'Candidate retainer path'}
                           </summary>

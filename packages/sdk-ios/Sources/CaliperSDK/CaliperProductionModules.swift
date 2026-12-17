@@ -413,10 +413,50 @@ import MetricKit
 @available(iOS 14.0, *)
 public final class CaliperMetricKitBridge: NSObject, MXMetricManagerSubscriber {
     private let client: CaliperClient
+    private let enablePower: Bool
 
-    public init(client: CaliperClient) {
+    public init(client: CaliperClient, enablePower: Bool = false) {
         self.client = client
+        self.enablePower = enablePower
         super.init()
+    }
+
+    /// Period totals are independent of live scene windows. A period crossing a
+    /// release boundary cannot safely be assigned to the currently running build.
+    public func didReceive(_ payloads: [MXMetricPayload]) {
+        guard enablePower else { return }
+        let client = self.client
+        DispatchQueue.global(qos: .utility).async {
+            guard client.isCollectorEnabled("power_window") else { return }
+            let resource = client.configuration.resource
+            for p in payloads.prefix(7) {
+                guard !p.includesMultipleApplicationVersions,
+                      p.metaData?.applicationBuildVersion == resource.buildNumber,
+                      [resource.appVersion, resource.buildNumber].contains(p.latestApplicationVersion) else { continue }
+                let duration = p.timeStampEnd.timeIntervalSince(p.timeStampBegin)
+                let ended = p.timeStampEnd.timeIntervalSince1970
+                guard (1...172800).contains(duration), (1...32_503_680_000).contains(ended) else { continue }
+                var values: [String: Double] = [:]
+                if let t = p.applicationTimeMetrics {
+                    values["foreground_ms"] = t.cumulativeForegroundTime.converted(to: .milliseconds).value
+                    values["background_ms"] = t.cumulativeBackgroundTime.converted(to: .milliseconds).value
+                    values["background_audio_ms"] = t.cumulativeBackgroundAudioTime.converted(to: .milliseconds).value
+                    values["background_location_ms"] = t.cumulativeBackgroundLocationTime.converted(to: .milliseconds).value
+                }
+                values["cpu_ms"] = p.cpuMetrics?.cumulativeCPUTime.converted(to: .milliseconds).value
+                values["gpu_ms"] = p.gpuMetrics?.cumulativeGPUTime.converted(to: .milliseconds).value
+                if let net = p.networkTransferMetrics {
+                    values["wifi_bytes"] = (net.cumulativeWifiUpload + net.cumulativeWifiDownload).converted(to: .bytes).value
+                    values["cellular_bytes"] = (net.cumulativeCellularUpload + net.cumulativeCellularDownload).converted(to: .bytes).value
+                }
+                let ms = Int64((duration * 1000).rounded())
+                let end = Int64(ended * 1000)
+                guard let report = PowerWindowPayload.systemReport(windowMS: ms, metrics: values) else { continue }
+                let key = CaliperContract.fnv1a32(resource.appID + "|" + resource.installHash + "|" + resource.buildNumber)
+                client.enqueue(kind: "power_window", payload: .power(report), scene: "metrickit",
+                               occurredAtMS: end, eventID: "mx-\(key)-\(end)-\(ms)")
+            }
+        }
     }
 
     public func start() {

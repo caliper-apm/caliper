@@ -46,6 +46,7 @@ interface DemoSlice {
   timeseries: { points: DailyTrendPoint[] };
   startup: StartupReport;
   fluency: { scenes: FluencySceneReport[] };
+  power: import('./power.ts').PowerReport;
   resources: { scenes: ResourceSceneReport[] };
   network: NetworkReport;
   networkSamples: { samples: NetworkTransportSample[] };
@@ -80,6 +81,7 @@ interface DemoPlatformData {
   remoteLogTasks: { tasks: RemoteLogTask[] };
   remoteLogContents: Record<string, { task: RemoteLogTask; content: string }>;
   slices: Record<string, DemoSlice>;
+  mcpResources: Record<string, import('./performanceExample.ts').MCPResources>;
   sliceFiles: Record<string, string>;
   compareFiles: Record<string, string>;
   compares: Record<string, DemoCompareBundle>;
@@ -266,6 +268,13 @@ export const demoApi = {
   fluency: async (f: GlobalFilters): Promise<{ scenes: FluencySceneReport[] }> => {
     const snap = await loadSnapshot();
     return (await pickSlice(snap.platforms[f.platform], f)).fluency;
+  },
+
+  exampleMcp: async (f: GlobalFilters) => (await loadSnapshot()).platforms[f.platform].mcpResources[f.appVersion],
+
+  power: async (f: GlobalFilters) => {
+    const snap = await loadSnapshot();
+    return (await pickSlice(snap.platforms[f.platform], f)).power;
   },
 
   resources: async (f: GlobalFilters): Promise<{ scenes: ResourceSceneReport[] }> => {

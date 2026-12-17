@@ -62,6 +62,7 @@ data class ThermalBatterySnapshot(
     val batteryTempCelsius: Double,// e.g. 36.5
     val isCharging: Boolean,
     val scene: String = "unknown",
+    val powerSource: String = if (isCharging) "external" else "unknown",
 )
 
 object ThermalBatteryEvaluator {
@@ -72,25 +73,9 @@ object ThermalBatteryEvaluator {
             snap.batteryTempCelsius >= 42.0
 
     fun record(client: CaliperClient, snap: ThermalBatterySnapshot): Boolean {
-        val severe = isSevere(snap)
-        val status = if (severe) "failure" else "success"
-        val errCode = when {
-            snap.thermalLevel == "critical" || snap.thermalLevel == "emergency" -> "THERMAL_CRITICAL"
-            snap.thermalLevel == "severe" || snap.batteryTempCelsius >= 42.0 -> "THERMAL_SEVERE"
-            else -> null
-        }
-        val stages = buildList {
-            if (snap.batteryTempCelsius > 0) add("battery_temp_c" to snap.batteryTempCelsius)
-            if (snap.batteryLevelPct >= 0) add("battery_pct" to snap.batteryLevelPct.toDouble())
-        }
-        return client.recordCustomJourney(
-            journeyName = "device_thermal_state",
-            status = status,
-            durationMs = snap.batteryTempCelsius.coerceAtLeast(0.0),
-            stages = stages,
-            errorCode = errCode,
-            scene = snap.scene,
-        )
+        val json = PowerReading(0L, snap.powerSource, snap.thermalLevel, snap.batteryLevelPct,
+            snap.batteryTempCelsius).encodeSince(null, "unknown") ?: return false
+        return client.enqueue("power_window", json, scene = snap.scene)
     }
 }
 

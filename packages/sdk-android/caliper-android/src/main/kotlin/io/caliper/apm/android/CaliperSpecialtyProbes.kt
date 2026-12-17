@@ -31,10 +31,10 @@ object CaliperThermalMonitor {
                 PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
                 PowerManager.THERMAL_STATUS_EMERGENCY,
                 PowerManager.THERMAL_STATUS_SHUTDOWN -> "emergency"
-                else -> "nominal"
+                else -> "unknown"
             }
         } else {
-            "nominal"
+            "unknown"
         }
 
         val batteryIntent = runCatching {
@@ -44,7 +44,7 @@ object CaliperThermalMonitor {
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
         val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        val tempC = tempTenths / 10.0
+        val tempC = if (batteryIntent?.hasExtra(BatteryManager.EXTRA_TEMPERATURE) == true) tempTenths / 10.0 else Double.NaN
         val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
 
         return ThermalBatterySnapshot(
@@ -53,6 +53,11 @@ object CaliperThermalMonitor {
             batteryTempCelsius = tempC,
             isCharging = plugged != 0,
             scene = scene,
+            powerSource = when {
+                batteryIntent?.hasExtra(BatteryManager.EXTRA_PLUGGED) != true -> "unknown"
+                plugged != 0 -> "external"
+                else -> "battery"
+            },
         )
     }
 

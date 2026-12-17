@@ -14,6 +14,7 @@ public struct CaliperIOSAgentOptions: Sendable {
     public var enableFOOMDetector: Bool
     public var enableWatchdog: Bool
     public var enableMetricKit: Bool
+    public var enableMetricKitPower: Bool
     public var enableFluencyMonitor: Bool
     public var enableResourceMonitor: Bool
     public var resourceSampleIntervalSec: TimeInterval
@@ -32,6 +33,7 @@ public struct CaliperIOSAgentOptions: Sendable {
         enableFOOMDetector: Bool = true,
         enableWatchdog: Bool = true,
         enableMetricKit: Bool = true,
+        enableMetricKitPower: Bool = false,
         enableFluencyMonitor: Bool = true,
         enableResourceMonitor: Bool = true,
         resourceSampleIntervalSec: TimeInterval = 30.0,
@@ -49,6 +51,7 @@ public struct CaliperIOSAgentOptions: Sendable {
         self.enableFOOMDetector = enableFOOMDetector
         self.enableWatchdog = enableWatchdog
         self.enableMetricKit = enableMetricKit
+        self.enableMetricKitPower = enableMetricKitPower
         self.enableFluencyMonitor = enableFluencyMonitor
         self.enableResourceMonitor = enableResourceMonitor
         self.resourceSampleIntervalSec = max(5.0, resourceSampleIntervalSec)
@@ -681,7 +684,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         // 4. MetricKit (iOS 14+)
         #if canImport(MetricKit) && os(iOS)
         if options.enableMetricKit, #available(iOS 14.0, *) {
-            let mk = CaliperMetricKitBridge(client: client)
+            let mk = CaliperMetricKitBridge(client: client, enablePower: options.enableMetricKitPower)
             mk.start()
             _metricKitBox = mk
         }
@@ -693,10 +696,17 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 forName: ProcessInfo.thermalStateDidChangeNotification,
                 object: nil,
                 queue: nil
-            ) { _ in
-                let snap = CaliperThermalBatteryProbe.captureSnapshot()
-                if CaliperThermalBatteryProbe.isSevere(snap) {
-                    CaliperThermalBatteryProbe.record(client: client, snapshot: snap)
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.lock.lock()
+                let scene = self._currentScene
+                self.lock.unlock()
+                DispatchQueue.global(qos: .utility).async {
+                    guard client.isCollectorEnabled("power_window") else { return }
+                    let snap = CaliperThermalBatteryProbe.captureSnapshot(scene: scene)
+                    if CaliperThermalBatteryProbe.isSevere(snap) {
+                        CaliperThermalBatteryProbe.record(client: client, snapshot: snap)
+                    }
                 }
             }
             observers.append(thermalObs)
@@ -901,7 +911,11 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
     private let client: CaliperClient
     private weak var originalDelegate: URLSessionDelegate?
 
-    public init(client: CaliperClient, forwardingTo original: URLSessionDelegate? = nil) {
+    private let powerMonitor: CaliperPowerMonitor?
+
+    public init(client: CaliperClient, forwardingTo original: URLSessionDelegate? = nil,
+                powerMonitor: CaliperPowerMonitor? = nil) {
+        self.powerMonitor = powerMonitor
         self.client = client
         self.originalDelegate = original
         super.init()
@@ -912,9 +926,10 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
         client: CaliperClient,
         configuration: URLSessionConfiguration = .default,
         forwardingTo original: URLSessionDelegate? = nil,
-        delegateQueue: OperationQueue? = nil
+        delegateQueue: OperationQueue? = nil,
+        powerMonitor: CaliperPowerMonitor? = nil
     ) -> (URLSession, CaliperAutoURLSessionDelegate) {
-        let proxy = CaliperAutoURLSessionDelegate(client: client, forwardingTo: original)
+        let proxy = CaliperAutoURLSessionDelegate(client: client, forwardingTo: original, powerMonitor: powerMonitor)
         let session = URLSession(configuration: configuration, delegate: proxy, delegateQueue: delegateQueue)
         return (session, proxy)
     }
@@ -957,6 +972,7 @@ public final class CaliperAutoURLSessionDelegate: NSObject, URLSessionTaskDelega
                  (reqURL?.path.hasPrefix("/v1/diagnostics/artifacts") ?? false))
 
             if !isCollectorCall {
+                powerMonitor?.recordNetworkMetrics(metrics)
                 let op = CaliperConfig.safeOperation(reqURL?.path ?? "/")
                 let rawMethod = (req?.httpMethod ?? "GET").uppercased()
                 let method = ["GET", "POST", "PUT", "PATCH", "DELETE"].contains(rawMethod) ? rawMethod : "GET"

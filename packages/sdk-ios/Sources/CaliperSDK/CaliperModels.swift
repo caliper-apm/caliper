@@ -145,6 +145,7 @@ public enum EventPayload: Codable, Sendable {
     case jsLongTask(JSLongTaskPayload)
     case networkSummary(NetworkSummaryPayload)
     case networkTransport(NetworkTransportPayload)
+    case power(PowerWindowPayload)
     case customScene(CustomScenePayload)
     case cpuProfile(CPUProfilePayload)
     case heapSnapshot(HeapSnapshotPayload)
@@ -161,6 +162,7 @@ public enum EventPayload: Codable, Sendable {
         case .jsLongTask(let v): try v.encode(to: encoder)
         case .networkSummary(let v): try v.encode(to: encoder)
         case .networkTransport(let v): try v.encode(to: encoder)
+        case .power(let v): try v.encode(to: encoder)
         case .customScene(let v): try v.encode(to: encoder)
         case .cpuProfile(let v): try v.encode(to: encoder)
         case .heapSnapshot(let v): try v.encode(to: encoder)
@@ -171,6 +173,7 @@ public enum EventPayload: Codable, Sendable {
     }
 
     public init(from decoder: Decoder) throws {
+        if let v = try? PowerWindowPayload(from: decoder) { self = .power(v); return }
         if let v = try? StartupPayload(from: decoder) { self = .startup(v); return }
         if let v = try? FluencyWindowPayload(from: decoder) { self = .fluency(v); return }
         if let v = try? ResourceWindowPayload(from: decoder) { self = .resource(v); return }

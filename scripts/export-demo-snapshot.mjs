@@ -147,7 +147,15 @@ function checkPerformanceExamples(platform, slices) {
   const source = platform === 'ios' ? 'ImageDecoder.swift:84' : 'FeedImageDecoder.kt:92';
   for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
     const slice = slices[sliceKey(version)];
+    for (const state of ['foreground', 'background']) {
+      if (!slice.power.buckets.some(b => b.state === state && b.totals.drain_ms > 0 && b.totals.cpu_covered_ms > 0)) {
+        throw new Error(`${platform} ${version} missing ${state} power evidence`);
+      }
+    }
     const screen = slice.screenLoads.screens?.find(s => s.screen_name === 'home_feed');
+    if (platform === 'ios' && !slice.power.buckets.some(b => b.state === 'system_report' && b.totals.mx_background_ms_n > 0)) {
+      throw new Error(`${version} missing MetricKit background runtime`);
+    }
     const feed = slice.fluency.scenes?.find(s => s.scene === 'home_feed' && s.algorithm === algorithm);
     const refresh = slice.customJourneys.journeys?.find(j => j.journey_name === 'feed_refresh_pipeline');
     if (screen?.ttid_p90_ms?.value == null || screen.ttfd_p90_ms?.value == null ||
@@ -179,6 +187,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
     startup,
     fluency,
     resources,
+    power,
     network,
     networkSamples,
     networkSamplesIssues,
@@ -197,6 +206,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
     req(`/v1/analytics/startup${q}`),
     req(`/v1/analytics/fluency${q}`),
     req(`/v1/analytics/resources${q}`),
+    req(`/v1/analytics/power${q}`),
     req(`/v1/analytics/network${q}`),
     req(`/v1/analytics/network/samples${qs({ ...base, limit: 50 })}`),
     req(`/v1/analytics/network/samples${qs({ ...base, only_issues: 'true', limit: 50 })}`),
@@ -250,6 +260,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
     startup,
     fluency,
     resources,
+    power,
     network,
     networkSamples,
     networkSamplesIssues,
@@ -499,7 +510,29 @@ async function main() {
       if (res && res.events?.length) sessionsById[sid] = res;
     }
 
+    // Keep the exact aggregate MCP tool output for the read-only Pages demo.
+    const mcpResources = {};
+    for (const app_version of ['1.0.0', '1.1.0', '1.2.0']) {
+      const rpc = await req('/v1/mcp', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+          name: 'caliper_resource_report', arguments: { app_id: appId, platform, env: 'prod', app_version, include_power: true },
+        } }),
+      });
+      const report = JSON.parse(rpc.result.content[0].text);
+      const scope = slices[sliceKey(app_version)];
+      const background = scope.power.buckets.filter(b => b.state === 'background');
+      const windows = background.reduce((n, b) => n + b.totals.samples, 0);
+      if (!windows || report.power_by_state.background.samples !== windows ||
+          !scope.heapSnapshots.snapshots?.some(h => h.scene === 'home_feed' && h.dominators?.some(d => d.retainer_path?.length)) ||
+          !scope.cpuProfiles.profiles?.some(p => p.runtime === 'native' && flamegraphs[p.profile_id]?.total_samples > 0) ||
+          !scope.network.failure_breakdown?.business) {
+        throw new Error(`${platform} ${app_version} incomplete diagnosis examples`);
+      }
+      mcpResources[app_version] = report;
+    }
     platforms[platform] = {
+      mcpResources,
       appId,
       dimensions,
       releases: releasesRes,

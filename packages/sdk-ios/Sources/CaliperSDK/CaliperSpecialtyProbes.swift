@@ -37,7 +37,7 @@ public enum CaliperThermalBatteryProbe {
         case .fair:     return "fair"
         case .serious:  return "serious"
         case .critical: return "critical"
-        @unknown default: return "nominal"
+        @unknown default: return "unknown"
         }
     }
 
@@ -50,10 +50,16 @@ public enum CaliperThermalBatteryProbe {
         var pct = -1
         var charging = false
         #if canImport(UIKit) && os(iOS)
-        let dev = UIDevice.current
-        if dev.isBatteryMonitoringEnabled && dev.batteryLevel >= 0 {
-            pct = Int(dev.batteryLevel * 100.0)
-            charging = (dev.batteryState == .charging || dev.batteryState == .full)
+        // A thermal notification can arrive on a worker. Do not synchronously
+        // dispatch to the main queue or infer a battery state in that case.
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                let dev = UIDevice.current
+                if dev.isBatteryMonitoringEnabled && dev.batteryLevel >= 0 && dev.batteryState != .unknown {
+                    pct = Int((dev.batteryLevel * 100.0).rounded())
+                    charging = dev.batteryState != .unplugged
+                }
+            }
         }
         #endif
         return ThermalBatterySnapshot(
@@ -67,33 +73,12 @@ public enum CaliperThermalBatteryProbe {
 
     @discardableResult
     public static func record(client: CaliperClient, snapshot: ThermalBatterySnapshot) -> Bool {
-        let severe = isSevere(snapshot)
-        let errCode: String? = switch snapshot.thermalLevel {
-        case "critical": "THERMAL_CRITICAL"
-        case "serious":  "THERMAL_SERIOUS"
-        default: nil
-        }
-        var stages: [SceneStage] = []
-        if snapshot.batteryLevelPct >= 0 {
-            stages.append(SceneStage(name: "battery_pct", durationMS: Double(snapshot.batteryLevelPct)))
-        }
-        if snapshot.memoryFootprintKiB > 0 {
-            stages.append(SceneStage(name: "footprint_mib", durationMS: snapshot.memoryFootprintKiB / 1024.0))
-        }
-        let severityScore: Double = switch snapshot.thermalLevel {
-        case "critical": 3.0
-        case "serious":  2.0
-        case "fair":     1.0
-        default:         0.0
-        }
-        return client.recordCustomJourney(
-            journeyName: "device_thermal_state",
-            status: severe ? "failure" : "success",
-            durationMS: severityScore,
-            stages: stages.isEmpty ? nil : stages,
-            errorCode: errCode,
-            scene: snapshot.scene
-        )
+        let source = snapshot.isCharging ? "external" : (snapshot.batteryLevelPct >= 0 ? "battery" : "unknown")
+        let point = PowerReading(time: 0, source: source, battery: Double(snapshot.batteryLevelPct),
+                                 thermal: snapshot.thermalLevel, cpu: nil,
+                                 footprint: snapshot.memoryFootprintKiB > 0 ? snapshot.memoryFootprintKiB / 1024 : nil)
+        guard let payload = point.window(since: nil, state: "unknown") else { return false }
+        return client.enqueue(kind: "power_window", payload: .power(payload), scene: snapshot.scene)
     }
 }
 

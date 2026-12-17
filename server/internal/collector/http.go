@@ -124,6 +124,7 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("POST /v1/analytics/regressions/scan", h.withPerm(auth.PermReadAnalytics, h.handleScanRegressions))
 	h.mux.HandleFunc("GET /v1/analytics/startup", h.withPerm(auth.PermReadAnalytics, h.handleStartup))
 	h.mux.HandleFunc("GET /v1/analytics/fluency", h.withPerm(auth.PermReadAnalytics, h.handleFluency))
+	h.mux.HandleFunc("GET /v1/analytics/power", h.withPerm(auth.PermReadAnalytics, h.handlePower))
 	h.mux.HandleFunc("GET /v1/analytics/resources", h.withPerm(auth.PermReadAnalytics, h.handleResources))
 	h.mux.HandleFunc("GET /v1/analytics/network", h.withPerm(auth.PermReadAnalytics, h.handleNetwork))
 	h.mux.HandleFunc("GET /v1/stability/issues", h.withPerm(auth.PermReadAnalytics, h.handleIssues))
@@ -636,6 +637,19 @@ func (h *Handler) handleFluency(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scenes": rep})
+}
+
+func (h *Handler) handlePower(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.store.QueryPower(r.Context(), f)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"buckets": rows})
 }
 
 func (h *Handler) handleResources(w http.ResponseWriter, r *http.Request) {
