@@ -31,7 +31,9 @@ def verify(batch, symbols, directory):
     payload = batch["events"][0]["payload"]
     assert payload["stall_frames"][0]["address_kind"] == "pc"
     assert any(f.get("build_id") and f.get("module") == "CaliperSDKTests"
-               for f in payload["stall_frames"])
+               for f in payload["stall_frames"]), [
+        (f.get("module"), f["symbol"], f.get("build_id")) for f in payload["stall_frames"]
+    ]
     source = ROOT / "packages/sdk-ios/Tests/CaliperSDKTests/ShortStallTests.swift"
     line = next(n for n, text in enumerate(source.read_text().splitlines(), 1)
                 if "Verify this call against the simulator dSYM" in text)

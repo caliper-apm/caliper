@@ -821,6 +821,28 @@ int caliper_capture_main_thread_pcs(uintptr_t *out_pcs, int max_frames) {
     return capture_thread_pcs_raw(main_port, out_pcs, max_frames);
 }
 
+// UIKit processes can load more images than the signal-safe table holds. On a
+// worker, after resuming the target, recover the UUID of a dladdr-resolved image.
+// A concurrently unloaded image or malformed load command must fail closed.
+static void read_uncached_uuid(uintptr_t base, char out[40]) {
+    struct mach_header_64 header;
+    if (!safe_read_memory(base, &header, sizeof(header)) || header.magic != MH_MAGIC_64) return;
+    uint64_t offset = sizeof(header);
+    uint64_t end = offset + header.sizeofcmds;
+    if (end > UINTPTR_MAX - base) return;
+    for (uint32_t i = 0; i < header.ncmds && i < 128; i++) {
+        struct uuid_command cmd;
+        if (offset + sizeof(cmd) > end ||
+            !safe_read_memory(base + offset, &cmd, sizeof(cmd)) ||
+            cmd.cmdsize < sizeof(struct load_command) || offset + cmd.cmdsize > end) return;
+        if (cmd.cmd == LC_UUID) {
+            if (cmd.cmdsize >= sizeof(cmd)) format_uuid_hex(cmd.uuid, out);
+            return;
+        }
+        offset += cmd.cmdsize;
+    }
+}
+
 int caliper_capture_thread_frames_safe(
     uint32_t mach_thread_port,
     caliper_captured_frame_t *out_frames,
@@ -840,7 +862,22 @@ int caliper_capture_thread_frames_safe(
     for (int i = 0; i < raw_count && written < limit; i++) {
         uintptr_t pc = strip_pac(raw_pcs[i]);
         if (pc == 0) continue;
-        caliper_resolve_pc_frame(pc, true, &out_frames[written++]);
+        caliper_captured_frame_t *frame = &out_frames[written];
+        caliper_resolve_pc_frame(pc, true, frame);
+        if (!frame->uuid[0] && frame->relative_addr < pc) {
+            uintptr_t base = pc - frame->relative_addr;
+            // At most one lookup per distinct module in this bounded sample.
+            int j = 0;
+            for (; j < written; j++) {
+                const caliper_captured_frame_t *prior = &out_frames[j];
+                if (prior->absolute_addr - prior->relative_addr == base) {
+                    memcpy(frame->uuid, prior->uuid, sizeof(frame->uuid));
+                    break;
+                }
+            }
+            if (j == written) read_uncached_uuid(base, frame->uuid);
+        }
+        written++;
     }
     return written;
 }
