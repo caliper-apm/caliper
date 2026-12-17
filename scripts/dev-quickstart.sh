@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Local zero-Docker 30-second quickstart for Caliper APM.
+# Local zero-Docker quickstart for Caliper APM.
 # Builds Go binaries + Console SPA, starts caliper (:8080) & mock-api (:8090),
 # uploads sample R8/SourceMap/dSYM symbols, and seeds the v1.0 -> v1.1 (regressed) -> v1.2 (fixed) story.
 
@@ -19,18 +19,16 @@ fi
 mkdir -p "$BIN_DIR" "$DATA_DIR"
 
 echo "[1/4] Building Go binaries..."
-(cd "$ROOT_DIR/server" && go build -o "$BIN_DIR/caliper" ./cmd/caliper && go build -o "$BIN_DIR/seed-replay" ./cmd/seed-replay)
+(cd "$ROOT_DIR/server" && go build -o "$BIN_DIR/caliper" ./cmd/caliper && go build -o "$BIN_DIR/seed-replay" ./cmd/seed-replay && go build -o "$BIN_DIR/caliper-gate" ./cmd/caliper-gate)
 (cd "$ROOT_DIR/packages/cli-symbols" && go build -o "$BIN_DIR/caliper-symbols" .)
 (cd "$ROOT_DIR/demo-app/mock-api" && go build -o "$BIN_DIR/mock-api" .)
 
-echo "[2/4] Checking Web Console build..."
-if [[ ! -f "$ROOT_DIR/console/dist/index.html" ]]; then
-  if [[ -f "$ROOT_DIR/console/package-lock.json" ]]; then
-    (cd "$ROOT_DIR/console" && npm ci --no-audit --no-fund && npm run build)
-  else
-    (cd "$ROOT_DIR/console" && npm install --no-audit --no-fund && npm run build)
-  fi
-fi
+echo "[2/4] Building the local Web Console..."
+(
+  cd "$ROOT_DIR/console"
+  if [[ ! -x node_modules/.bin/vite ]]; then npm ci --no-audit --no-fund; fi
+  VITE_DEMO_MODE=false VITE_BASE_PATH=/ npm run build
+)
 
 echo "[3/4] Starting Caliper APM (:$PORT) and Atlas Reader mock-api (:$MOCK_PORT)..."
 "$BIN_DIR/caliper" --addr "127.0.0.1:$PORT" --data-dir "$DATA_DIR" --console-dist "$ROOT_DIR/console/dist" --alert-interval 30s &
@@ -55,6 +53,8 @@ echo ""
 echo "=============================================================="
 echo "  Caliper APM Console:  http://127.0.0.1:$PORT/"
 echo "  Atlas mock-api:       http://127.0.0.1:$MOCK_PORT/"
+echo "  Release check: server/bin/caliper-gate --server http://127.0.0.1:$PORT --app-id dev.caliper.demo --platform android --env prod --baseline 1.0.0 --candidate 1.1.0"
+echo "  For an empty dev collector, run ./scripts/first-event.sh separately."
 echo "  Press Ctrl+C to stop both services cleanly."
 echo "=============================================================="
 wait "$CALIPER_PID"

@@ -3,6 +3,7 @@ export type EnvName = 'prod' | 'staging' | 'dev';
 export type AdapterFilter = '' | 'native' | 'react-native' | 'flutter';
 
 export interface GlobalFilters {
+  appId?: string;
   platform: Platform;
   env: EnvName;
   appVersion: string;

@@ -955,3 +955,59 @@ tbody tr:hover { background: var(--surface-hover); }
 .demo-banner-cta:hover {
   text-decoration: underline;
 }
+
+.compact-filters { display: none; }
+.rollout-tour, .first-event { font-variant-numeric: tabular-nums; }
+.tour-steps, .tour-answer, .first-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tour-steps { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.tour-answer { padding-top: 12px; }
+.tour-steps button:focus-visible { outline: 2px solid var(--primary); }
+.tour-summary { display: grid; gap: 3px; font-size: 13px; }
+.tour-summary span, .setup-meta { font-size: 12px; color: var(--text-2); }
+.decision { padding: 8px 12px; border-radius: 5px; font-size: 14px; }
+.decision.block { background: var(--red-soft); color: color-mix(in srgb, var(--red) 70%, var(--text)); }
+.decision.pass, .receipt-ok { background: var(--green-soft); color: color-mix(in srgb, var(--green) 58%, var(--text)); }
+.decision.gated { background: var(--amber-soft); color: color-mix(in srgb, var(--amber) 60%, var(--text)); }
+#release-evidence { scroll-margin-top: 168px; }
+.first-event { font-size: 13px; overflow-wrap: anywhere; }
+.setup-meta { margin: 5px 0; }
+.first-event a { color: var(--primary); }
+@media (max-width: 1100px) {
+  .sidebar { flex-direction: row; gap: 3px; flex-wrap: wrap; padding: 6px 10px; }
+  .sidebar-engine, .nav-group-label { display: none; }
+  .nav-list { flex-direction: row; flex-wrap: wrap; }
+  .nav-item { width: auto; }
+}
+@media (max-width: 760px) {
+  .global-header { position: static; height: auto; flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
+  .header-left, .header-right { gap: 8px; flex-wrap: wrap; }
+  .app-pill, .brand-divider { display: none; }
+  .compact-filters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 13px;
+    background: var(--surface);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .compact-filters[aria-expanded="false"] + .filter-bar { display: none; }
+  .filter-bar { position: static; padding: 8px 12px; }
+  .content { padding: 10px; }
+  .demo-banner, .demo-banner-left { flex-wrap: wrap; gap: 6px; }
+  .kpi-grid-5 { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .kpi-card, .card { min-width: 0; }
+  .card-header { flex-wrap: wrap; }
+  .tour-answer { justify-content: flex-start; gap: 14px; }
+  #release-evidence { scroll-margin-top: 12px; }
+}

@@ -60,6 +60,7 @@ function query(params: Record<string, string | undefined>): string {
 
 function filterQuery(f: GlobalFilters, extra?: Record<string, string | undefined>): string {
   return query({
+    app_id: f.appId,
     platform: f.platform,
     env: f.env,
     app_version: f.appVersion || undefined,
@@ -76,11 +77,11 @@ function filterQuery(f: GlobalFilters, extra?: Record<string, string | undefined
 const liveApi = {
   health: () => requestJson<HealthResponse>('/healthz'),
 
-  dimensions: (platform: Platform, env = 'prod') =>
-    requestJson<DimensionsResponse>(`/v1/ops/dimensions${query({ platform, env })}`),
+  dimensions: (platform: Platform, env = 'prod', appId?: string) =>
+    requestJson<DimensionsResponse>(`/v1/ops/dimensions${query({ platform, env, app_id: appId })}`),
 
-  releases: (platform: Platform, env = 'prod') =>
-    requestJson<{ releases: ReleaseRecord[] }>(`/v1/releases${query({ platform, env })}`),
+  releases: (platform: Platform, env = 'prod', appId?: string) =>
+    requestJson<{ releases: ReleaseRecord[] }>(`/v1/releases${query({ platform, env, app_id: appId })}`),
 
   symbols: (platform: Platform) =>
     requestJson<{ symbols: SymbolRecord[] }>(`/v1/symbols${query({ platform })}`),
@@ -114,6 +115,7 @@ const liveApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        app_id: f.appId,
         platform: f.platform,
         env: f.env,
         baseline_version: baseline,
@@ -130,6 +132,7 @@ const liveApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        app_id: f.appId,
         platform: f.platform,
         env: f.env,
         baseline_version: baseline,
@@ -144,6 +147,7 @@ const liveApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        app_id: f.appId,
         platform: f.platform,
         env: f.env,
         baseline_version: baseline,
@@ -302,6 +306,7 @@ const liveApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        app_id: f.appId,
         platform: f.platform,
         env: f.env,
         baseline_version: baseline,

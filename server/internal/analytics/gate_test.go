@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caliper-apm/caliper/server/internal/contract"
 	"github.com/caliper-apm/caliper/server/internal/protocol"
 	"github.com/caliper-apm/caliper/server/internal/storage"
 )
@@ -151,5 +152,29 @@ func TestGateEvidenceAndSelection(t *testing.T) {
 		if req.Validate() == nil {
 			t.Fatalf("accepted invalid gate %+v", req)
 		}
+	}
+}
+
+func TestDisplayCoverageCountsIncompleteAttemptsOnce(t *testing.T) {
+	m := contract.MetricComparison{MetricID: displayCoverage, BaselineN: 120, CandidateN: 120, Status: "neutral"}
+	cohort := func(installs, incomplete int64) storage.Cohort {
+		return storage.Cohort{AppID: "demo", Build: "12", Policy: "full", Rate: 1000000, Contract: 1, Installs: 120,
+			Distinct: map[string]int64{"ttfd": installs}, Observations: map[string]int64{"ttfd": 110, "incomplete_screen": incomplete}}
+	}
+	base := cohort(110, 10)
+	for _, test := range []struct {
+		installs, incomplete int64
+		reason               string
+	}{
+		{100, 10, ""}, {99, 10, "insufficient_distinct_installs"}, {110, 9, "incomplete_install_evidence"},
+	} {
+		got := checkEvidence(m, base, cohort(test.installs, test.incomplete), 100, true)
+		if got.GateReason != test.reason || (got.Status == "gated") != (test.reason != "") {
+			t.Fatalf("coverage %+v: %+v", test, got)
+		}
+	}
+	m.MetricID = fullDisplay
+	if got := checkEvidence(m, base, base, 100, true); got.GateReason != "incomplete_install_evidence" {
+		t.Fatalf("incomplete views must not count as measured latency: %+v", got)
 	}
 }

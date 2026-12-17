@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Native-First, Flutter- & React-Native-kompatibles, evidenzbasiertes (Zero-Lie) Open-Source Mobile APM**
+**Selbst gehostetes Mobile APM für Android und iOS. Vergleiche Startzeiten, Ruckler und Abstürze, bevor du den Rollout ausweitest.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,19 +14,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch**
 
-**[🚀 Interaktive Live-Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [Architektur](docs/architecture.md) · [Self-Hosting](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter-Adapter](docs/sdk-flutter.md) · [RN-Adapter](docs/sdk-react-native.md) · [Benchmarks](benchmarks/REPORT.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [Changelog](CHANGELOG.md)
+**[Rollout testen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · **[Erstes SDK-Ereignis senden](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
 <br />
 
 <a href="https://caliper-apm.github.io/caliper/?lang=de&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Klicken für Interaktive Live-Demo" width="100%" /></a>
 
-*Console 2.4 mit Echtdaten auf einer einzigen Zero-CGO-Go-Binary (~15 MiB im Leerlauf / ~69 MiB bei 30.000 Events): DDSketch (±2%) P50/P90/P95/P99-Trends, Release-Rollout-Marker, Native / Flutter / React Native Slicing (inkl. UI-vs.-Raster-Fluency), Dark/Light-Theme und 6-sprachige Oberfläche.*
+Anhand simulierter Daten kannst du die erste Stichprobe prüfen, eine Regression untersuchen und die Korrektur verifizieren. `GATED → BLOCK → PASS`
 
 </div>
 
 ---
 
-## Console 2.4 Vorschau (100 % echte Telemetriedaten)
+## Screenshots
 
 | **Bildschirm-Ladezeit (Zero-Lie TTID / TTFD · v1.12)** | **Generischer W3C-Span-Wasserfall & OTLP (v1.12)** |
 | :---: | :---: |
@@ -62,32 +62,9 @@ Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritis
 | **Netzwerk · CPU · Build** | 5-Phasen-`OkHttp`-Wasserfall + W3C `traceparent` + Gradle-ASM9/R8-Plugins, `CaliperCpuProfiler` | Transparenter `CaliperAutoURLSessionDelegate`, `CaliperIOSCPUProfiler` (Mach-PC-Sampling), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA | `dart:io` `CaliperHttpOverrides` (5 Domänen · W3C `traceparent` · **~500× Kompression**), `CaliperNavigatorObserver`, `--split-debug-info`-Batch-Upload | `wrapFetchForDenominator` (5 Fehlerdomänen · **`42 ns` / 550× Bridge-Reduktion**) |
 | **Schutz & Koexistenz** | Keine fragilen Global-Hooks; `CaliperExternalProbeBridge` bindet Matrix/KOOM/eigene Probes an; FNV-1a-Lease + begrenzte Disk-Queue | Identisch: `CaliperExternalProbeBridge`, PII-bereinigtes Ring-Log & auditierter Remote-Log-Abruf | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client |
 
-### Einzeilige SDK-Integration ([`sdk-android.md`](docs/sdk-android.md) · [`sdk-ios.md`](docs/sdk-ios.md) · [`sdk-flutter.md`](docs/sdk-flutter.md) · [`sdk-react-native.md`](docs/sdk-react-native.md))
+### Erstes SDK-Ereignis senden
 
-```kotlin
-// Android (Application.onCreate) — inkl. Gradle-ASM9- & R8-Plugins
-CaliperAndroidAgent.install(this, config)
-// Activity.onCreate (after setContentView)
-window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
-```
-
-```swift
-// iOS (SwiftPM) — inkl. SwiftUI .caliperScene() & URLSession-Proxy
-let client = CaliperIOSAgent.install(config: config)
-CaliperIOSAgent.markFirstContentFrame()
-```
-
-```dart
-// Flutter (Pure Flutter & Add-to-App) — UI-vs.-Raster-Fluency & Dart AOT DWARF
-await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
-runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
-```
-
-```ts
-// React Native — 550× weniger Bridge-Traffic & 5-Domänen-API-Nenner
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
-caliperRN.setRouteScene('home_feed');
-```
+[`./scripts/first-event.sh`](docs/first-event.md) · [Android](examples/first-event/android) · [Swift](examples/first-event/swift)
 
 ---
 
@@ -107,14 +84,14 @@ caliperRN.setRouteScene('home_feed');
 
 ---
 
-## Schnellstart (< 1 Minute)
+## Schnellstart
 
 ### Docker Compose (Empfohlen)
 ```bash
 git clone https://github.com/caliper-apm/caliper.git
 cd caliper
 docker compose up --build
-# Öffne http://localhost:8080 — vorgeladen mit v1.0.0 -> v1.1.0 (Regression) -> v1.2.0 (Behoben)
+# http://127.0.0.1:8080/?lang=de
 ```
 
 ### Lokaler Start ohne Docker (Go 1.23+ & Node 22+)

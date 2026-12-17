@@ -7,12 +7,12 @@ Layers React Native logical API denominator aggregation (`42 ns/call`, **550×**
 ## Install
 
 ```bash
-npm install @caliper-apm/react-native
+npm install https://github.com/caliper-apm/caliper/releases/download/v1.12.1/caliper-apm-react-native-1.12.1.tgz
 ```
 
-Ensure the native host integrates `io.github.caliper-apm:caliper-android` (Android) and `CaliperSDK` (iOS).
+Ensure the native host integrates `io.github.caliper-apm:caliper-android` (Android) and `CaliperSDK` (iOS). Follow the [bridge registration guide](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md#4-native-bridge-registration) and rebuild the host.
 
-## Quickstart
+## Debug quickstart
 
 ```ts
 import {
@@ -21,7 +21,10 @@ import {
   wrapFetchForDenominator,
 } from '@caliper-apm/react-native';
 
-const bridge = resolveNativeBridge();
+import * as ReactNative from 'react-native';
+
+const bridge = resolveNativeBridge(ReactNative);
+if (!bridge) throw new Error('Register CaliperReactNativeBridge in the debug host');
 const caliperRN = new CaliperReactNativeAdapter(bridge);
 
 globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, {

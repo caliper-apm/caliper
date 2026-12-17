@@ -249,55 +249,52 @@ async function main() {
       slices[sliceKey('', '', s)] = await exportSlice(platform, env, '', '', s);
     }
 
-    // Release comparisons (all ordered pairs, e.g. 1.0.0->1.1.0, 1.1.0->1.2.0, 1.0.0->1.2.0)
+    // Preserve the direction of every comparison. Never return a forward
+    // decision for a reversed pair. The first canary arrived on day five.
     const compares = {};
-    for (let i = 0; i < versions.length; i += 1) {
-      for (let j = i + 1; j < versions.length; j += 1) {
-        const baseline = versions[i];
-        const candidate = versions[j];
-        const pairKey = `${baseline}->${candidate}`;
-        const jsonHeaders = { 'Content-Type': 'application/json' };
-        const [compare, scanRegressions, releaseGate, releaseGateSym, compareHeap] = await Promise.all([
-          req('/v1/analytics/compare', {
+    const days = slices[sliceKey()].timeseries.points.map(p => p.day_utc).sort();
+    if (days.length < 14) throw new Error(`${platform}: expected the full 14-day replay`);
+    const earlyDay = days.at(-10);
+    const windows = [
+      { suffix: '', start_day_utc: days.at(-14), end_day_utc: days.at(-1) },
+      { suffix: '@7', start_day_utc: days.at(-7), end_day_utc: days.at(-1) },
+      { suffix: '@early', start_day_utc: days.at(-14), end_day_utc: earlyDay },
+    ];
+    for (const baseline of versions) {
+      for (const candidate of versions) {
+        if (baseline === candidate) continue;
+        const pair = `${baseline}->${candidate}`;
+        for (const { suffix, ...dates } of windows) {
+          if (suffix === '@early' && pair !== '1.0.0->1.1.0') continue;
+          const body = { app_id: appId, platform, env, baseline_version: baseline, candidate_version: candidate, ...dates };
+          const post = (url, data = body, request = req) => request(url, {
             method: 'POST',
-            headers: jsonHeaders,
-            body: JSON.stringify({ platform, env, baseline_version: baseline, candidate_version: candidate }),
-          }),
-          req('/v1/analytics/regressions/scan', {
-            method: 'POST',
-            headers: jsonHeaders,
-            body: JSON.stringify({ platform, env, baseline_version: baseline, candidate_version: candidate }),
-          }),
-          req('/v1/analytics/release-gate', {
-            method: 'POST',
-            headers: jsonHeaders,
-            body: JSON.stringify({
-              platform,
-              env,
-              baseline_version: baseline,
-              candidate_version: candidate,
-              require_symbol_bound: false,
-            }),
-          }),
-          req('/v1/analytics/release-gate', {
-            method: 'POST',
-            headers: jsonHeaders,
-            body: JSON.stringify({
-              platform,
-              env,
-              baseline_version: baseline,
-              candidate_version: candidate,
-              require_symbol_bound: true,
-            }),
-          }),
-          reqSafe('/v1/diagnostics/heap/compare', {
-            method: 'POST',
-            headers: jsonHeaders,
-            body: JSON.stringify({ platform, env, baseline_version: baseline, candidate_version: candidate }),
-          }),
-        ]);
-        compares[pairKey] = { compare, scanRegressions, releaseGate, releaseGateSym, compareHeap };
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+          });
+          const [compare, scanRegressions, releaseGate, releaseGateSym, compareHeap] = await Promise.all([
+            post('/v1/analytics/compare'),
+            post('/v1/analytics/regressions/scan'),
+            post('/v1/analytics/release-gate'),
+            post('/v1/analytics/release-gate', { ...body, require_symbol_bound: true }),
+            suffix ? null : post('/v1/diagnostics/heap/compare', body, reqSafe),
+          ]);
+          compares[pair + suffix] = { compare, scanRegressions, releaseGate, releaseGateSym, compareHeap };
+        }
       }
+    }
+    // Fail the Pages build if the demo can no longer teach all three outcomes.
+    for (const [key, expected] of [
+      ['1.0.0->1.1.0@early', 'gated'], ['1.0.0->1.1.0', 'block'],
+      ['1.0.0->1.2.0', 'pass'], ['1.1.0->1.2.0', 'pass'],
+    ]) {
+      const gate = compares[key].releaseGate;
+      if (gate.verdict !== expected || (expected === 'gated'
+        ? gate.candidate_cohort.installs >= 100 || gate.score_valid
+        : gate.evaluated_count !== 14 || gate.missing_required?.length)) {
+        throw new Error(`${platform} ${key}: expected ${expected}, got ${gate.verdict} (${gate.evaluated_count} metrics)`);
+      }
+      console.log(`[gate] ${platform} ${key} ${gate.verdict} (${gate.candidate_cohort.installs} installs)`);
     }
 
     // Issue details for every unique fingerprint across all slices
@@ -321,6 +318,12 @@ async function main() {
         if (detail.sample_session_id) sampleSessionIds.add(detail.sample_session_id);
         if (detail.sample_event_id) sampleEventIds.add(detail.sample_event_id);
       }
+    }
+
+    const decoder = issueDetails['fp-decoder-crash-' + platform];
+    if (!decoder?.resolved_frames || !decoder.sample_session_id || decoder.releases?.join() !== '1.1.0(110)' ||
+        !compares['1.0.0->1.1.0'].releaseGate.new_fatal_issues) {
+      throw new Error(platform + ': the regressed decoder crash needs a symbolicated stack and session');
     }
 
     // Spans & OTLP trace exports for discovered traces
@@ -414,6 +417,7 @@ async function main() {
       remoteLogContents,
       slices,
       compares,
+      earlyDay,
       issueDetails,
       flamegraphs,
       traceSpans,

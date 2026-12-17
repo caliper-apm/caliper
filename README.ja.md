@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Native ファースト・Flutter & React Native 一級対応・統計ゼロ虚偽（Zero-Lie）のオープンソース・モバイル APM プラットフォーム**
+**Android と iOS の段階的リリースを続けるべきか、起動時間、カクつき、クラッシュを比較して判断できるセルフホスト型モバイル APM。**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,19 +14,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 オンラインデモ Console を開く](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)** · [アーキテクチャ](docs/architecture.md) · [セルフホスト](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter アダプター](docs/sdk-flutter.md) · [RN アダプター](docs/sdk-react-native.md) · [実測ベンチマーク](benchmarks/REPORT.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [更新履歴](CHANGELOG.md)
+**[リリースのデモ](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)** · **[SDK の初回送信](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
 <br />
 
 <a href="https://caliper-apm.github.io/caliper/?lang=ja&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — クリックしてオンラインデモを開く" width="100%" /></a>
 
-*ゼロ CGO 単一 Go バイナリ（待機 ~15 MiB / 3 万イベント ~69 MiB）で動作する実データ Console 2.4。DDSketch（±2%）P50/P90/P95/P99 推移、リリース切替マーカー、Native / Flutter / React Native 比較（UI vs Raster ジャンク分解対応）、ダーク/ライトテーマ、6 言語 UI を搭載。*
+少数の端末で試す段階、問題の検出、修正の確認をシミュレーションデータで体験できます。 `GATED → BLOCK → PASS`
 
 </div>
 
 ---
 
-## Console 2.4 スクリーンショット（100% 実データ）
+## スクリーンショット
 
 | **画面ロード性能 (Zero-Lie TTID / TTFD · v1.12)** | **汎用 W3C Span ウォーターフォール & OTLP 出力 (v1.12)** |
 | :---: | :---: |
@@ -62,32 +62,9 @@
 | **ネットワーク・CPU・連携** | `OkHttp` 5 段階ウォーターフォール + W3C `traceparent` + Gradle ASM9/R8 プラグイン、`CaliperCpuProfiler` | `CaliperAutoURLSessionDelegate` 透過プロキシ、`CaliperIOSCPUProfiler`（Mach PC 採取）、SwiftUI `.caliperScene()`、Fastlane `.dSYM`/IPA 連携 | `dart:io` `CaliperHttpOverrides`（5 ドメイン失敗分母・W3C `traceparent`・**~500× 圧縮**）、`CaliperNavigatorObserver`、`--split-debug-info` 一括アップロード | `wrapFetchForDenominator`（5 ドメイン失敗分母・**`42 ns` / 550× 過橋圧縮**） |
 | **安全ガード & 共存** | 危険なグローバル Hook ゼロ、`CaliperExternalProbeBridge` で Matrix/KOOM 等の外部プローブを統合可能、FNV-1a サンプリング + 有界ディスクキュー | 同左：`CaliperExternalProbeBridge` 完備、PII 自動マスク付きリングログ + 監査付きリモートログ取得 | Native `CaliperClient` のリース・キュー・W3C `traceparent`・オフラインスプールを完全共有 | Native `CaliperClient` のリース・キュー・W3C `traceparent` を共有 |
 
-### 1 行モバイル SDK 導入（詳細：[`sdk-android.md`](docs/sdk-android.md) · [`sdk-ios.md`](docs/sdk-ios.md) · [`sdk-flutter.md`](docs/sdk-flutter.md) · [`sdk-react-native.md`](docs/sdk-react-native.md)）
+### SDK の初回送信
 
-```kotlin
-// Android (Application.onCreate) — Gradle ASM9/R8 プラグイン併用可
-CaliperAndroidAgent.install(this, config)
-// Activity.onCreate (after setContentView)
-window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
-```
-
-```swift
-// iOS (SwiftPM) — SwiftUI .caliperScene() & URLSession 透過プロキシ対応
-let client = CaliperIOSAgent.install(config: config)
-CaliperIOSAgent.markFirstContentFrame()
-```
-
-```dart
-// Flutter (Pure Flutter & Add-to-App) — UI vs Raster 計測 & Dart AOT DWARF 対応
-await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
-runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
-```
-
-```ts
-// React Native — 550× 過橋圧縮 & 5 ドメイン API 分母
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
-caliperRN.setRouteScene('home_feed');
-```
+[`./scripts/first-event.sh`](docs/first-event.md) · [Android](examples/first-event/android) · [Swift](examples/first-event/swift)
 
 ---
 
@@ -107,14 +84,14 @@ caliperRN.setRouteScene('home_feed');
 
 ---
 
-## クイックスタート（1 分以内）
+## クイックスタート
 
 ### Docker Compose（推奨）
 ```bash
 git clone https://github.com/caliper-apm/caliper.git
 cd caliper
 docker compose up --build
-# http://localhost:8080 を開くと v1.0.0 -> v1.1.0（劣化）-> v1.2.0（改善）の 14 日間実データが表示されます
+# http://127.0.0.1:8080/?lang=ja
 ```
 
 ### ローカル ゼロ Docker 起動（Go 1.23+ & Node 22+）

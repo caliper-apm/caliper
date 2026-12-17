@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { firstApp } from './onboarding.ts';
+import { FirstEvent } from './components/FirstEvent.tsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, IS_DEMO_MODE } from './api.ts';
 import { detectInitialLang, SUPPORTED_LANGS, t, type Lang } from './i18n.ts';
 import { OverviewPage } from './pages/OverviewPage.tsx';
@@ -26,11 +28,13 @@ function readInitialQuery() {
   const sp = new URLSearchParams(window.location.search);
   const rawTab = sp.get('tab') as Tab | null;
   const rawPlatform = sp.get('platform');
-  const rawEnv = sp.get('env');
+  const setup = IS_DEMO_MODE ? '' : firstApp(sp.get('setup'));
+  const rawEnv = IS_DEMO_MODE ? 'prod' : sp.get('env') ?? (setup ? 'dev' : 'prod');
   const rawAdapter = sp.get('adapter');
   const rawTheme = sp.get('theme');
   const rawRange = Number(sp.get('range') ?? '14');
   return {
+    setup,
     tab: rawTab && VALID_TABS.includes(rawTab) ? rawTab : ('overview' as Tab),
     platform: (rawPlatform === 'ios' ? 'ios' : 'android') as Platform,
     env: (rawEnv === 'staging' || rawEnv === 'dev' ? rawEnv : 'prod') as EnvName,
@@ -75,6 +79,7 @@ export function App() {
   const [deviceModel, setDeviceModel] = useState(init.deviceModel);
   const [osVersion, setOsVersion] = useState(init.osVersion);
   const [rangeDays, setRangeDays] = useState<0 | 7 | 14>(init.rangeDays);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [latestDay, setLatestDay] = useState<string | undefined>(undefined);
 
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
@@ -98,9 +103,10 @@ export function App() {
 
   useEffect(() => {
     const sp = new URLSearchParams();
+    if (init.setup) sp.set('setup', init.setup);
     sp.set('tab', tab);
     sp.set('platform', platform);
-    if (env !== 'prod') sp.set('env', env);
+    if (env !== 'prod' || init.setup) sp.set('env', env);
     if (appVersion) sp.set('version', appVersion);
     if (adapter) sp.set('adapter', adapter);
     if (scene) sp.set('scene', scene);
@@ -133,8 +139,8 @@ export function App() {
     let active = true;
     api.health().then(h => { if (active) setHealth(h); }).catch(() => {});
     Promise.all([
-      api.releases(platform, env),
-      api.dimensions(platform, env).catch(() => ({ devices: [], os_versions: [], scenes: DEFAULT_SCENES })),
+      api.releases(platform, env, init.setup || undefined),
+      api.dimensions(platform, env, init.setup || undefined).catch(() => ({ devices: [], os_versions: [], scenes: DEFAULT_SCENES })),
     ])
       .then(([res, dimRes]) => {
         if (!active) return;
@@ -146,9 +152,7 @@ export function App() {
           scenes: (dimRes.scenes?.length ?? 0) > 0 ? dimRes.scenes : DEFAULT_SCENES,
         });
         const maxMS = list.reduce((m, r) => Math.max(m, r.last_seen_ms || 0), 0);
-        if (maxMS > 0) {
-          setLatestDay(new Date(maxMS).toISOString().slice(0, 10));
-        }
+        setLatestDay(maxMS > 0 ? new Date(maxMS).toISOString().slice(0, 10) : undefined);
       })
       .catch(() => { if (active) setReleases([]); });
     return () => { active = false; };
@@ -158,7 +162,7 @@ export function App() {
 
   const filters: GlobalFilters = useMemo(() => {
     const { startDayUtc, endDayUtc } = computeDateWindow(rangeDays, latestDay);
-    return { platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, startDayUtc, endDayUtc };
+    return { appId: init.setup || undefined, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, startDayUtc, endDayUtc };
   }, [platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, latestDay]);
 
   const navGroups: Array<{ label: string; items: Array<{ id: Tab; label: string; icon: string }> }> = [
@@ -187,10 +191,12 @@ export function App() {
     },
   ];
 
-  const hasActiveSubFilters = Boolean(appVersion || adapter || scene || deviceModel || osVersion || rangeDays !== 14 || env !== 'prod');
+  const hasActiveSubFilters = Boolean(appVersion || adapter || scene || deviceModel || osVersion || rangeDays !== 14 || env !== (init.setup ? 'dev' : 'prod'));
+
+  const refreshAfterReceipt = useCallback(() => setRefreshTick(n => n + 1), []);
 
   function resetFilters() {
-    setEnv('prod');
+    setEnv(init.setup ? 'dev' : 'prod');
     setAppVersion('');
     setAdapter('');
     setScene('');
@@ -247,7 +253,7 @@ export function App() {
           </div>
           <span className="brand-divider" />
           <div className="app-pill">
-            <strong>{releases[0]?.app_id ?? 'dev.caliper.demo'}</strong>
+            <strong>{init.setup || releases[0]?.app_id || '—'}</strong>
             <span style={{ color: '#86909c' }}>{t(lang, 'appSub')}</span>
           </div>
           <div className="platform-pills" role="group" aria-label="Platform">
@@ -304,7 +310,7 @@ export function App() {
           </div>
           <a
             className="demo-banner-cta"
-            href="https://github.com/caliper-apm/caliper"
+            href={`https://github.com/caliper-apm/caliper/blob/main/docs/first-event${lang === 'zh' ? '.zh-CN' : ''}.md`}
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -343,7 +349,12 @@ export function App() {
         </aside>
 
         <div className="main-col">
-          <div className="filter-bar">
+          <button className="compact-filters" type="button" aria-expanded={filtersOpen}
+            aria-controls="global-filters" onClick={() => setFiltersOpen(open => !open)}>
+            <span>{t(lang, 'filters')} {hasActiveSubFilters && '•'}</span>
+            <span>{env} · {t(lang, rangeDays === 7 ? 'range7d' : rangeDays === 14 ? 'range14d' : 'rangeAll')} {filtersOpen ? '▴' : '▾'}</span>
+          </button>
+          <div className="filter-bar" id="global-filters">
             <div className="filter-group">
               <div className="segmented" role="group" aria-label={t(lang, 'filterRange')}>
                 <button className={rangeDays === 7 ? 'active' : ''} onClick={() => setRangeDays(7)}>{t(lang, 'range7d')}</button>
@@ -353,7 +364,7 @@ export function App() {
 
               <label className="filter-chip">
                 <span>{t(lang, 'filterEnv')}</span>
-                <select value={env} onChange={e => setEnv(e.target.value as EnvName)}>
+                <select disabled={IS_DEMO_MODE} value={env} onChange={e => setEnv(e.target.value as EnvName)}>
                   <option value="prod">prod</option>
                   <option value="staging">staging</option>
                   <option value="dev">dev</option>
@@ -418,8 +429,10 @@ export function App() {
           </div>
 
           <main className="content">
+            {init.setup && <FirstEvent key={'receipt-' + platform + env} app={init.setup} platform={platform} lang={lang}
+              dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt} />}
             {tab === 'overview' && (
-              <OverviewPage
+              <OverviewPage key={platform + env}
                 filters={filters}
                 releases={releases}
                 refreshTick={refreshTick}

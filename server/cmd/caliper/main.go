@@ -4,10 +4,12 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 
@@ -45,7 +47,11 @@ func main() {
 	alertInterval := flag.Duration("alert-interval", 0, "Optional background alert evaluation interval (e.g., 30s; 0 disables background loop)")
 	otlpTracesEndpoint := flag.String("otlp-traces-endpoint", os.Getenv("CALIPER_OTLP_TRACES_ENDPOINT"), "Optional OTLP/HTTP JSON trace push endpoint (e.g. http://tempo:4318/v1/traces)")
 	otlpTracesHeaders := flag.String("otlp-traces-headers", os.Getenv("CALIPER_OTLP_TRACES_HEADERS"), "Optional comma-separated headers for OTLP trace push (e.g. Authorization=Bearer xxx)")
+	firstApp := flag.String("first-app", "", "Opt in to 100% dev sampling for one app on an empty local in-memory server")
 	flag.Parse()
+	if *firstApp != "" && (!validFirstApp(*addr, *firstApp) || *dataDir != "" || *storageDriver != "embedded" || *metaDriver != "embedded" || *objectStoreDriver != "local") {
+		log.Fatal("--first-app requires a simple app ID, a loopback IP, --data-dir= and default embedded storage")
+	}
 
 	// 1. Initialize ObjectStore (S3/MinIO for stateless HA, or local disk/memory fallback).
 	var blobStore objectstore.ObjectStore
@@ -92,6 +98,11 @@ func main() {
 			}
 		}()
 		embeddedStore = es
+		if *firstApp != "" {
+			if err := configureFirstApp(es, *firstApp); err != nil {
+				log.Fatalf("set first-event policy: %v", err)
+			}
+		}
 	}
 
 	// 3. Initialize MetaStore (embedded WAL or PostgreSQL HA).
@@ -191,9 +202,13 @@ func main() {
 		MetaEngine:     activeMetaEngine,
 		TraceExporter:  traceExporter,
 	})
+	var root http.Handler = handler
+	if *firstApp != "" {
+		root = firstAppConsole(handler, *firstApp)
+	}
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           handler,
+		Handler:           root,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -242,4 +257,41 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("graceful shutdown error: %v", err)
 	}
+}
+
+// Keep a bare console link in the same dev scope as the local SDK example.
+func firstAppConsole(next http.Handler, app string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method == http.MethodGet && r.URL.Path == "/" && q.Get("setup") != app {
+			q.Set("setup", app)
+			q.Set("env", "dev")
+			http.Redirect(w, r, "/?"+q.Encode(), http.StatusFound)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func validFirstApp(addr, app string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && net.ParseIP(host).IsLoopback() && regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`).MatchString(app)
+}
+
+func configureFirstApp(store *storage.EmbeddedStore, app string) error {
+	ctx := context.Background()
+	for _, platform := range []string{"android", "ios"} {
+		policy, err := store.GetPolicy(ctx, app, platform, "dev")
+		if err != nil {
+			return err
+		}
+		policy.PolicyID = "first-event-dev"
+		policy.RatePPM = 1_000_000
+		policy.MaxEvents24h = 500
+		policy.LeaseTTLMS = 300_000
+		if err := store.UpsertPolicy(ctx, policy); err != nil {
+			return err
+		}
+	}
+	return nil
 }

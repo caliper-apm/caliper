@@ -171,7 +171,9 @@ func checkEvidence(m contract.MetricComparison, a, b storage.Cohort, min int64, 
 	if a.Distinct[signal] < min || b.Distinct[signal] < min {
 		return gateMetric(m, "insufficient_distinct_installs")
 	}
-	if signal != "all" && (a.Observations[signal] != m.BaselineN || b.Observations[signal] != m.CandidateN) {
+	// The coverage denominator above includes incomplete attempts. Only the
+	// latency metric uses the number of successful timings as its denominator.
+	if signal != "all" && m.MetricID != displayCoverage && (a.Observations[signal] != m.BaselineN || b.Observations[signal] != m.CandidateN) {
 		return gateMetric(m, "incomplete_install_evidence")
 	}
 	return m

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
-import { api } from '../api.ts';
+import { canaryCutoff } from '../onboarding.ts';
+import { IS_DEMO_MODE, api } from '../api.ts';
 import { EChart, Sparkline } from '../components/EChart.tsx';
 import { formatDelta, formatPValue, formatQuantile, formatValue, metricLabel, missingLabel, statTestLabel } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
@@ -42,6 +43,23 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   const uniqueVersions = useMemo(() => Array.from(new Set(releases.map(r => r.app_version))).sort(), [releases]);
   const [baseline, setBaseline] = useState('');
   const [candidate, setCandidate] = useState('');
+  const [early, setEarly] = useState(false);
+  const [compareError, setCompareError] = useState('');
+  const tour = filters.env === 'prod' && filters.rangeDays === 14 && filters.startDayUtc &&
+    releases.length > 0 && releases.every(r => r.app_id === 'dev.caliper.demo') &&
+    ['1.0.0', '1.1.0', '1.2.0'].every(v => uniqueVersions.includes(v)) &&
+    !filters.adapter && !filters.scene && !filters.appVersion && !filters.deviceModel && !filters.osVersion;
+  const firstDay = tour && early && baseline === '1.0.0' && candidate === '1.1.0';
+  const endDayUtc = firstDay ? canaryCutoff(filters.startDayUtc) : filters.endDayUtc;
+  // Static comparisons are precomputed at platform scope, never filtered by scene or adapter.
+  const scope = { ...filters, endDayUtc };
+  const chooseStage = (stage: 'early' | 'regression' | 'fixed') => {
+    setBaseline('1.0.0');
+    setCandidate(stage === 'fixed' ? '1.2.0' : '1.1.0');
+    setEarly(stage === 'early');
+  };
+  const stage = baseline !== '1.0.0' ? null : firstDay ? 'early' :
+    candidate === '1.1.0' ? 'regression' : candidate === '1.2.0' ? 'fixed' : null;
 
   useEffect(() => {
     if (uniqueVersions.length >= 2) {
@@ -71,15 +89,16 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   }, [JSON.stringify(filters), dimMode, refreshTick]);
 
   useEffect(() => {
+    setCompareError('');
     setGate(null);
     setScan(null);
     setCompare(null);
     if (!baseline || !candidate || baseline === candidate) return;
     let active = true;
     Promise.all([
-      api.compare(filters, baseline, candidate),
-      api.scanRegressions(filters, baseline, candidate),
-      api.releaseGate(filters, baseline, candidate),
+      api.compare(scope, baseline, candidate),
+      api.scanRegressions(scope, baseline, candidate),
+      api.releaseGate(scope, baseline, candidate),
     ])
       .then(([cmpData, scanData, gateData]) => {
         if (!active) return;
@@ -87,14 +106,15 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
         setScan(scanData);
         setGate(gateData);
       })
-      .catch(() => {
+      .catch(err => {
         if (!active) return;
+        setCompareError(String(err));
         setCompare(null);
         setScan(null);
         setGate(null);
       });
     return () => { active = false; };
-  }, [filters.platform, filters.env, filters.adapter, filters.scene, filters.startDayUtc, filters.endDayUtc, baseline, candidate, refreshTick]);
+  }, [filters.platform, filters.env, filters.adapter, filters.scene, filters.startDayUtc, endDayUtc, filters.rangeDays, baseline, candidate, refreshTick]);
 
   function copyGateMarkdown() {
     if (!gate?.markdown_summary) return;
@@ -127,6 +147,10 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
     return maxVal;
   }, [overview]);
 
+  const decoderIssue = overview?.top_issues?.find(issue =>
+    issue.fingerprint === 'fp-decoder-crash-' + filters.platform && issue.fatal &&
+    issue.releases?.length === 1 && issue.releases[0].startsWith('1.1.0('));
+  const cold = gate?.metrics?.find(metric => metric.metric_id === 'startup_cold_p90_ms');
   const crashEvents = (overview?.top_issues ?? []).reduce((a, b) => a + b.event_count, 0);
 
   // Release rollout markers (detect day when dominant_version changes!)
@@ -274,6 +298,57 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
     <>
       {error && <div className="banner red"><span>{error}</span></div>}
 
+      {tour && (
+        <section className="rollout-tour card">
+          <div className="tour-steps">
+            <h2 className="card-title">{t(lang, 'rolloutTitle')}</h2>
+            <div className="sub-tabs" role="group" aria-label={t(lang, 'rolloutTitle')}>
+              {(['early', 'regression', 'fixed'] as const).map((item, i) => (
+                <button key={item} type="button" aria-pressed={stage === item}
+                  className={stage === item ? 'active' : ''} onClick={() => chooseStage(item)}>
+                  {i+1} · {t(lang, item === 'early' ? 'rolloutEarly' : item === 'fixed' ? 'rolloutFixed' : 'rolloutRegression')}
+                </button>
+              ))}
+            </div>
+          </div>
+          {gate ? (
+            <div className="tour-answer" aria-live="polite">
+              <strong className={'decision ' + gate.verdict}>
+                {gate.verdict.toUpperCase()} · {t(lang, gate.verdict === 'gated' ? 'rolloutWait' : gate.verdict === 'pass' ? 'rolloutPass' : 'rolloutBlock')}
+              </strong>
+              <div className="tour-summary">
+                <strong>v{gate.baseline_version} → v{gate.candidate_version}</strong>
+                <span>{filters.startDayUtc} – {endDayUtc} UTC</span>
+              </div>
+              <div className="tour-summary">
+                <strong>{gate.baseline_cohort.installs} → {gate.candidate_cohort.installs}</strong>
+                <span>{t(lang, 'rolloutInstalls')}</span>
+              </div>
+              <div className="tour-summary">
+                <strong>{gate.evaluated_count} / {gate.required_metrics.length}</strong>
+                <span>{t(lang, 'rolloutFull')}</span>
+              </div>
+              {cold && cold.status !== 'gated' && (
+                <div className="tour-summary">
+                  <strong>{formatValue(cold.baseline_value, 'ms')} → {formatValue(cold.candidate_value, 'ms')}</strong>
+                  <span>{t(lang, 'kpiColdStart')}</span>
+                </div>
+              )}
+              <div className="filter-group">
+                <button type="button" className="btn" onClick={() => document.getElementById('release-evidence')?.scrollIntoView({ block: 'start' })}>
+                  {t(lang, 'rolloutDetails')} ↓
+                </button>
+                {stage === 'regression' && gate.verdict === 'block' && decoderIssue && onOpenIssue && (
+                  <button type="button" className="btn" onClick={() => onOpenIssue(decoderIssue.fingerprint)}>
+                    {t(lang, 'rolloutCrash')} →
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : <div>{compareError || (baseline === candidate ? t(lang, 'compareTitle') : '…')}</div>}
+        </section>
+      )}
+
       <div className="kpi-grid-5">
         <div className="kpi-card">
           <div className="kpi-head">
@@ -354,7 +429,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
             <h2 className="card-title">{t(lang, 'trendTitle')}</h2>
             <p className="card-sub">
               {lang === 'zh'
-                ? '虚线标注版本主流量切换日（可一眼看出 v1.1.0 发布劣化与 v1.2.0 修复回落）'
+                ? '虚线表示当天流量最多的版本发生变化。'
                 : 'Dashed markers denote dominant release rollout transitions across calendar days'}
             </p>
           </div>
@@ -428,29 +503,30 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
         </div>
       </div>
 
-      <div className="card">
+      <div className="card" id="release-evidence">
         <div className="card-header">
           <div>
             <h2 className="card-title">{t(lang, 'compareTitle')}</h2>
             <p className="card-sub">{t(lang, 'compareSub')}</p>
+            {IS_DEMO_MODE && <p className="card-sub">{t(lang, 'rolloutScope')}</p>}
           </div>
           <div className="filter-group">
             <label className="filter-chip">
               <span>{t(lang, 'baseline')}</span>
-              <select value={baseline} onChange={e => setBaseline(e.target.value)}>
+              <select value={baseline} onChange={e => { setEarly(false); setBaseline(e.target.value); }}>
                 {uniqueVersions.map(v => <option key={v} value={v}>v{v}</option>)}
               </select>
             </label>
             <label className="filter-chip">
               <span>{t(lang, 'candidate')}</span>
-              <select value={candidate} onChange={e => setCandidate(e.target.value)}>
+              <select value={candidate} onChange={e => { setEarly(false); setCandidate(e.target.value); }}>
                 {uniqueVersions.map(v => <option key={v} value={v}>v{v}</option>)}
               </select>
             </label>
           </div>
         </div>
 
-        {compare ? (
+        {compareError ? <div role="alert">{compareError}</div> : compare ? (
           <>
             {gate && (
               <div
@@ -477,11 +553,11 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                     </details>
                   )}
                   <div className="mono kpi-meta" style={{ marginTop: 3 }}>
-                    caliper-gate --platform {filters.platform} --baseline {gate.baseline_version} --candidate {gate.candidate_version} --env {filters.env}
-                    {filters.scene && <> --scene {filters.scene}</>}
-                    {filters.adapter && <> --adapter {filters.adapter}</>}
+                    caliper-gate{(filters.appId || tour) && <> --app-id {filters.appId || 'dev.caliper.demo'}</>} --platform {filters.platform} --baseline {gate.baseline_version} --candidate {gate.candidate_version} --env {filters.env}
+                    {!IS_DEMO_MODE && filters.scene && <> --scene {filters.scene}</>}
+                    {!IS_DEMO_MODE && filters.adapter && <> --adapter {filters.adapter}</>}
                     {filters.startDayUtc && <> --start-day-utc {filters.startDayUtc}</>}
-                    {filters.endDayUtc && <> --end-day-utc {filters.endDayUtc}</>}
+                    {endDayUtc && <> --end-day-utc {endDayUtc}</>}
                     {' · '}
                     {gate.candidate_symbol_bound
                       ? (lang === 'zh' ? '符号表已绑定' : 'symbols bound')

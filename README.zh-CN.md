@@ -2,92 +2,59 @@
 
 # Caliper APM
 
-**单二进制（~100 MiB 内存）开源自托管移动端 APM：全栈覆盖 Android / iOS / Flutter / React Native。**
+**Android 和 iOS 新版本开始灰度，下一步该继续放量吗？**
 
-*纯 Go 内置 6 格式符号化 · 统计学零谎言（Zero-Lie）CI 发版门禁 · 双端真机实测超低开销 · 24 工具强审计 MCP（服务端零 LLM Key）。*
+Caliper 是可自托管的移动端性能监控平台。比较新旧版本的启动耗时、卡顿和崩溃，查看对应的源码行，再用同一组指标复核修复效果。支持 Flutter 和 React Native。
 
-[![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-Console%202.4%20%E6%BC%94%E7%A4%BA%E5%90%8E%E5%8F%B0-00b42a)](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)
+**[打开灰度发布 Demo](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo)
+
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
-[![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
-[![MCP: 24 工具](https://img.shields.io/badge/MCP-24%20%E4%B8%AA%E5%BC%BA%E5%AE%A1%E8%AE%A1%E5%B7%A5%E5%85%B7-722ed1)](#ai-原生排障24-个强审计-mcp-工具)
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 在线体验 Web 后台（3 万条真实回放数据）](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · [1 分钟跑通](#1-分钟本地极速体验) · [真机实测](benchmarks/REPORT.md) · [SDK 矩阵](#移动端核心能力全景) · [24 工具 MCP](#ai-原生排障24-个强审计-mcp-工具) · [系统架构](docs/architecture.md) · [对比 Measure.sh](docs/competitive/measure-sh.md) · [更新日志](CHANGELOG.md)
-
-<br />
-
-<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 点击直接进入在线演示 Web 后台" width="100%" /></a>
-
-*点击上方预览图（或 **[直接打开在线交互演示后台](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)**），无需部署即可在浏览器里实操 30,000+ 条真实回放数据——覆盖 DDSketch（±2%）P50/P90/P95/P99、独立冷/温/热启动、强审计会话时间线、页面加载 TTID/TTFD、Span 聚合耗时与 W3C 瀑布图、零 PII 打码崩溃线框图、Native / Flutter / RN 切面、在线 CPU 火焰图、暗黑/亮色主题与 6 国语言。*
-
 </div>
 
----
+## 一次灰度发布的三个阶段
 
-## 核心差异速览
+[在线 Demo](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark) 默认打开第 2 步。点击 **定位崩溃**，查看 Android 的 `FeedImageDecoder.kt:92` 或 iOS 的 `ImageDecoder.swift:84`，再打开面包屑和会话时间线。返回应用大盘，切换到 **修复复核**。
 
-| 维度 | 传统自托管 / 商业 APM | **Caliper APM（Apache-2.0）** |
-|---|---|---|
-| **自托管资源门槛** | 动辄 15–20+ 容器、16–32 GB 内存、外置符号化 sidecar 与消息队列 | **1 个零 CGO Go 二进制（`~50–100 MiB` 内存，`< 60 s` 启动）**内置 6 格式符号化；支持平滑扩容至 ClickHouse + PG 16 + S3/MinIO + Helm |
-| **统计学与发版门禁** | 日均 P90 直接求平均、零帧窗口算 0% 卡顿、人工盯大盘 | **Zero-Lie 纯 Go `DDSketch (±2%)`**、`DDSketchKSTest`、窗口聚类 Z 检验、**BH-FDR**、样本门禁与 CI **`caliper-gate`** PR Action |
-| **端侧真机实测开销\*** | 重度跨端封装、易崩私有 API Hook，或有端无后端的诊断库 | Android `vivo V2343A`：**`+6.0 ms`** P50、**`+28 KiB`** APK · iOS `iPhone 13 Pro Max`：**`+3.98 ms`** P50、**`+0.34 MiB`** 内存 · **`0`** 自崩溃 |
-| **AI 原生排障（MCP）** | 服务端需托管第三方 LLM Key，存在数据出境与越权风险 | **24 个只读 MCP 工具**（`POST /v1/mcp` + `caliper-mcp` stdio），多租户 RBAC + Fail-Closed 审计且**服务端零 LLM Key**，即插即用 Cursor / Claude Code / Codex / Antigravity |
+| 阶段 | 对比 | 判定与依据 |
+| --- | --- | --- |
+| 首日灰度 | `1.0.0 → 1.1.0` | **GATED**　独立安装数不足 100，继续收集数据。 |
+| 发现回归 | `1.0.0 → 1.1.0` | **BLOCK**　冷启动 P90 变慢，并出现新的图片解码崩溃。 |
+| 修复复核 | `1.0.0 → 1.2.0` | **PASS**　14 项必需指标均可比，默认规则未发现阻断项。 |
 
-> \* 真机基准数据基于 `v1.8.1` Release 包实测（[`benchmarks/REPORT.md`](benchmarks/REPORT.md)）；`caliper_flutter` 及 `v1.12` 新采集器的物理真机复测（`M4b-Bench`）持续透明追踪于 [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md)。
+演示应用通过 `/v1/ingest` 上报 14 天的模拟流量。GitHub Pages 展示服务端计算出的静态快照，不能接收你的上报。[门禁规则与退出码](docs/release-safety.md) · [真机开销与测试版本](benchmarks/REPORT.md)
 
----
+<a id="local-demo"></a>
+<a id="1-分钟本地极速体验"></a>
 
-## 1 分钟本地极速体验
+## 本地运行
 
-一键拉起完整服务端 + Console 2.4，自动回放 14 天模拟灰度数据（`v1.0.0 → v1.1.0 回归劣化 → v1.2.0 修复验证`）：
-
-```bash
-# 方式一：Docker Compose（推荐）
-git clone https://github.com/caliper-apm/caliper.git && cd caliper
-docker compose up --build
-
-# 方式二：零 Docker 本地启动（需 Go 1.23+ & Node 22+）
-./scripts/dev-quickstart.sh
-
-# 可选：同步注入 Flutter UI/Raster 流畅度与 Dart AOT 演练数据
-# seed-replay --target http://127.0.0.1:8080 --include-flutter
-# 打开 http://localhost:8080 即可体验完整大盘
-```
-
-**~3.8 秒** 跑通全链路 12 项 Chaos Lab 实测断言：
+准备 Go 1.23+、Node.js 22.13+ 和 npm。先克隆仓库，再选择下方一个入口。
 
 ```bash
-./demo-app/chaos-lab/run-chaos-e2e.sh
+git clone https://github.com/caliper-apm/caliper.git
+cd caliper
 ```
 
-> 自动校验：4 引擎符号还原（R8 + Hermes SourceMap v3 + iOS dSYM + Flutter Dart AOT DWARF `PC-1`）、Flutter UI vs Raster 卡顿拆分、502 故障注入与真实飞书/Slack Webhook、强审计会话时间线 + 崩溃面包屑、独立冷/温/热启动分析、Zero-Lie `screen_load` TTID/TTFD 门禁、按 Span 聚合耗时 + W3C Span 瀑布 + OTLP Trace `events` 导出、默认关闭按需打码 PNG/JSON 与 CSP `sandbox` 审计预览，以及 24 工具 RBAC MCP Server 越权拦截。
+**验证自己的 SDK**　运行 `./scripts/first-event.sh`，打开 [本地接入页](http://127.0.0.1:8088/?lang=zh)。按[接入指南](docs/first-event.zh-CN.md)启动 Android 或 Swift 示例，看到“已收到事件”即代表数据已入库。此服务仅在本机运行，初始数据为空，仅对指定应用的 `dev` 环境全量采样。
 
----
+**复现灰度发布**　运行 `./scripts/dev-quickstart.sh`，打开[本地演示大盘](http://127.0.0.1:8080/?lang=zh)。也可以用 `docker compose up --build` 启动演示。用脚本启动时，可另开终端复核判定。
 
-## 为什么客户端团队需要 Caliper APM？
+```bash
+server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
+  --platform android --env prod --baseline 1.0.0 --candidate 1.1.0
+```
 
-中大型移动 App 普遍采用 **Native 承载核心高体验链路（首页 Feed、冷启动、底层网络、音视频）+ Flutter / React Native 承载高频迭代或跨端页面** 的混合架构。传统方案往往卡在三个痛点上：
+回归版按预期返回 `BLOCK`（退出码 2）。把 `--candidate` 改为 `1.2.0` 即可验证 `PASS`（退出码 0）。
 
-- **纯端侧诊断库（Matrix / KOOM / xCrash）缺后端闭环**：只能本地产数据，缺少自动符号化、跨版本统计学对比、告警与 CI 发版阻断门禁；
-- **重型通用可观测平台“不懂移动端”**：自托管动辄 16–32 GB 内存与 15–20+ 容器起步，且缺少 Android `FrameMetrics` / Flutter UI-vs-Raster 隔离、iOS 9 分支 FOOM 状态机、三阶段冷启动守恒拆分与跨端通道压缩；
-- **闭源商业 APM 昂贵且统计黑盒**：把每日 P90 直接求平均、把零帧窗口算作 0% 卡顿，难以支撑可信的灰度放量决策。
+## 控制台截图
 
-**Caliper APM** 在一个纯 Apache-2.0 轻量底座内打通四大生产闭环：
-
-1. **Zero-Lie 统计学回归引擎（单机与 ClickHouse 精度一致）**：纯 Go **`DDSketch（α = 2%）`** 输出严格可合并的 `P50 / P90 / P95 / P99` 与 `DDSketchKSTest` 桶内劣化检测；缺失日绝不补零、零帧窗口与算法口径严格隔离、卡顿率采用窗口聚类 Z 检验（`cluster_proportion_z`）+ **Benjamini-Hochberg FDR** 多重检验校正 + 样本量门禁（`n >= 10` 展示 / `n >= 100` 对比）。
-2. **零常态损耗的现场排障上下文**：RBAC 强审计 **会话时间线**（UUIDv4 `session_id` + 200 条/32 KiB 脱敏面包屑）、严格隔离的 **冷 / 温 / 热启动分布**、Zero-Lie **`screen_load` TTID + 永不臆测补齐的 TTFD**（`ttfd_coverage_pct`）、**按 Span 名称聚合耗时（`GET /v1/analytics/spans`）+ W3C 瀑布图**，以及**双重默认关闭、构造即零 PII** 的崩溃后打码线框图与 `caliper.layout_snapshot.v1` 布局树（永不读取文本或原始像素）。
-3. **纯 Go 进程内 6 格式自动符号化 & CI 质量门禁**：单二进制内置 **R8/ProGuard**、**JS/Hermes SourceMap v3**、**Mach-O `.dSYM` / Android NDK ELF `.so` DWARF（内联栈展开）**、**Flutter Dart AOT `--split-debug-info` DWARF**（多 ABI Build-ID + `PC-1`，服务端零 Dart SDK 依赖）、**Swift 5+**（18/18 实编符号与 Apple `xcrun swift-demangle` 一致）& **Itanium C++**、**Breakpad `.sym`**；直接驱动 **`caliper-gate`** 与 GitHub PR Action（`0` PASS / `2` BLOCK / `3` GATED，含同格式 `apk`/`aab`/`ipa` 包体积门禁）。
-4. **全双工 OTLP 互通与可执行告警**：接收 OTLP/HTTP Traces & Logs，导出 OTLP Metrics & Traces（含通用 Span 的 Checkpoint `events`），支持后台异步 **OTLP Trace Push**（直连 Jaeger / Grafana Tempo / OTel Collector），并内置样本门禁驱动的 **飞书交互卡片 / Slack / Discord / 通用 Webhook**。
-
-> **[灰度发布门禁](docs/release-safety.md)** · 默认核验 **14 项核心指标**。即使整体崩溃率没有显著上升，只要两版稳定性数据可比，同一新增致命崩溃指纹影响 **3 个及以上独立安装**，`caliper-gate` 就会阻断放量。
-
----
-
-## Console 2.4 控制台实拍（100% 真实入库数据）
+<a href="https://caliper-apm.github.io/caliper/?lang=zh&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 点击直接进入在线演示 Web 后台" width="100%" /></a>
 
 | **页面加载性能 Zero-Lie TTID / TTFD** | **通用 W3C Span 瀑布与实时 OTLP 导出** |
 | :---: | :---: |
@@ -174,36 +141,14 @@ Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服�
 | **网络 & 全链路追踪** | `OkHttp` 5 阶段瀑布 + 白名单 W3C `traceparent` + **Gradle ASM9 无侵入织入** | `CaliperAutoURLSessionDelegate` 透传代理（兼容 SSL Pinning）+ `URLSessionTaskMetrics` + W3C `traceparent` | `dart:io` `CaliperHttpOverrides`（`Dio`/`http`/`Image.network`）5 域分母 + W3C `traceparent`（**~500× 压缩**） | `wrapFetchForDenominator` 5 域分母（`42 ns`，**550× 过桥压缩**） |
 | **CPU 采样、探针与构建插件** | `CaliperCpuProfiler`、`/proc` PSS/CPU、温控、磁盘审计、WebView 白屏/FCP、`@CaliperTrace`、Gradle 插件（实测 AGP 8.7 + R8 8.7） | `CaliperIOSCPUProfiler`、`phys_footprint`、温控、磁盘审计、`WKWebView` 探针、SwiftUI `.caliperScene()`、Fastlane `.dSYM` & IPA 体积 | `CaliperNavigatorObserver` 路由场景、`startJourney()`、`--split-debug-info` 批量上传（纯 Go **Dart AOT DWARF**） | `recordCustomJourney`、`caliper-symbols` 上传 Hermes `.map` |
 
-### 3 分钟极简接入
+### SDK 安装与示例
+
+先用[空白环境接收第一条事件](docs/first-event.zh-CN.md)。仓库包含可运行的 [Android 调试应用](examples/first-event/android)和 [macOS Swift 上报示例](examples/first-event/swift)。
 
 - **Android**　从 [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) 引入 `io.github.caliper-apm:caliper-android:1.12.1`，最低 API 26。使用 Gradle 插件时，在 `pluginManagement.repositories` 中加入 `mavenCentral()`。[接入指南](docs/sdk-android.md)
 - **iOS**　在 [SwiftPM](docs/sdk-ios.md) 中添加 `https://github.com/caliper-apm/caliper.git`，选择版本 `1.12.1` 和产品 `CaliperSDK`。
-- **Flutter**　运行 `flutter pub add caliper_flutter:^1.12.1`。参阅 [pub.dev 上的原生依赖说明](https://pub.dev/packages/caliper_flutter/versions/1.12.1)。
-
-```kotlin
-// Android (Application.onCreate) — 完整指南：docs/sdk-android.md
-CaliperAndroidAgent.install(this, config)
-// Activity.onCreate (after setContentView)
-window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
-```
-
-```swift
-// iOS (SwiftPM) — 完整指南：docs/sdk-ios.md
-let client = CaliperIOSAgent.install(config: config)
-CaliperIOSAgent.markFirstContentFrame()
-```
-
-```dart
-// Flutter（纯 Flutter 或 Add-to-App）— 完整指南：docs/sdk-flutter.md
-await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', apiKey: apiKey, appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
-runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
-```
-
-```ts
-// React Native（可选 TS 适配层）— 完整指南：docs/sdk-react-native.md
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
-caliperRN.setRouteScene('streaming_reader');
-```
+- **Flutter**　运行 `flutter pub add caliper_flutter:1.12.1`。参阅 [pub.dev 上的原生依赖说明](https://pub.dev/packages/caliper_flutter/versions/1.12.1)。
+- **React Native**　安装 [v1.12.1 发行包并注册原生桥接模块](docs/sdk-react-native.md)。
 
 <details>
 <summary><strong>展开查看：Gradle ASM9/R8 插件、排障上下文 API（面包屑 / TTID-TTFD / Span）、CI 符号上传与发布门禁命令</strong></summary>
@@ -277,17 +222,6 @@ caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform
 4. **构造即零 PII**：仅传非 PII 十六进制哈希、环形日志与面包屑自动脱敏、崩溃线框图双开关默认关闭且永不读取文本或原始像素、单点/产物查询强制写入不可篡改审计日志。
 
 > *能力边界诚实说明*：服务端火焰图、堆 Dominator 跨版本 Diff、Android `CaliperCpuProfiler` 与 iOS `CaliperIOSCPUProfiler` 均已实装并纳入 CI；Dart VM / Hermes 自动 CPU 采样器与端侧可选 HPROF 自动裁剪采集规划在 v2.0，现阶段可通过 `CaliperExternalProbeBridge` 接入现有堆诊断探针。
-
----
-
-## 生态差异化定位（零夸大诚实对标）
-
-| 开源 / 商业方案 | 协议 | 核心长板 | 与 Caliper APM 的定位差异 |
-|---|---|---|---|
-| **腾讯 Matrix / 字节开源工具（`btrace`/`ShadowHook`/`ByteHook`/`Tailor`）/ 快手 KOOM / xCrash** | BSD-3 / Apache-2.0 / MIT | 业界顶尖的端侧底层 Hook、HPROF 裁剪、Perfetto 深度 Trace 与内存泄漏分析。 | 属于纯端侧诊断库，缺少采集后端、符号化流水线、跨版本对比大盘与发版门禁。Caliper 坚守零高危 Hook 红线，同时提供 `CaliperExternalProbeBridge` 承接其数据形成端云闭环。 |
-| **Sentry Self-Hosted** *（及轻量化平替 GlitchTip / Bugsink）* | FSL-1.1-Apache-2.0 *（2 年后转 Apache-2.0）* | 30+ 语言成熟生态、移动端 Session Replay 与海量插件。 | Sentry 自托管需 16–32 GB 内存与 20+ 容器；GlitchTip/Bugsink 偏错误追踪。Caliper 为纯 OSI **Apache-2.0**，单二进制零 CGO 起步，聚焦移动端 Zero-Lie 统计学发版门禁。 |
-| **Measure.sh** | Apache-2.0 | 新一代移动端开源可观测平台（Android/iOS/Flutter/RN 含 Expo/KMP），围绕连续视觉排障与产品分析构建：点击/页面布局快照、真实像素打码截图、摇一摇 Bug 反馈、转化漏斗与用户路径、Android 16+ `ProfilingManager` Perfetto、ART 锁持有者 ANR 聚类、iOS Hang `recovered`/`killed`、25+ 项 Adaptive Capture，以及 63 工具 MCP + Slack LLM Agent。 | Caliper 差异化在于 **Zero-Lie 统计学严谨度**（单机与 ClickHouse 全链路 `DDSketch ±2%`、窗口聚类 Z 检验、BH-FDR、样本门禁）、**流畅度语义**（Android `FrameMetrics` / iOS `CADisplayLink` / Flutter **UI vs Raster** 与零帧隔离）、非插补 **`screen_load` TTFD**、原生 CI **`caliper-gate`**、全双工 **OTLP**、**单二进制零 CGO 自托管**（`~50–100 MiB` 对比 19 容器 / 16 GB 内存最低要求）、Flutter CocoaPods+SPM 双兼容，以及**零服务端 LLM Key 的 24 个强审计 MCP 工具**。完整源码核验对比（2026-12-10）：[`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md)。 |
-| **OpenTelemetry Mobile / Embrace 开源 SDK + Grafana / SigNoz** | Apache-2.0 | 开放中立的 OTLP 生态，易于与后端微服务统一。 | 需自建移动端流畅度/FOOM 口径、原生 dSYM/R8/SourceMap/Flutter DWARF 符号化与灰度统计门禁。Caliper 通过 OTLP 接收 + 异步 Trace 推送与其无缝互通，同时开箱补齐移动端专属闭环。 |
 
 ---
 

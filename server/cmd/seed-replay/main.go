@@ -21,6 +21,7 @@ import (
 	"github.com/caliper-apm/caliper/server/internal/analytics"
 	"github.com/caliper-apm/caliper/server/internal/contract"
 	"github.com/caliper-apm/caliper/server/internal/protocol"
+	"github.com/caliper-apm/caliper/server/internal/storage"
 )
 
 type releaseProfile struct {
@@ -100,10 +101,12 @@ var canaryMix14d = [14][3]float64{
 	{0.02, 0.05, 0.93}, // D13: v1.2.0 93% steady state
 }
 
-// Gentle natural daily drift (weekday/weekend traffic & network micro-variation, +-3.5%).
-func dailyNaturalFactor(dayUTC time.Time, dayIdx int) float64 {
+// Use the same simulated Friday-to-Thursday traffic cycle for every run.
+// Calendar dates slide with the clock, but replaying on another weekday must
+// not change which releases or installations encountered a fault.
+func dailyNaturalFactor(dayIdx int) float64 {
 	wave := 1.0 + 0.022*math.Sin(float64(dayIdx)*1.15)
-	if dayUTC.Weekday() == time.Saturday || dayUTC.Weekday() == time.Sunday {
+	if dayIdx%7 == 1 || dayIdx%7 == 2 {
 		wave *= 1.028 // slight weekend peak traffic / mobile network overhead
 	}
 	return wave
@@ -148,6 +151,7 @@ func main() {
 	flag.Parse()
 
 	rng := rand.New(rand.NewSource(20261124))
+	pageRNG := rand.New(rand.NewSource(20261217))
 	client := &http.Client{Timeout: 30 * time.Second}
 
 	// Dynamically anchor the 14-day window to end on today UTC (zero artificial date gap).
@@ -195,7 +199,7 @@ func main() {
 	// timelines naturally contain interleaved Android and iOS traffic just like production.
 	for dayIdx := 0; dayIdx < len(canaryMix14d); dayIdx++ {
 		dayDate := epochStart.AddDate(0, 0, dayIdx)
-		dayFactor := dailyNaturalFactor(dayDate, dayIdx)
+		dayFactor := dailyNaturalFactor(dayIdx)
 		mix := canaryMix14d[dayIdx]
 
 		for _, platform := range []string{"android", "ios"} {
@@ -249,6 +253,10 @@ func main() {
 							if len(batchEvents) == 0 {
 								return
 							}
+							// An envelope represents one simulated installation. Include its own
+							// screen timing, rather than counting many views on a single device.
+							first := batchEvents[0]
+							batchEvents = append(batchEvents, firstPage(pageRNG, prof, first))
 							installHash := fmt.Sprintf("%016x", rng.Uint64())
 							userHash := ""
 							if batchesSent%4 == 0 {
@@ -293,11 +301,14 @@ func main() {
 							minuteOfDay := rng.Intn(24 * 60)
 							ts := dayDate.Add(time.Duration(minuteOfDay)*time.Minute + time.Duration(rng.Intn(60))*time.Second).UnixMilli()
 							if ts > nowUTC.UnixMilli() {
-								ts = nowUTC.UnixMilli() - int64(rng.Intn(600_000))
+								// Compress today's future timestamps without changing the event mix.
+								elapsed := nowUTC.Sub(todayUTC).Milliseconds()
+								ts = todayUTC.UnixMilli() + (ts-todayUTC.UnixMilli())*elapsed/86_400_000
 							}
 							ev := buildSyntheticEvent(rng, seq, platform, adapterSpec.name, prof, tier, dayFactor, ts)
 							batchEvents = append(batchEvents, ev)
-							if len(batchEvents) >= protocol.MaxBatchEvents {
+							// Three cycles of the six telemetry kinds per installation.
+							if len(batchEvents) >= 18 {
 								flush()
 							}
 						}
@@ -705,6 +716,8 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 					{Module: "AtlasDemo", Symbol: "a.b.c.a", File: "SourceFile", Line: 92, InApp: true},
 					{Module: "AtlasDemo", Symbol: "com.caliper.demo.feed.FeedAdapter.onBindViewHolder", File: "FeedAdapter.kt", Line: 148, InApp: true},
 				}
+				fingerprint := "fp-decoder-crash-" + platform
+				exception := "OutOfMemoryError"
 				title := "OutOfMemoryError in FeedImageDecoder.decodeSync"
 				if platform == "ios" {
 					frames = []protocol.StackFrame{
@@ -712,12 +725,20 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 						{Module: "AtlasDemo", Symbol: "0x10008010", Address: "0x10008010", InApp: true},
 					}
 					title = "EXC_BAD_ACCESS in ImageDecoder.decodeFrame"
+					exception = "EXC_BAD_ACCESS"
+				}
+				// A pre-existing cache failure spans releases. Only the regressed
+				// build has the new decoder failure and its matching R8/dSYM files.
+				if p.version != "1.1.0" || (seq/18)%4 == 1 {
+					fingerprint = "fp-cache-crash-" + platform
+					title = exception + " in ImageCache.evict"
+					frames = []protocol.StackFrame{{Module: "AtlasDemo", Symbol: "ImageCache.evict", InApp: true}}
 				}
 				payload, _ := json.Marshal(protocol.StabilityPayload{
-					Fingerprint:   "fp-decoder-crash-" + platform,
+					Fingerprint:   fingerprint,
 					Title:         title,
 					Fatal:         true,
-					ExceptionType: "OutOfMemoryError",
+					ExceptionType: exception,
 					ThreadName:    "main",
 					Frames:        frames,
 					Breadcrumbs: []protocol.Breadcrumb{
@@ -813,6 +834,14 @@ func buildSyntheticEvent(rng *rand.Rand, seq int, platform string, adapter strin
 	}
 }
 
+func firstPage(rng *rand.Rand, p releaseProfile, first protocol.Event) protocol.Event {
+	ttid := logNormal(rng, p.startupMedMS*0.45, 0.22, 80, 1500)
+	ttfd := ttid + logNormal(rng, p.apiMedMS*1.8, 0.25, 60, 3000)
+	screen := protocol.ScreenLoadPayload{ScreenName: "home_feed", TTIDMS: &ttid, TTFDMS: &ttfd, Result: "success"}
+	payload, _ := json.Marshal(screen)
+	return protocol.Event{EventID: "page-" + first.EventID, Kind: protocol.KindScreenLoad, OccurredAtMS: first.OccurredAtMS, ContractVersion: 1, Scene: screen.ScreenName, Payload: payload}
+}
+
 func postGzip(client *http.Client, url, apiKey string, body protocol.BatchEnvelope) error {
 	// Replay emits all synthetic events, including diagnostic records.
 	for i := range body.Events {
@@ -848,6 +877,13 @@ func postGzip(client *http.Client, url, apiKey string, body protocol.BatchEnvelo
 	if resp.StatusCode != http.StatusAccepted {
 		msg, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(msg))
+	}
+	var result storage.IngestResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return fmt.Errorf("invalid ingestion receipt: %w", err)
+	}
+	if result.Rejected != 0 || result.Accepted+result.Duplicates != len(body.Events) {
+		return fmt.Errorf("expected %d events, receipt %+v", len(body.Events), result)
 	}
 	return nil
 }

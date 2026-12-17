@@ -6,7 +6,20 @@
 
 部署流程只接受新版 CLI 的退出码 `0` 及对应版本的 `pass`。退出码 `2` 表示发现回归或触发明确的阻断规则，`3` 表示缺少可比证据，`1` 表示使用、连接或响应错误。保留的 `--allow-gated` 会把退出码 3 改成 0，仅供展示报告，部署任务不能启用。健康分只供参考，证据不足时返回 `score_valid=false` 和 `health_score=null`。
 
-从仓库根目录运行下列命令。按实际应用替换版本、日期和路由。启用认证时通过环境变量 `CALIPER_API_KEY` 配置有相应应用读取权限的凭据。
+### 先复现演示的默认判定
+
+从当前主分支的仓库根目录运行 `./scripts/dev-quickstart.sh`。在新终端分别传入两个候选版本。`1.1.0` 应返回 2，`1.2.0` 应返回 0。首日灰度限定到回放第 5 个 UTC 日结束，可在控制台切换到该阶段查看退出码 3。
+
+```bash
+server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
+  --platform android --env prod --baseline 1.0.0 --candidate 1.1.0
+server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
+  --platform android --env prod --baseline 1.0.0 --candidate 1.2.0
+```
+
+### 生产环境的附加要求
+
+下例额外要求符号、机型分布和 `checkout` 业务场景的证据，演示数据不保证满足这些条件。从仓库根目录运行下列命令。按实际应用替换版本、日期和路由。启用认证时通过环境变量 `CALIPER_API_KEY` 配置有相应应用读取权限的凭据。
 
 ```bash
 (cd server && go build -o bin/caliper-gate ./cmd/caliper-gate)

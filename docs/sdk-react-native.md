@@ -14,6 +14,14 @@ Caliper APM treats React Native as a **first-class adapter layer** attached dire
 
 ## 2. TypeScript Setup
 
+First confirm [a native event](first-event.md) from the host with the same application ID and `dev` environment. Then install the [v1.12.1 release archive](https://github.com/caliper-apm/caliper/releases/tag/v1.12.1) in the React Native project.
+
+```bash
+npm install https://github.com/caliper-apm/caliper/releases/download/v1.12.1/caliper-apm-react-native-1.12.1.tgz
+```
+
+Register [the native bridge](#4-native-bridge-registration) and rebuild the host before calling the adapter. On Android expose the Kotlin delegate as a NativeModule or TurboModule. On iOS add the Swift bridge and its [Objective-C export](../packages/sdk-react-native/ios/CaliperReactNativeBridge.m) to the app target. The package depends on that host registration. The explicit error below is a debug check. In a shipping app skip adapter setup when the bridge is unavailable.
+
 ```ts
 import {
   CaliperReactNativeAdapter,

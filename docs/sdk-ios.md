@@ -25,39 +25,39 @@ For a local checkout, use `.package(path: "../caliper-apm/packages/sdk-ios")` wi
 
 ---
 
-## 2. One-Line Quickstart (`CaliperIOSAgent`)
+## 2. Verify a debug build
+
+For an SDK receipt without building an iOS app, run the [Swift command-line sample](first-event.md). To use an **iOS simulator** instead, run `./scripts/first-event.sh com.example.shop` with your debug bundle ID. Call `installCaliperForDebug()` once from your debug app's launch callback. Set the product version and build in the app target.
 
 ```swift
 import CaliperSDK
 import UIKit
 
-final class AppBootstrap {
-    let client: CaliperClient
-
-    init() {
-        let config = CaliperConfig(
-            endpointURL: URL(string: "https://apm.example.com")!,
-            apiKey: ProcessInfo.processInfo.environment["CALIPER_INGEST_KEY"],
-            resource: ResourceIdentity(
-                appID: Bundle.main.bundleIdentifier ?? "com.example.app",
-                appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
-                buildNumber: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1",
-                adapter: "native",
-                sdkName: "caliper-ios",
-                sdkVersion: "1.8.0",
-                installHash: InstallationHash.stableHex16(), // Non-PII 16-64 hex
-                osVersion: "iOS \(UIDevice.current.systemVersion)",
-                deviceModel: DeviceHardware.modelName()
-            ),
-            // Opt-in W3C `traceparent` propagation allowlist for backend Jaeger/Tempo/SkyWalking correlation:
-            tracePropagationTargets: [".example.com"]
-        )
-        // Automatically wires C/Mach + Signal crash capture, 9-branch FOOM detector,
-        // Watchdog, MetricKit, UIViewController scene tracking, thermal observer, and daily disk audit!
-        self.client = CaliperIOSAgent.install(config: config)
-    }
+#if DEBUG
+@MainActor
+func installCaliperForDebug() {
+    guard let appID = Bundle.main.bundleIdentifier else { return }
+    let defaults = UserDefaults.standard
+    let key = "caliper.debug.install"
+    let installation = defaults.string(forKey: key)
+        ?? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    defaults.set(installation, forKey: key)
+    let identity = ResourceIdentity(
+        appID: appID, env: "dev",
+        appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
+        buildNumber: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1",
+        sdkVersion: "1.12.1", installHash: installation,
+        osVersion: "iOS \(UIDevice.current.systemVersion)",
+        deviceModel: UIDevice.current.model
+    )
+    _ = CaliperIOSAgent.install(config: CaliperConfig(
+        endpointURL: URL(string: "http://127.0.0.1:8088")!, resource: identity
+    ))
 }
+#endif
 ```
+
+Call `CaliperIOSAgent.markFirstContentFrame()` once when meaningful content first appears, for example in the first view controller's `viewDidAppear`. Open the iOS URL printed by the script. Keep `sdkVersion` aligned with the version resolved by SwiftPM. For device testing and deployment use your reachable HTTPS endpoint, appropriate environment, credentials and sampling policy. The sample's `UIDevice.current.model` is a broad family label.
 
 - **SwiftUI screens**: attach `.caliperScene("home_feed")` on root views.
 - **WKWebView / H5**: call `CaliperWKWebViewBridge.attach(to: webView.configuration.userContentController, client: client)` for NavigationTiming, FCP, JS errors, and blank-screen detection.

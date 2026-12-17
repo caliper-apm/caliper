@@ -2,7 +2,7 @@
 
 # Caliper APM
 
-**Native 우선 · Flutter & React Native 일급 호환 · 통계 무결성(Zero-Lie) 오픈소스 모바일 APM 플랫폼**
+**Android와 iOS의 시작 시간, 끊김, 크래시를 비교해 단계적 출시를 계속할지 판단할 수 있는 자체 호스팅 모바일 APM입니다.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,19 +14,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 라이브 데모 콘솔 체험하기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · [아키텍처](docs/architecture.md) · [셀프 호스팅](docs/self-hosting.md) · [Android SDK](docs/sdk-android.md) · [iOS SDK](docs/sdk-ios.md) · [Flutter 어댑터](docs/sdk-flutter.md) · [RN 어댑터](docs/sdk-react-native.md) · [실측 벤치마크](benchmarks/REPORT.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [변경 이력](CHANGELOG.md)
+**[출시 데모](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · **[첫 SDK 이벤트 전송](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
 
 <br />
 
 <a href="https://caliper-apm.github.io/caliper/?lang=ko&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 클릭하여 라이브 데모 열기" width="100%" /></a>
 
-*제로 CGO 단일 Go 바이너리(유휴 ~15 MiB / 3만 이벤트 ~69 MiB)로 구동되는 실데이터 Console 2.4. DDSketch(±2%) P50/P90/P95/P99 추이, 릴리즈 롤아웃 마커, Native / Flutter / React Native 슬라이싱(UI vs Raster Jank 분해 포함), 다크/라이트 테마 및 6개국어 UI 지원.*
+시뮬레이션 데이터로 초기 배포, 성능 저하 감지, 수정 확인을 차례로 살펴보세요. `GATED → BLOCK → PASS`
 
 </div>
 
 ---
 
-## Console 2.4 스크린샷 (100% 실제 수집 데이터)
+## 스크린샷
 
 | **화면 로딩 성능 (Zero-Lie TTID / TTFD · v1.12)** | **범용 W3C Span 워터폴 & OTLP 내보내기 (v1.12)** |
 | :---: | :---: |
@@ -62,32 +62,9 @@
 | **네트워크 · CPU · 빌드** | `OkHttp` 5단계 워터폴 + W3C `traceparent` + Gradle ASM9/R8 플러그인, `CaliperCpuProfiler` | `CaliperAutoURLSessionDelegate` 투과 프록시, `CaliperIOSCPUProfiler`(Mach PC 샘플링), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA 플러그인 | `dart:io` `CaliperHttpOverrides`(5대 실패 도메인 · W3C `traceparent` · **~500× 압축**), `CaliperNavigatorObserver`, `--split-debug-info` 일괄 업로드 | `wrapFetchForDenominator`(5대 실패 도메인 분모 · **`42 ns` / 550× 브리지 압축**) |
 | **안전 가드 & 공존** | 위험한 전역 Hook 배제, `CaliperExternalProbeBridge`로 Matrix/KOOM 등 기존 프로브 연동, FNV-1a 리스 + 유한 디스크 큐 | 동일: `CaliperExternalProbeBridge` 내장, PII 자동 마스킹 링 로그 + 감사 원격 로그 수집 | Native `CaliperClient`의 샘플링 리스 · 디스크 큐 · `traceparent` 완전 공유 | Native `CaliperClient`의 샘플링 리스 · 디스크 큐 · `traceparent` 공유 |
 
-### 한 줄 모바일 SDK 연동 (상세: [`sdk-android.md`](docs/sdk-android.md) · [`sdk-ios.md`](docs/sdk-ios.md) · [`sdk-flutter.md`](docs/sdk-flutter.md) · [`sdk-react-native.md`](docs/sdk-react-native.md))
+### 첫 SDK 이벤트 전송
 
-```kotlin
-// Android (Application.onCreate) — Gradle ASM9/R8 플러그인 지원
-CaliperAndroidAgent.install(this, config)
-// Activity.onCreate (after setContentView)
-window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
-```
-
-```swift
-// iOS (SwiftPM) — SwiftUI .caliperScene() & URLSession 투과 프록시 지원
-let client = CaliperIOSAgent.install(config: config)
-CaliperIOSAgent.markFirstContentFrame()
-```
-
-```dart
-// Flutter (Pure Flutter & Add-to-App) — UI vs Raster 추적 & Dart AOT DWARF 지원
-await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
-runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
-```
-
-```ts
-// React Native — 550× 브리지 압축 & 5대 실패 도메인 API 분모
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
-caliperRN.setRouteScene('home_feed');
-```
+[`./scripts/first-event.sh`](docs/first-event.md) · [Android](examples/first-event/android) · [Swift](examples/first-event/swift)
 
 ---
 
@@ -107,14 +84,14 @@ caliperRN.setRouteScene('home_feed');
 
 ---
 
-## 빠른 시작 (1분 이내)
+## 빠른 시작
 
 ### Docker Compose (권장)
 ```bash
 git clone https://github.com/caliper-apm/caliper.git
 cd caliper
 docker compose up --build
-# http://localhost:8080 접속 시 v1.0.0 -> v1.1.0(회귀) -> v1.2.0(복구) 14일 시나리오 즉시 확인
+# http://127.0.0.1:8080/?lang=ko
 ```
 
 ### 로컬 Docker 없이 실행 (Go 1.23+ & Node 22+)

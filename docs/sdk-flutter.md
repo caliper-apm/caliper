@@ -15,17 +15,17 @@ Caliper APM treats Flutter as a **first-class optional adapter plugin (`caliper_
 
 ---
 
-## 2. Pure Flutter Setup (3 Lines)
+## 2. Verify a pure Flutter debug app
 
-Add `caliper_flutter` to `pubspec.yaml`:
+Run `./scripts/first-event.sh` in the Caliper repository and open the printed link for your platform. For Android use API 26+, Maven Central, `adb reverse tcp:8088 tcp:8088` and the [debug-only loopback HTTP policy](sdk-android.md). For iOS 15+ use a simulator and SwiftPM. CocoaPods also needs a local CaliperSDK pod. See [native requirements](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
 
-```yaml
-dependencies:
-  caliper_flutter:
-    path: ../packages/sdk-flutter
+In your Flutter app install the published package.
+
+```bash
+flutter pub add caliper_flutter:1.12.1
 ```
 
-Initialize in `main.dart`:
+Run this debug example in `lib/main.dart`. Keep it open for a full flush interval (30 seconds). Use [the first-event checklist](first-event.md) to verify delivery. Replace the example app ID, version, build, environment and local endpoint before deploying.
 
 ```dart
 import 'package:caliper_flutter/caliper_flutter.dart';
@@ -33,25 +33,19 @@ import 'package:flutter/material.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
   await CaliperFlutter.init(
-    CaliperFlutterConfig(
-      endpointUrl: 'https://apm.example.com',
-      apiKey: const String.fromEnvironment('CALIPER_API_KEY'),
-      appId: 'com.example.shop',
-      appVersion: '2.1.0',
-      buildNumber: '210',
-      apiAllowlist: ['api.example.com'],
-      tracePropagationTargets: ['api.example.com'],
+    const CaliperFlutterConfig(
+      endpointUrl: 'http://127.0.0.1:8088',
+      appId: 'dev.caliper.first',
+      env: 'dev',
+      appVersion: '1.0',
+      buildNumber: '1',
     ),
   );
-
-  runApp(
-    MaterialApp(
-      navigatorObservers: [CaliperNavigatorObserver()],
-      home: const HomeScreen(),
-    ),
-  );
+  runApp(MaterialApp(
+    navigatorObservers: [CaliperNavigatorObserver()],
+    home: const Scaffold(body: Center(child: Text('Caliper · First screen'))),
+  ));
 }
 ```
 

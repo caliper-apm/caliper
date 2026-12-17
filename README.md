@@ -2,92 +2,59 @@
 
 # Caliper APM
 
-**Self-hosted mobile APM (Android, iOS, Flutter & React Native) in a single ~100 MiB Go binary.**
+**Your mobile release is live for a few users. Should you roll it out to everyone?**
 
-*Pure-Go 6-format symbolication · Zero-Lie `DDSketch` CI release gates · Ultra-low measured Release overhead · 24-tool RBAC MCP server (zero server-side LLM keys).*
+Caliper is a self-hosted mobile APM for Android and iOS, with Flutter and React Native adapters. Compare startup, jank and crashes across builds, open a symbolicated stack and check the fix against the same baseline.
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Interactive%20Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)
+**[Try the rollout demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo)
+
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
-[![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
-[![MCP: 24 Tools](https://img.shields.io/badge/MCP-24%20Audited%20Tools-722ed1)](#ai-native-debugging-24-tool-audited-mcp-server)
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
-**[🚀 Launch Live Demo Console](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · [Quickstart](#1-minute-local-quickstart) · [Benchmarks](benchmarks/REPORT.md) · [SDK Guides](#mobile-sdk-capabilities-matrix) · [24-Tool MCP](#ai-native-debugging-24-tool-audited-mcp-server) · [Architecture](docs/architecture.md) · [vs. Measure.sh](docs/competitive/measure-sh.md) · [Changelog](CHANGELOG.md)
-
-<br />
-
-<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Click to open Live Interactive Demo" width="100%" /></a>
-
-*Click the preview above (or **[open the Live Interactive Demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)**) to explore 30,000+ real replayed events right in your browser — DDSketch (±2%) P50/P90/P95/P99 trends, isolated Cold/Warm/Hot launches, audited Session Timelines, Screen Load TTID/TTFD, Span Latency & W3C Waterfalls, masked Zero-PII crash wireframes, Native / Flutter / RN slicing, CPU flamegraphs, Dark/Light themes & 6 languages.*
-
 </div>
 
----
+## Walk through a rollout
 
-## At a Glance — Why Switch?
+The [interactive demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark) opens on step 2. Select **Inspect crash** to see `FeedImageDecoder.kt:92` on Android or `ImageDecoder.swift:84` on iOS. Inspect the breadcrumbs and session timeline, then return to the overview and select **Fix**.
 
-| | Traditional Self-Hosted / SaaS APM | **Caliper APM (Apache-2.0)** |
-|---|---|---|
-| **Self-Host Footprint** | 15–20+ containers, 16–32 GB RAM, external symbolicator sidecar & message queues | **1 zero-CGO Go binary (`~50–100 MiB` RAM, `< 60 s` boot)** with built-in 6-format symbolication; scales out to ClickHouse + PostgreSQL 16 + S3/MinIO + Helm |
-| **Release Math & CI Gate** | Averaged daily P90s, zero-frame windows counted as 0% jank, noisy manual triage | **Zero-Lie `DDSketch (±2%)`**, `DDSketchKSTest`, window-clustered Z-tests, **BH-FDR**, sample gates & **`caliper-gate`** PR Action |
-| **Mobile SDK Overhead\*** | Heavy cross-platform wrappers, private-API hooks, or client-only libs with no backend | Android `vivo V2343A`: **`+6.0 ms`** P50, **`+28 KiB`** APK · iOS `iPhone 13 Pro Max`: **`+3.98 ms`** P50, **`+0.34 MiB`** mem · **`0`** self-crashes |
-| **AI Debugging (MCP)** | Requires server-side LLM API keys & sends telemetry to third-party model APIs | **24 read-only MCP tools** (`POST /v1/mcp` + `caliper-mcp` stdio) with tenant RBAC, fail-closed audit logs & **zero server-side LLM keys** for Cursor, Claude Code, Codex & Antigravity |
+| Stage | Comparison | Decision |
+| --- | --- | --- |
+| First canary | `1.0.0 → 1.1.0` | **GATED** · Fewer than 100 distinct installs. Wait for more evidence. |
+| Regression | `1.0.0 → 1.1.0` | **BLOCK** · Cold start P90 rose and a new image decoder crash appeared. |
+| Fix | `1.0.0 → 1.2.0` | **PASS** · All 14 required metrics are comparable and the default rules find no blockers. |
 
-> \* Hardware overhead was measured on `v1.8.1` Release builds ([`benchmarks/REPORT.md`](benchmarks/REPORT.md)); re-benchmarking for Flutter & `v1.12` collectors (`M4b-Bench`) is tracked transparently in [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md).
+The demo replays 14 days of simulated app traffic through `/v1/ingest`. GitHub Pages serves a static snapshot of the results. To receive SDK events, run your own collector. [Release rules and exit codes](docs/release-safety.md) · [Device benchmarks and tested versions](benchmarks/REPORT.md)
 
----
+<a id="local-demo"></a>
+<a id="1-minute-local-quickstart"></a>
 
-## 1-Minute Local Quickstart
+## Run locally
 
-Boot the full backend + Console 2.4 preloaded with a simulated 14-day `v1.0.0 → v1.1.0 (regressed) → v1.2.0 (fixed)` canary replay:
-
-```bash
-# Option A: Docker Compose (Recommended)
-git clone https://github.com/caliper-apm/caliper.git && cd caliper
-docker compose up --build
-
-# Option B: Zero-Docker local run (requires Go 1.23+ & Node 22+)
-./scripts/dev-quickstart.sh
-
-# Optional: also replay Flutter UI/Raster fluency & Dart AOT traces
-# seed-replay --target http://127.0.0.1:8080 --include-flutter
-# Open http://localhost:8080
-```
-
-Verify the full end-to-end pipeline in **~3.8 seconds** with the 12-assertion Chaos Lab suite:
+Install Go 1.23+, Node.js 22.13+ and npm. Clone the repository and choose a starting point.
 
 ```bash
-./demo-app/chaos-lab/run-chaos-e2e.sh
+git clone https://github.com/caliper-apm/caliper.git
+cd caliper
 ```
 
-> Verifies live 4-engine symbolication (R8 + Hermes SourceMap v3 + iOS dSYM + Flutter Dart AOT DWARF `PC-1`), Flutter UI-vs-Raster fluency, live 502 fault injection + real Feishu/Slack webhooks, audited Session Timelines + crash breadcrumbs, isolated Cold/Warm/Hot launch analytics, Zero-Lie `screen_load` TTID/TTFD gating, per-span latency metrics + W3C Span Waterfalls + OTLP Trace `events` export, default-OFF masked PNG/JSON artifacts with CSP `sandbox`, and the 24-tool RBAC-enforced MCP server.
+**Verify the SDK** · Run `./scripts/first-event.sh` and open the [local setup page](http://127.0.0.1:8088/?lang=en). Follow the [Android or Swift example](docs/first-event.md) until you see **Events received**. This loopback server starts empty and samples 100% only for the selected app in `dev`.
 
----
+**Replay the rollout** · Run `./scripts/dev-quickstart.sh` and open the [local dashboard](http://127.0.0.1:8080/?lang=en). Docker users can also run `docker compose up --build` for the demo. The quickstart script builds the CLI so you can run the same check from a second terminal.
 
-## Why Mobile Teams Choose Caliper APM
+```bash
+server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
+  --platform android --env prod --baseline 1.0.0 --candidate 1.1.0
+```
 
-Most mid-to-large mobile apps run a **hybrid or cross-platform stack**: **Native** powers performance-critical paths (cold start, home feeds, media, low-level networking) while **Flutter** or **React Native** powers rapidly iterating screens. Teams usually get trapped between three broken options:
+Expect `BLOCK` (exit 2). Change `--candidate` to `1.2.0` for `PASS` (exit 0).
 
-- **Client-only diagnostic libraries (Matrix / KOOM / xCrash)** collect rich local signals but lack a telemetry backend, build-bound auto-symbolication, cross-release statistical comparisons, alerting, and CI release gating.
-- **Heavy general-purpose observability stacks** demand 16–32 GB RAM and 15–20+ containers upfront while missing mobile semantics like Android `FrameMetrics` vs. Flutter UI/Raster pipeline isolation, iOS 9-branch FOOM detection, 3-stage cold-start conservation, and cross-runtime bridge compression.
-- **Closed-source SaaS APMs** are expensive black boxes that quietly average daily P90s or report zero-frame windows as 0% jank.
+## Console screenshots
 
-**Caliper APM** unifies four production engineering loops in one lean Apache-2.0 stack:
-
-1. **Zero-Lie Statistical Engine (Embedded WAL & ClickHouse Parity)**: Pure-Go **`DDSketch (α = 2%)`** mergeable quantiles (`P50 / P90 / P95 / P99`) + `DDSketchKSTest` (never averaging daily P90s), missing days never zero-filled, zero-frame windows & platform fluency algorithms strictly isolated, window-clustered fluency Z-test (`cluster_proportion_z`), **Benjamini-Hochberg FDR**, and explicit sample gates (`n >= 10` display / `n >= 100` comparison).
-2. **Pre-Incident Debugging Context Without Steady-State Overhead**: RBAC-audited **Session Timelines** (UUIDv4 `session_id`, 200-item / 32 KiB PII-scrubbed breadcrumbs), strictly isolated **Cold / Warm / Hot** launch distributions, Zero-Lie **`screen_load` TTID + non-imputed TTFD** (`ttfd_coverage_pct`), **per-span-name latency metrics (`GET /v1/analytics/spans`) + W3C Span Waterfalls**, and **double-gated default-OFF Zero-PII-by-construction** post-crash wireframe PNGs & `caliper.layout_snapshot.v1` JSON trees (never reading raw text or framebuffer pixels).
-3. **Pure-Go 6-Format In-Process Symbolication & CI Release Gate**: Resolves **R8/ProGuard**, **JS/Hermes SourceMap v3**, **Mach-O `.dSYM` / Android NDK ELF `.so` DWARF** (inline frame unwinding), **Flutter Dart AOT `--split-debug-info` DWARF** (multi-ABI Build-ID + `PC-1`, zero Dart SDK on server), **Swift 5+** (18/18 cross-verified against Apple `xcrun swift-demangle`) & **Itanium C++**, and **Breakpad `.sym`** inside one Go binary — feeding **`caliper-gate`** & its GitHub PR Action (`0` PASS / `2` BLOCK / `3` GATED, including same-artifact-kind `apk`/`aab`/`ipa` binary-size checks).
-4. **Full-Duplex OTLP & Actionable Alerts**: Receives OTLP/HTTP traces & logs, exports OTLP metrics & traces (including generic spans with checkpoint `events`), runs an async **OTLP Trace Push Exporter** (`--otlp-traces-endpoint` → Jaeger / Tempo / OTel Collector), and fires sample-gated webhooks to **Feishu, Slack, Discord, and generic HTTP**.
-
-> **[Release gate](docs/release-safety.md)** · Caliper checks **14 metrics** by default. Even if the overall crash rate shows no significant increase, `caliper-gate` blocks rollout when comparable data shows the same new fatal crash fingerprint on **3 or more distinct installs**.
-
----
-
-## Console 2.4 Visual Tour (100% Real Ingested Data)
+<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper overview and release trends" width="100%" /></a>
 
 | **Screen Load Performance (Zero-Lie TTID / TTFD)** | **Generic W3C Span Waterfall & OTLP Export** |
 | :---: | :---: |
@@ -174,36 +141,14 @@ Full methodology, scripts (`./benchmarks/collect-device-bench.sh`), and raw uned
 | **Network & Distributed Tracing** | `OkHttp` 5-stage waterfall + allowlisted W3C `traceparent` + **Gradle ASM9 zero-boilerplate weaving** | `CaliperAutoURLSessionDelegate` forwarding proxy (preserves SSL pinning) + `URLSessionTaskMetrics` + W3C `traceparent` | `dart:io` `CaliperHttpOverrides` (`Dio` / `http` / `Image.network`) 5-domain denominator + W3C `traceparent` (**~500× compression**) | `wrapFetchForDenominator` 5-domain denominator (`42 ns/call`, **550× bridge reduction**) |
 | **Profiling, Probes & Build Plugins** | `CaliperCpuProfiler`, `/proc` PSS/CPU, thermal, disk audit, WebView FCP/blank-screen, `@CaliperTrace`, Gradle plugins (AGP 8.7 + R8 8.7 verified) | `CaliperIOSCPUProfiler`, `phys_footprint`, thermal, disk audit, `WKWebView` probe, SwiftUI `.caliperScene()`, Fastlane `.dSYM` + IPA size | `CaliperNavigatorObserver` scenes + `startJourney()` + `--split-debug-info` batch upload (pure-Go **Dart AOT DWARF**) | `recordCustomJourney`, `caliper-symbols` Hermes `.map` upload |
 
-### 3-Minute Quick Integration
+### Install an SDK
+
+Start with an [empty local collector](docs/first-event.md) and the [Android debug app](examples/first-event/android) or the [Swift sender for macOS](examples/first-event/swift).
 
 - **Android** — Add `io.github.caliper-apm:caliper-android:1.12.1` from [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) (API 26+). For the optional Gradle plugins, include `mavenCentral()` in `pluginManagement.repositories`. [Android guide](docs/sdk-android.md)
 - **iOS** — Add `https://github.com/caliper-apm/caliper.git` in [SwiftPM](docs/sdk-ios.md) and select version `1.12.1` and product `CaliperSDK`.
-- **Flutter** — Run `flutter pub add caliper_flutter:^1.12.1`. See the [native requirements on pub.dev](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
-
-```kotlin
-// Android (Application.onCreate) — full guide: docs/sdk-android.md
-CaliperAndroidAgent.install(this, config)
-// Activity.onCreate (after setContentView)
-window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
-```
-
-```swift
-// iOS (SwiftPM) — full guide: docs/sdk-ios.md
-let client = CaliperIOSAgent.install(config: config)
-CaliperIOSAgent.markFirstContentFrame()
-```
-
-```dart
-// Flutter (Pure Flutter or Add-to-App) — full guide: docs/sdk-flutter.md
-await CaliperFlutter.init(CaliperFlutterConfig(endpointUrl: 'https://apm.example.com', apiKey: apiKey, appId: 'com.example.app', appVersion: '1.1.0', buildNumber: '110'));
-runApp(MaterialApp(navigatorObservers: [CaliperNavigatorObserver()], home: const HomeScreen()));
-```
-
-```ts
-// React Native (optional TS layer over Native SDK) — full guide: docs/sdk-react-native.md
-globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, { allowlist: [/^https:\/\/api\.example\.com\//] });
-caliperRN.setRouteScene('streaming_reader');
-```
+- **Flutter** — Run `flutter pub add caliper_flutter:1.12.1`. See the [native requirements on pub.dev](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
+- **React Native** — [Install the v1.12.1 release archive and register the native bridge](docs/sdk-react-native.md).
 
 <details>
 <summary><strong>Expand: Gradle ASM9/R8, Fastlane IPA size, Debugging Context API (breadcrumbs / TTID-TTFD / spans) & CI Gate / Symbol Upload</strong></summary>
@@ -277,17 +222,6 @@ caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo --platform
 4. **Privacy-First by Construction**: Non-PII hex `user_hash`/`install_hash`, automatic PII scrubbing in ring logs & breadcrumbs, double-gated default-OFF geometric wireframes (never touching raw text/pixels), and immutable audit trails.
 
 > *Honest capability status*: Server flamegraphs, cross-release heap dominator diff, Android `CaliperCpuProfiler`, and iOS `CaliperIOSCPUProfiler` are implemented and CI-verified. Automated Dart VM / Hermes JS CPU sampling and optional client HPROF trimmers remain on the v2.0 roadmap (external probes can bridge in today via `CaliperExternalProbeBridge`).
-
----
-
-## Honest Ecosystem Positioning
-
-| Solution | License | Core Strengths | Where Caliper APM Differs |
-|---|---|---|---|
-| **Tencent Matrix / ByteDance (`btrace`/`ShadowHook`/`ByteHook`/`Tailor`) / Kuaishou KOOM / xCrash** | BSD-3 / Apache-2.0 / MIT | Best-in-class low-level device hooks, HPROF trimming, Perfetto tracing & leak analysis. | Client-only diagnostic libraries without a turnkey telemetry backend, symbolication pipeline, or release gate. Caliper enforces zero risky global hooks in core SDKs while providing `CaliperExternalProbeBridge` to ingest their output into a full end-to-end loop. |
-| **Sentry Self-Hosted** *(+ GlitchTip / Bugsink)* | FSL-1.1-Apache-2.0 *(converts after 2 yrs)* | 30+ languages, Session Replay, massive plugin ecosystem. | Self-hosted Sentry requires 16–32 GB RAM and 20+ containers; GlitchTip/Bugsink focus on error tracking rather than mobile performance regression math. Caliper is pure OSI **Apache-2.0**, boots from one zero-CGO Go binary, and focuses on Zero-Lie statistical release gating. |
-| **Measure.sh** | Apache-2.0 | Open-source mobile observability (Android/iOS/Flutter/RN incl. Expo/KMP) built around continuous visual debugging & product workflows: click/screen layout snapshots, pixel-masked crash screenshots, shake bug reports, funnels & user journeys, Android 16+ `ProfilingManager` Perfetto profiles, ART lock-holder ANR grouping, iOS hang `recovered`/`killed`, 25+ Adaptive Capture knobs, and 63 MCP tools + Slack LLM agent. | Caliper differentiates on **Zero-Lie statistical rigor** (`DDSketch ±2%` across Embedded + ClickHouse, window-clustered Z-tests, BH-FDR, sample gates), **fluency semantics** (Android `FrameMetrics` / iOS `CADisplayLink` / Flutter **UI-vs-Raster** with zero-frame isolation), non-imputed **`screen_load` TTFD**, CI **`caliper-gate`**, full-duplex **OTLP**, **single-binary zero-CGO self-hosting** (`~50–100 MiB` vs. 19 containers / 16 GB RAM minimum), CocoaPods+SPM Flutter support, and **24 audited MCP tools with zero server-side LLM keys**. Full source-verified comparison (2026-12-10): [`docs/competitive/measure-sh.md`](docs/competitive/measure-sh.md). |
-| **OpenTelemetry Mobile / Embrace OSS + Grafana / SigNoz** | Apache-2.0 | Vendor-neutral OTLP ecosystem unified with backend microservices. | Requires assembling mobile fluency/FOOM semantics, native dSYM/R8/SourceMap/Flutter DWARF symbolication & statistical release gates yourself. Caliper speaks OTLP ingress + async OTLP Trace Push while shipping the mobile workflow out of the box. |
 
 ---
 

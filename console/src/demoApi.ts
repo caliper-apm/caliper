@@ -79,6 +79,7 @@ interface DemoPlatformData {
   remoteLogContents: Record<string, { task: RemoteLogTask; content: string }>;
   slices: Record<string, DemoSlice>;
   compares: Record<string, DemoCompareBundle>;
+  earlyDay: string;
   issueDetails: Record<string, IssueSummary>;
   flamegraphs: Record<string, FlamegraphReport>;
   traceSpans?: Record<string, { trace_id: string; spans: SpanRecord[] }>;
@@ -116,7 +117,7 @@ function loadSnapshot(): Promise<DemoSnapshot> {
   if (!cachedPromise) {
     const base = import.meta.env.BASE_URL || '/';
     const url = `${base.endsWith('/') ? base : `${base}/`}demo-snapshot.json`;
-    cachedPromise = fetch(url).then(async (resp) => {
+    cachedPromise = fetch(url, { cache: 'no-cache' }).then(async (resp) => {
       if (!resp.ok) {
         throw new Error(`Demo snapshot unavailable (HTTP ${resp.status})`);
       }
@@ -157,12 +158,12 @@ function applyIssueOverlay(iss: IssueSummary): IssueSummary {
   };
 }
 
-function pickCompare(p: DemoPlatformData, baseline: string, candidate: string): DemoCompareBundle {
-  const direct = p.compares[`${baseline}->${candidate}`];
-  if (direct) return direct;
-  const reverse = p.compares[`${candidate}->${baseline}`];
-  if (reverse) return reverse;
-  return p.compares['1.0.0->1.1.0'] || Object.values(p.compares)[0];
+function pickCompare(p: DemoPlatformData, baseline: string, candidate: string, filters?: GlobalFilters): DemoCompareBundle {
+  const suffix = filters?.endDayUtc && filters.endDayUtc === p.earlyDay
+    ? '@early' : filters?.rangeDays === 7 ? '@7' : '';
+  const bundle = p.compares[`${baseline}->${candidate}${suffix}`];
+  if (!bundle) throw new Error('This release comparison is unavailable in the demo snapshot.');
+  return bundle;
 }
 
 function filterPointsByDate(points: DailyTrendPoint[], f: GlobalFilters): DailyTrendPoint[] {
@@ -236,12 +237,12 @@ export const demoApi = {
 
   compare: async (f: GlobalFilters, baseline: string, candidate: string): Promise<CompareReport> => {
     const snap = await loadSnapshot();
-    return pickCompare(snap.platforms[f.platform], baseline, candidate).compare;
+    return pickCompare(snap.platforms[f.platform], baseline, candidate, f).compare;
   },
 
   scanRegressions: async (f: GlobalFilters, baseline: string, candidate: string): Promise<RegressionScanReport> => {
     const snap = await loadSnapshot();
-    return pickCompare(snap.platforms[f.platform], baseline, candidate).scanRegressions;
+    return pickCompare(snap.platforms[f.platform], baseline, candidate, f).scanRegressions;
   },
 
   releaseGate: async (
@@ -251,7 +252,7 @@ export const demoApi = {
     requireSymbolBound = false,
   ): Promise<ReleaseGateReport> => {
     const snap = await loadSnapshot();
-    const bundle = pickCompare(snap.platforms[f.platform], baseline, candidate);
+    const bundle = pickCompare(snap.platforms[f.platform], baseline, candidate, f);
     return requireSymbolBound ? bundle.releaseGateSym : bundle.releaseGate;
   },
 

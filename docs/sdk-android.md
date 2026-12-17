@@ -16,51 +16,45 @@ dependencies {
 }
 ```
 
-The original v1.12.1 GitHub release ZIP is a local Maven repository under `io.caliper.apm`. It uses the old plugin IDs. Choose one distribution per build. The source imports are identical for both. The Central build also sets the default SDK version to `1.12.1` and uses 16 KiB ELF segment alignment for its native library.
+For the shortest working path, follow [First event](first-event.md) and run the [standalone app](../examples/first-event/android). The following setup is for **debug builds only**. In the repo root start `./scripts/first-event.sh com.example.shop` with your actual debug package name. Run `adb reverse tcp:8088 tcp:8088`.
+
+Give the app `android.permission.INTERNET`. Register your application class and reference a loopback-only network policy in the [debug manifest](../examples/first-event/android/src/debug/AndroidManifest.xml). Copy [caliper_debug.xml](../examples/first-event/android/src/debug/res/xml/caliper_debug.xml) into `src/debug/res/xml`. For an existing Application, merge the example into its startup code and keep the local configuration in the debug source set.
 
 ```kotlin
 import android.app.Application
 import android.os.Build
 import io.caliper.apm.CaliperConfig
-import io.caliper.apm.PolicyLease
 import io.caliper.apm.ResourceIdentity
 import io.caliper.apm.android.CaliperAndroidAgent
+import java.util.UUID
 
-class MyApp : Application() {
+class FirstApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        val config = CaliperConfig(
-            endpointUrl = "https://apm.example.com",
-            apiKey = BuildConfig.CALIPER_INGEST_KEY,
-            resource = ResourceIdentity(
-                appId = packageName,
-                platform = "android",
-                env = if (BuildConfig.DEBUG) "dev" else "prod",
-                appVersion = BuildConfig.VERSION_NAME,
-                buildNumber = BuildConfig.VERSION_CODE.toString(),
-                gitSha = BuildConfig.GIT_SHA,
-                adapter = "native",
-                sdkName = "caliper-android",
-                sdkVersion = "1.4.1",
-                installHash = InstallationHash.stableHex16(this), // Non-PII 16-64 hex
-                osVersion = "Android ${Build.VERSION.RELEASE}",
-                deviceModel = Build.MODEL,
-            ),
-            // Opt-in W3C `traceparent` propagation allowlist for backend Jaeger/Tempo/SkyWalking correlation:
-            tracePropagationTargets = listOf(".example.com"),
+        val prefs = getSharedPreferences("caliper-debug", MODE_PRIVATE)
+        val installation = prefs.getString("installation", null)
+            ?: UUID.randomUUID().toString().replace("-", "").also {
+                prefs.edit().putString("installation", it).apply()
+            }
+        val identity = ResourceIdentity(
+            appId = packageName, env = "dev", appVersion = "1.0", buildNumber = "1",
+            installHash = installation, deviceModel = Build.MODEL,
+            osVersion = "Android " + Build.VERSION.RELEASE,
         )
-        // Optional bootstrap lease until first GET /v1/policy completes (fail-closed if omitted)
-        CaliperAndroidAgent.install(this, config)
+        CaliperAndroidAgent.install(this, CaliperConfig(
+            endpointUrl = "http://127.0.0.1:8088", resource = identity,
+        ))
     }
 }
 ```
 
-Mark the first meaningful content frame in your launch Activity:
+Mark the first meaningful content in the launch Activity after attaching its view.
+
 ```kotlin
-window.decorView.post {
-    CaliperAndroidAgent.markFirstContentFrame()
-}
+window.decorView.post { CaliperAndroidAgent.markFirstContentFrame() }
 ```
+
+Open the printed Android URL and look for **Events received**. The sample uses version `1.0` and build `1`. Set the real version and build for your app, retain the installation ID across launches and keep the SDK version supplied by Maven Central. For deployment, use your own HTTPS endpoint, explicit environment, credentials and sampling policy. The original GitHub release ZIP used the older Maven group `io.caliper.apm`. Choose one distribution per build.
 
 ---
 
