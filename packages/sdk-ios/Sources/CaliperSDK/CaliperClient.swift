@@ -246,6 +246,20 @@ public final class CaliperClient: @unchecked Sendable {
         if !deferred { enqueue(kind: "startup", payload: .startup(payload), scene: "startup", sessionID: sid, occurredAtMS: ts) }
     }
 
+    /// Read-only check. Does not enqueue, spend quota, or trigger a policy request.
+    public func collectionStatus(_ kind: String) -> CollectionStatus {
+        worker.sync {
+            if circuitTripped { return .circuitOpen }
+            if restoringQuota { return .restoringQuota }
+            guard let lease else { return .awaitingPolicy }
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            guard lease.isCurrent(now) else { return .expired }
+            guard lease.permits(kind) else { return .disabled }
+            guard lease.isActive(nowMS: now, installSeed: config.installSeed) else { return .sampledOut }
+            return quota.available(now) ? .ready : .quotaExhausted
+        }
+    }
+
     public func isCollectorEnabled(_ collector: String) -> Bool {
         worker.sync {
             guard let lease, !circuitTripped else { return false }

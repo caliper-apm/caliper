@@ -15,6 +15,23 @@ class DeliveryTest {
         "dev.caliper.delivery", appVersion = "2", buildNumber = "20", installHash = "0000111122223333"))
     private fun lease(vararg kinds: String) = PolicyLease("p", 1_000_000, now, 60_000, 1, kinds.toSet())
 
+    @Test fun statusChecksUseTheActualLeaseAndDoNotSpendQuota() {
+        var clock = now
+        val c = CaliperClient(cfg, wallClockMs = { clock })
+        assertEquals(CollectionStatus.AWAITING_POLICY, c.collectionStatus("custom_scene"))
+        c.applyLease(lease("fluency").copy(ratePPM = 0))
+        assertEquals(CollectionStatus.SAMPLED_OUT, c.collectionStatus("fluency_window"))
+        c.applyLease(lease("fluency"))
+        assertEquals(CollectionStatus.DISABLED, c.collectionStatus("custom_scene"))
+        repeat(10) { assertEquals(CollectionStatus.READY, c.collectionStatus("fluency_window")) }
+        assertTrue(c.enqueue("fluency_window", "{}"))
+        assertEquals(CollectionStatus.QUOTA_EXHAUSTED, c.collectionStatus("fluency_window"))
+        clock += 60_000
+        assertEquals(CollectionStatus.EXPIRED, c.collectionStatus("fluency_window"))
+        assertEquals(0L, c.deliveryStats().denied)
+        c.shutdown()
+    }
+
     @Test fun renewalAndDisabledCollectorsCannotBypassBudget() {
         val client = CaliperClient(cfg, wallClockMs = { now })
         client.applyLease(lease("network"))

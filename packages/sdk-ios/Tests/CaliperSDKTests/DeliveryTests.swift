@@ -16,6 +16,17 @@ final class DeliveryTests: XCTestCase {
             leaseTTLMS: 60_000, maxEvents24h: cap, enabledCollectors: collectors)
     }
 
+    func testCollectionStatusDoesNotConsumeQuota() {
+        let c = makeClient()
+        XCTAssertEqual(c.collectionStatus("custom_scene"), .awaitingPolicy)
+        c.applyLease(lease(["network", "startup"]))
+        XCTAssertEqual(c.collectionStatus("custom_scene"), .disabled)
+        for _ in 0..<10 { XCTAssertEqual(c.collectionStatus("network_transport"), .ready) }
+        XCTAssertTrue(c.enqueue(kind: "startup", payload: .startup(StartupPayload(totalDurationMS: 400))))
+        XCTAssertEqual(c.collectionStatus("network_summary"), .quotaExhausted)
+        XCTAssertEqual(c.deliveryStats().denied, 0)
+    }
+
     func testRenewalPreservesCapAndHonorsCollectors() {
         let c = makeClient()
         let payload = EventPayload.startup(StartupPayload(totalDurationMS: 400))

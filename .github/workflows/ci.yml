@@ -94,6 +94,23 @@ jobs:
       - name: Typecheck a clean consumer of the RN tarball
         run: bash scripts/check-rn-consumer.sh
 
+  ios-stall-simulator:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise real RunLoop sampling and UIKit scene transitions
+        working-directory: packages/sdk-ios
+        run: |
+          device="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, rows in reversed(list(devices.items())) if "iOS" in runtime for d in rows if d["name"].startswith("iPhone")))')"
+          xcodebuild -scheme CaliperSDK -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/stall-simulator" -parallel-testing-enabled NO \
+            -only-testing:CaliperSDKTests/ShortStallTests test
+
   sdk-ios-swift:
     # Use macos-15-intel to avoid GitHub-hosted macOS arm64 pool queue starvation while still
     # executing the full Swift Package & C Mach/signal golden contract test suite on macOS 15.

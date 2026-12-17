@@ -3,6 +3,11 @@ package io.caliper.apm
 import java.io.File
 import java.io.InputStream
 
+/** Local admission for an ordinary event, independent of the eventual HTTP receipt. */
+enum class CollectionStatus {
+    READY, AWAITING_POLICY, RESTORING_QUOTA, EXPIRED, DISABLED, SAMPLED_OUT, QUOTA_EXHAUSTED, CIRCUIT_OPEN,
+}
+
 data class DeliveryStats(
     val accepted: Long = 0, val duplicates: Long = 0, val rejected: Long = 0,
     val dropped: Long = 0, val denied: Long = 0, val invalidReceipts: Long = 0,

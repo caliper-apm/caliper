@@ -29,8 +29,13 @@ class FluencyTimeline(
 
     fun record(now: Long, currentScene: String, duration: Double, budget: Double) {
         if (closed) return
-        if (scene != currentScene || now - start >= INTERVAL) rotate(now, currentScene)
+        advance(now, currentScene)
         frames.recordFrame(duration, budget)
+    }
+
+    /** A stall may precede the first completed frame of a new scene. */
+    fun advance(now: Long, currentScene: String) {
+        if (!closed && (scene != currentScene || now - start >= INTERVAL)) rotate(now, currentScene)
     }
 
     fun rotate(now: Long, nextScene: String, finish: Boolean = false) {

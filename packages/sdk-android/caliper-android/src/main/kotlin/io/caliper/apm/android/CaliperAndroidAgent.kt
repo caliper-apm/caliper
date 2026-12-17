@@ -59,6 +59,8 @@ data class CaliperAndroidAgentOptions(
     val automaticallyRefreshPolicy: Boolean = true,
     /** Activity simple names whose real content is signalled via reportFullyDrawn. */
     val fullDisplayScreens: Set<String> = emptySet(),
+    /** Experimental, requires the Looper and FrameMetrics monitors. No change to ANR thresholds. */
+    val enableShortStallStacks: Boolean = false,
 )
 
 /**
@@ -366,11 +368,14 @@ object CaliperAndroidAgent {
         val timeline: FluencyTimeline,
         val listener: Window.OnFrameMetricsAvailableListener,
         val roll: Runnable,
+        val sampler: ShortStallSampler?,
     )
 
     private fun installLifecycleAndFrameMetrics(application: Application, options: CaliperAndroidAgentOptions) {
         val metricsThread = HandlerThread("caliper-framemetrics", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
         val metricsHandler = Handler(metricsThread.looper)
+        val stallBudget = if (options.enableShortStallStacks && options.enableAutoFrameMetrics &&
+            looperMonitor != null) StallBudget() else null
 
         client.setScreenLoadTimeoutScheduler { delayMs, task ->
             metricsHandler.postDelayed(task, delayMs)
@@ -476,9 +481,11 @@ object CaliperAndroidAgent {
                     } else {
                         "android_frame_metrics_heuristic"
                     }
+                    var sampler: ShortStallSampler? = null
                     val timeline = FluencyTimeline(SystemClock.elapsedRealtime(), currentScene) { scene, start, end, acc ->
                         val stack = lastStall?.takeIf { it.scene == scene && it.at >= start && it.at < end }
-                        val suffix = stack?.frames?.take(32)?.joinToString(",") { CaliperJson.quote(it.take(256)) }
+                        val shortFrames = sampler?.finishWindow(scene, start, end)
+                        val suffix = (stack?.frames ?: shortFrames)?.take(32)?.joinToString(",") { CaliperJson.quote(it.take(256)) }
                             ?.let { ""","stall_stack":[$it]""" }.orEmpty()
                         val buckets = acc.frameDurationBuckets.joinToString(",")
                         val payload = """{"algorithm":"$algo","window_duration_ms":${end - start},"frame_count":${acc.frameCount},"jank_frame_count":${acc.jankFrameCount},"severe_jank_frame_count":${acc.severeJankFrameCount},"frame_duration_buckets":[$buckets]$suffix}"""
@@ -500,7 +507,12 @@ object CaliperAndroidAgent {
                     }
                     runCatching {
                         activity.window?.addOnFrameMetricsAvailableListener(listener, metricsHandler)
-                        listeners[System.identityHashCode(activity)] = ActiveFluencyWindow(timeline, listener, roll)
+                        val monitor = looperMonitor
+                        if (stallBudget != null && monitor != null) {
+                            sampler = ShortStallSampler(client, monitor, metricsHandler, timeline, stallBudget) { currentScene }
+                            monitor.sampler = sampler
+                        }
+                        listeners[System.identityHashCode(activity)] = ActiveFluencyWindow(timeline, listener, roll, sampler)
                         metricsHandler.postDelayed(roll, FluencyTimeline.INTERVAL)
                     }
                 }
@@ -511,6 +523,7 @@ object CaliperAndroidAgent {
                     topActivityRef = null
                 }
                 val entry = listeners.remove(System.identityHashCode(activity)) ?: return
+                entry.sampler?.stop()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     runCatching { activity.window?.removeOnFrameMetricsAvailableListener(entry.listener) }
                 }

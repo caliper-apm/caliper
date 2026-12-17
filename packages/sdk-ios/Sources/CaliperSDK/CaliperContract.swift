@@ -131,6 +131,11 @@ public struct SlidingQuota: Sendable {
         self.cap = cap
     }
 
+    func available(_ timestampMS: Int64) -> Bool {
+        guard cap > 0, windowMS > 0 else { return false }
+        return timestamps.count < cap || timestamps[timestamps.count - cap] <= timestampMS - windowMS
+    }
+
     public mutating func tryConsume(timestampMS: Int64) -> Bool {
         guard cap > 0, windowMS > 0 else { return false }
         let cutoff = timestampMS - windowMS
@@ -139,6 +144,11 @@ public struct SlidingQuota: Sendable {
         timestamps.append(timestampMS)
         return true
     }
+}
+
+/// Local admission for an ordinary event, independent of the eventual HTTP receipt.
+public enum CollectionStatus: String, Sendable {
+    case ready, awaitingPolicy, restoringQuota, expired, disabled, sampledOut, quotaExhausted, circuitOpen
 }
 
 /// Fail-closed remote sampling policy lease.

@@ -266,13 +266,16 @@ public final class CaliperMainThreadWatchdog: @unchecked Sendable {
         var out: [StackFrame] = []
         for item in items {
             let mod = cString(from: item.module)
+            let uuid = cString(from: item.uuid)
             let sym = cString(from: item.symbol)
             let relHex = "0x" + String(item.relative_addr, radix: 16)
             out.append(StackFrame(
                 module: mod.isEmpty ? "unknown" : mod,
                 symbol: sym.isEmpty ? relHex : sym,
                 address: relHex,
-                inApp: CaliperModuleClassifier.isInAppModule(mod)
+                buildID: uuid.isEmpty ? nil : uuid,
+                inApp: CaliperModuleClassifier.isInAppModule(mod),
+                addressKind: out.isEmpty ? "pc" : "return"
             ))
         }
         return out

@@ -124,6 +124,12 @@ class SlidingQuota(
         timestamps.addAll(saved.sorted())
     }
 
+    internal fun available(timestampMs: Long): Boolean {
+        if (cap <= 0 || windowMs <= 0L) return false
+        if (timestamps.size < cap) return true
+        return timestamps[timestamps.size - cap] <= timestampMs - windowMs
+    }
+
     fun tryConsume(timestampMs: Long): Boolean {
         if (cap <= 0 || windowMs <= 0L) return false
         val cutoff = timestampMs - windowMs

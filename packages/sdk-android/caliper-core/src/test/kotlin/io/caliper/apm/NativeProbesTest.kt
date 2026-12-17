@@ -10,6 +10,24 @@ import java.nio.file.Files
 
 class NativeProbesTest {
     @Test
+    fun activeDispatchIsClearedBeforeHistoryWorkAndShortStallsDoNotRaiseANRs() {
+        val tracker = LooperDispatchTracker(slowThresholdMs = 700)
+        assertEquals(-1L, tracker.activeDispatchStartMs())
+        tracker.onPrinterLine(">>>>> Dispatching to Handler (ui) {ab} redraw: 0", 100)
+        assertEquals(100L, tracker.activeDispatchStartMs())
+        assertNull(tracker.recordPrinterLine("<<<<< Finished to Handler (ui) {ab} redraw", 210, 8))
+        assertEquals(-1L, tracker.activeDispatchStartMs())
+        val windows = mutableListOf<String>()
+        val timeline = FluencyTimeline(10, "home") { name, start, end, frame ->
+            windows += "$name/$start/$end/${frame.frameCount}"
+        }
+        timeline.advance(120, "feed")
+        timeline.record(210, "feed", 110.0, 16.67)
+        timeline.rotate(270, "other")
+        assertEquals(listOf("home/10/120/0", "feed/120/270/1"), windows)
+    }
+
+    @Test
     fun parsesAndIngestsNdkCrashAndSigQuitTombstones() {
         val dir = Files.createTempDirectory("caliper-ndk-tombstones").toFile()
         try {

@@ -244,6 +244,21 @@ class CaliperClient @JvmOverloads constructor(
         } else enqueue("startup", payloadJson, "startup")
     }
 
+    /** Read-only check. Does not enqueue, spend quota, or trigger a policy request. */
+    fun collectionStatus(kind: String): CollectionStatus = synchronized(lock) {
+        if (circuitTripped || worker.isShutdown) return CollectionStatus.CIRCUIT_OPEN
+        if (restoring) return CollectionStatus.RESTORING_QUOTA
+        val active = lease ?: return CollectionStatus.AWAITING_POLICY
+        val now = wallClockMs()
+        when {
+            !active.isCurrent(now) -> CollectionStatus.EXPIRED
+            !active.permits(kind) -> CollectionStatus.DISABLED
+            !active.isActive(now, config.installSeed) -> CollectionStatus.SAMPLED_OUT
+            !quota.available(now) -> CollectionStatus.QUOTA_EXHAUSTED
+            else -> CollectionStatus.READY
+        }
+    }
+
     fun isCollectorEnabled(collector: String): Boolean = synchronized(lock) {
         val active = lease ?: return false
         !circuitTripped && active.isActive(wallClockMs(), config.installSeed) && active.permits(collector)

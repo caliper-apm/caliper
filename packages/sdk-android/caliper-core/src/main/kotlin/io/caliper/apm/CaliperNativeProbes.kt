@@ -233,6 +233,9 @@ class LooperDispatchTracker(
         fun history(): List<LooperMessageRecord> = entries.map { it.decode() }
     }
 
+    /** Monotonic dispatch identity without parsing or allocating a Looper message. */
+    fun activeDispatchStartMs(): Long = synchronized(lock) { if (activeLine == null) -1L else activeStartMs }
+
     fun currentInFlight(nowMs: Long = System.currentTimeMillis()): LooperInFlightMessage? {
         val line: String
         val started: Long

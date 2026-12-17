@@ -26,6 +26,8 @@ public struct CaliperIOSAgentOptions: Sendable {
     public var watchdogPollIntervalMS: Int
     public var stateDirectoryURL: URL?
     public var enableCrashDiagnosticArtifacts: Bool
+    /// Experimental. Uses the active fluency window and leaves the watchdog threshold intact.
+    public var enableShortStallStacks: Bool
 
     public init(
         automaticallyRefreshPolicy: Bool = true,
@@ -44,7 +46,8 @@ public struct CaliperIOSAgentOptions: Sendable {
         watchdogThresholdMS: Int = 3000,
         watchdogPollIntervalMS: Int = 1000,
         stateDirectoryURL: URL? = nil,
-        enableCrashDiagnosticArtifacts: Bool = false
+        enableCrashDiagnosticArtifacts: Bool = false,
+        enableShortStallStacks: Bool = false
     ) {
         self.automaticallyRefreshPolicy = automaticallyRefreshPolicy
         self.enableNativeCrash = enableNativeCrash
@@ -63,6 +66,7 @@ public struct CaliperIOSAgentOptions: Sendable {
         self.watchdogPollIntervalMS = watchdogPollIntervalMS
         self.stateDirectoryURL = stateDirectoryURL
         self.enableCrashDiagnosticArtifacts = enableCrashDiagnosticArtifacts
+        self.enableShortStallStacks = enableShortStallStacks
     }
 }
 
@@ -100,7 +104,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
     private var _lastResourceWallMS: Double?
     private var _fluencyAccumulator = FluencyWindowAccumulator()
     private var _fluencyWindowStartMS: Double = 0
-    private var _windowStall: [String]?
+    private var _windowStall: CaliperStallEvidence?
+    private var _shortStalls: CaliperShortStallSampler?
+    private var _windowGeneration: UInt64 = 0
     private var _fluencyWindowScene: String = "startup"
     private var _fluencyMonitorEnabled: Bool = false
     private var _launchTracker = CaliperLaunchTracker()
@@ -356,6 +362,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._fluencyAccumulator = FluencyWindowAccumulator()
         shared._fluencyWindowStartMS = 0
         shared._windowStall = nil
+        shared._windowGeneration &+= 1
+        let oldSampler = shared._shortStalls
+        shared._shortStalls = nil
         shared._hang = nil
         shared._fluencyWindowScene = "startup"
         shared._fluencyMonitorEnabled = false
@@ -363,6 +372,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         shared._uiRetainedWhileBackgrounded = true
         shared._enableCrashDiagnosticArtifacts = false
         shared.lock.unlock()
+        oldSampler?.stop()
         oldClient?.cancelPendingScreenLoads()
         #if canImport(UIKit) && os(iOS)
         if let dl {
@@ -380,6 +390,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             return
         }
         _inForeground = false
+        _windowStall = nil
+        _windowGeneration &+= 1
+        let shortStalls = _shortStalls
         _uiRetainedWhileBackgrounded = true
         let scene = _currentScene
         let foom = _foomDetector
@@ -391,6 +404,8 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         #if canImport(UIKit) && os(iOS)
         sampler?.stop()
         #endif
+        shortStalls?.stop()
+        _ = shortStalls?.finishWindow()
 
         if let abortedPayload = _launchTracker.onBackground(atMS: atMonoMS) {
             client.enqueue(kind: "startup", payload: .startup(abortedPayload), scene: scene)
@@ -410,6 +425,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             return
         }
         _inForeground = true
+        let shortStalls = _shortStalls
         if _fluencyMonitorEnabled {
             _fluencyWindowStartMS = Double(CaliperMonotonicClock.nowMS())
         }
@@ -429,6 +445,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
         #if canImport(UIKit) && os(iOS)
         sampler?.start()
         #endif
+        shortStalls?.start()
         foom?.markForeground()
     }
 
@@ -457,7 +474,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             return
         }
         let elapsedMS = Int64(max(1.0, min(120_000.0, nowMS - _fluencyWindowStartMS)))
-        let stall = _windowStall
+        let short = _shortStalls?.finishWindow()
+        let stall = _windowStall ?? short
+        _windowGeneration &+= 1
         _windowStall = nil
         let acc = _fluencyAccumulator
         let prevScene = _fluencyWindowScene
@@ -478,7 +497,8 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 jankFrameCount: acc.jankFrameCount,
                 severeJankFrameCount: acc.severeJankFrameCount,
                 frameDurationBuckets: acc.frameDurationBuckets,
-                stallStack: stall
+                stallStack: stall?.lines,
+                stallFrames: stall?.frames
             )),
             scene: prevScene
         )
@@ -620,9 +640,11 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                     guard let self else { return }
                     self.lock.lock()
                     let activeScene = self._currentScene
+                    let window = self._windowGeneration
                     let visible = self.installed && self._inForeground
                     self.lock.unlock()
                     guard visible else { return }
+                    let evidence = CaliperStallEvidence(frames)
                     let session = client.currentSessionID()
                     let startMS = Int64(Date().timeIntervalSince1970 * 1000) - Int64(durMS)
                     let top = frames.first(where: { $0.inApp == true }) ?? frames.first
@@ -652,8 +674,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                     self.lock.lock()
                     self._hang = (triggerEventID, activeScene, session, startMS)
                     let shouldCapture = self.installed && self._enableCrashDiagnosticArtifacts
-                    if self._inForeground, self._fluencyWindowStartMS > 0, self._fluencyWindowScene == activeScene {
-                        self._windowStall = frames.prefix(32).map { String($0.symbol.prefix(256)) }
+                    if self._inForeground, self._fluencyWindowStartMS > 0,
+                       self._windowGeneration == window, self._fluencyWindowScene == activeScene {
+                        self._windowStall = evidence
                     }
                     self.lock.unlock()
                     if shouldCapture && client.isCollectorEnabled("diagnostic_artifact") {
@@ -744,7 +767,17 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 self.lock.unlock()
             }
             _displayLinkSampler = sampler
-            DispatchQueue.main.async { sampler.start() }
+            let short = options.enableShortStallStacks ? CaliperShortStallSampler(client: client) : nil
+            _shortStalls = short
+            DispatchQueue.main.async { [weak self, weak short] in
+                guard let self else { return }
+                self.lock.lock()
+                let active = self.installed && self._inForeground && self._displayLinkSampler === sampler
+                self.lock.unlock()
+                guard active else { return }
+                sampler.start()
+                short?.start()
+            }
         }
 
         let fgObs = NotificationCenter.default.addObserver(

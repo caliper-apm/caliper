@@ -17,13 +17,16 @@ class CaliperLooperMonitor(
     maxHistory: Int = 20,
     private val measureCpu: Boolean = false,
 ) {
+    @Volatile internal var sampler: ShortStallSampler? = null
     private var cpuStartNs = -1L
     val tracker = LooperDispatchTracker(slowThresholdMs, maxHistory)
 
     private val printer = Printer { line ->
         if (line != null) runCatching {
-            if (measureCpu && line.startsWith(">>>>> Dispatching to ")) {
-                cpuStartNs = android.os.Debug.threadCpuTimeNanos()
+            val observer = sampler
+            if ((measureCpu || observer != null) && line.startsWith(">>>>> Dispatching to ")) {
+                if (measureCpu) cpuStartNs = android.os.Debug.threadCpuTimeNanos()
+                observer?.arm()
             }
             val nowMono = SystemClock.elapsedRealtime()
             val dispatch = tracker.recordPrinterLine(line, nowMono, 8) ?: return@runCatching
