@@ -15,6 +15,28 @@ class DeliveryTest {
         "dev.caliper.delivery", appVersion = "2", buildNumber = "20", installHash = "0000111122223333"))
     private fun lease(vararg kinds: String) = PolicyLease("p", 1_000_000, now, 60_000, 1, kinds.toSet())
 
+    @Test fun actionPairsStartAndTerminalWithoutBypassingQuota() {
+        val client = CaliperClient(cfg, wallClockMs = { now })
+        assertNull(client.beginAction("open", "feed", 800))
+        client.applyLease(lease("custom_scene").copy(maxEvents24h = 2))
+        assertNull(client.beginAction("open", "feed", 800, "prefetch"))
+        val a = client.beginAction("open", "feed", 800, "prefetch", "off", "low", "weak")!!
+        a.firstFeedback()
+        assertTrue(a.checkpoint("decode"))
+        assertFalse(a.transfer("https://private.invalid/id", 5, "used"))
+        assertFalse(a.transfer("image", 1, "used", cacheHit = true))
+        assertTrue(a.transfer("image", 512, "after_exit", true, false))
+        assertTrue(a.finish("cancelled"))
+        assertFalse(a.finish("success"))
+        assertNull(client.beginAction("open", "feed", 800))
+        val events = client.pendingEventsSnapshot()
+        assertEquals(2, events.size)
+        assertTrue(events.first().payloadJson.contains("\"started\""))
+        assertTrue(events.last().payloadJson.contains("\"wire_bytes\":512"))
+        assertEquals(events.first().payloadJson.substringBefore("status"), events.last().payloadJson.substringBefore("status"))
+        client.shutdown()
+    }
+
     @Test fun renewalAndDisabledCollectorsCannotBypassBudget() {
         val client = CaliperClient(cfg, wallClockMs = { now })
         client.applyLease(lease("network"))

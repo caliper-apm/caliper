@@ -463,6 +463,7 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				dh[contract.DurationBucketIndex(dur)] = 1
 				durBin = contract.DDSketchBinForValue(dur, contract.DefaultSketchAlpha)
 			}
+			actionJSON, _ := json.Marshal(p)
 			stagesJSON, _ := json.Marshal(p.Stages)
 			tableRows["caliper_custom_scene_events"] = append(tableRows["caliper_custom_scene_events"], map[string]any{
 				"event_id":            ev.EventID,
@@ -478,6 +479,10 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"device_model":        batch.Resource.DeviceModel,
 				"os_version":          batch.Resource.OSVersion,
 				"policy_id":           ev.PolicyID,
+				"scene":               scene,
+				"action_rate":         ev.SampleRatePPM,
+				"action_json":         string(actionJSON),
+				"install_hash":        batch.Resource.InstallHash,
 				"journey_name":        p.JourneyName,
 				"status":              p.Status,
 				"error_code":          p.ErrorCode,
@@ -1187,31 +1192,33 @@ func (s *Store) QueryPower(ctx context.Context, f storage.QueryFilter) ([]storag
 }
 
 func (s *Store) QueryCustomScenes(ctx context.Context, f storage.QueryFilter) ([]storage.CustomSceneAggregate, error) {
-	where := buildWhereClause(f, false, false)
+	where := buildWhereClause(f, true, false)
 	q := fmt.Sprintf(`
 SELECT
     journey_name,
+    sumForEachIf(duration_buckets,status='success') AS success_buckets,
     count() AS total_count,
     countIf(status = 'success') AS success_count,
     countIf(status = 'failure') AS failure_count,
     countIf(status = 'timeout') AS timeout_count,
     countIf(status = 'cancelled') AS cancelled_count,
-    sumForEach(duration_buckets) AS duration_buckets,
+    sumForEach(duration_buckets) AS merged_durations,
     sumMapIf(map(duration_sketch_bin, toUInt64(1)), duration_sketch_bin != -2147483648) AS duration_sketch_bins
 FROM %s.caliper_custom_scene_events FINAL
-WHERE %s AND journey_name != 'device_thermal_state'
+WHERE %s AND status != 'started' AND journey_name != 'device_thermal_state'
 GROUP BY journey_name
 ORDER BY total_count DESC
 LIMIT 100 FORMAT JSON`, s.database, where)
 
 	var resp chJSONResp[struct {
 		JourneyName        string               `json:"journey_name"`
+		SuccessBuckets     []flexInt64          `json:"success_buckets"`
 		TotalCount         flexInt64            `json:"total_count"`
 		SuccessCount       flexInt64            `json:"success_count"`
 		FailureCount       flexInt64            `json:"failure_count"`
 		TimeoutCount       flexInt64            `json:"timeout_count"`
 		CancelledCount     flexInt64            `json:"cancelled_count"`
-		DurationBuckets    []flexInt64          `json:"duration_buckets"`
+		DurationBuckets    []flexInt64          `json:"merged_durations"`
 		DurationSketchBins map[string]flexInt64 `json:"duration_sketch_bins"`
 	}]
 	if err := s.queryJSON(ctx, q, &resp); err != nil {
@@ -1221,6 +1228,7 @@ LIMIT 100 FORMAT JSON`, s.database, where)
 	for _, r := range resp.Data {
 		out = append(out, storage.CustomSceneAggregate{
 			JourneyName:    r.JourneyName,
+			SuccessHist:    toHistogram(r.SuccessBuckets),
 			TotalCount:     int64(r.TotalCount),
 			SuccessCount:   int64(r.SuccessCount),
 			FailureCount:   int64(r.FailureCount),
@@ -1676,7 +1684,9 @@ SELECT DISTINCT %s AS val FROM (
   SELECT %s FROM caliper_fluency_events FINAL WHERE %s AND %s != ''
   UNION ALL
   SELECT %s FROM caliper_power_events FINAL WHERE %s AND %s != ''
-) ORDER BY val ASC LIMIT 50 FORMAT JSON`, col, col, where, col, col, where, col, col, where, col)
+  UNION ALL
+  SELECT %s FROM caliper_custom_scene_events FINAL WHERE %s AND %s != '' AND journey_name!='device_thermal_state'
+) ORDER BY val ASC LIMIT 50 FORMAT JSON`, col, col, where, col, col, where, col, col, where, col, col, where, col)
 
 	var resp chJSONResp[struct {
 		Val string `json:"val"`

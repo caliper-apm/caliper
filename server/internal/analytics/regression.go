@@ -350,11 +350,12 @@ func enrichWithSketchOrHistogramStats(
 
 // RegressionFinding represents one ranked statistical finding from an automated release scan.
 type RegressionFinding struct {
-	Scope       string                    `json:"scope"` // "global" | "scene:<name>"
-	Scene       string                    `json:"scene,omitempty"`
-	Algorithm   string                    `json:"algorithm,omitempty"`
-	ImpactScore float64                   `json:"impact_score"`
-	Comparison  contract.MetricComparison `json:"comparison"`
+	ExcessJankFrames *int64                    `json:"excess_jank_frames,omitempty"`
+	Scope            string                    `json:"scope"` // "global" | "scene:<name>"
+	Scene            string                    `json:"scene,omitempty"`
+	Algorithm        string                    `json:"algorithm,omitempty"`
+	ImpactScore      float64                   `json:"impact_score"`
+	Comparison       contract.MetricComparison `json:"comparison"`
 }
 
 // RegressionScanReport summarizes all ranked regressions across global + per-scene dimensions.
@@ -426,10 +427,11 @@ func (e *Engine) scan(ctx context.Context, req CompareRequest, globalCmp Compare
 	// Per-scene fluency & resource scan collected first so Benjamini-Hochberg FDR adjusts across
 	// the full family of simultaneous scene hypothesis tests (preventing multi-scene p-hacking).
 	type sceneCandidate struct {
-		scope     string
-		scene     string
-		algorithm string
-		cmp       contract.MetricComparison
+		excessFrames *int64
+		scope        string
+		scene        string
+		algorithm    string
+		cmp          contract.MetricComparison
 	}
 	sceneCandidates := make([]sceneCandidate, 0, len(candFl)+16)
 
@@ -459,8 +461,9 @@ func (e *Engine) scan(ctx context.Context, req CompareRequest, globalCmp Compare
 				crow.JankFrames, crow.TotalFrames, crow.ValidWindows,
 				DefaultSignificanceAlpha,
 			)
+			excess := int64(math.Round(float64(crow.JankFrames) - bRate/100*float64(crow.TotalFrames)))
 			sceneCandidates = append(sceneCandidates, sceneCandidate{
-				scope:     "scene:" + crow.Scene,
+				excessFrames: &excess, scope: "scene:" + crow.Scene,
 				scene:     crow.Scene,
 				algorithm: crow.Algorithm,
 				cmp:       cmp,
@@ -534,8 +537,8 @@ func (e *Engine) scan(ctx context.Context, req CompareRequest, globalCmp Compare
 				Scope:       sc.scope,
 				Scene:       sc.scene,
 				Algorithm:   sc.algorithm,
-				ImpactScore: computeImpactScore(sc.cmp),
-				Comparison:  sc.cmp,
+				ImpactScore: computeImpactScore(sc.cmp), ExcessJankFrames: sc.excessFrames,
+				Comparison: sc.cmp,
 			})
 		}
 	}

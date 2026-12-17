@@ -46,6 +46,7 @@ interface DemoSlice {
   timeseries: { points: DailyTrendPoint[] };
   startup: StartupReport;
   fluency: { scenes: FluencySceneReport[] };
+  impact: import('./impact.ts').ImpactReport;
   power: import('./power.ts').PowerReport;
   resources: { scenes: ResourceSceneReport[] };
   network: NetworkReport;
@@ -271,6 +272,11 @@ export const demoApi = {
   },
 
   exampleMcp: async (f: GlobalFilters) => (await loadSnapshot()).platforms[f.platform].mcpResources[f.appVersion],
+
+  impact: async (f: GlobalFilters) => {
+    const snap = await loadSnapshot();
+    return (await pickSlice(snap.platforms[f.platform], f)).impact;
+  },
 
   power: async (f: GlobalFilters) => {
     const snap = await loadSnapshot();

@@ -90,11 +90,29 @@ func FormatWebhookPayload(rule storage.AlertRule, inc storage.AlertIncident) ([]
 		colorHex = 0x2E7D32
 		feishuTemplate = "green"
 	}
+	metric := rule.MetricID
+	if rule.MetricID == "network_api_success_rate_pct" || rule.MetricID == "journey_success_rate_pct" {
+		minutes := rule.WindowMinutes
+		if minutes == 0 {
+			minutes = 15
+		}
+		metric += fmt.Sprintf(" · %d min · %s", minutes, rule.Env)
+		if rule.Scene != "" {
+			metric += " · " + rule.Scene
+		}
+		if rule.JourneyName != "" {
+			metric += " · " + rule.JourneyName
+		}
+		if inc.ObservedValue != nil && inc.SampleSize > 0 {
+			metric += fmt.Sprintf(" · %.0f/%d unsuccessful", (100-*inc.ObservedValue)*float64(inc.SampleSize)/100, inc.SampleSize)
+		}
+	}
 	summary := fmt.Sprintf("[%s] %s (%s/%s): %s = %s (threshold %s %.2f, n=%d)",
-		stateLabel, rule.Name, rule.Platform, rule.AppVersion, rule.MetricID, obsStr, rule.Operator, rule.Threshold, inc.SampleSize)
+		stateLabel, rule.Name, rule.Platform, rule.AppVersion, metric, obsStr, rule.Operator, rule.Threshold, inc.SampleSize)
 
 	switch strings.ToLower(rule.WebhookFormat) {
 	case "", "generic":
+		rule.WebhookURL = "" // A callback URL may contain a shared secret.
 		return json.Marshal(map[string]any{
 			"source":   "caliper-apm",
 			"status":   inc.Status,
@@ -119,7 +137,7 @@ func FormatWebhookPayload(rule storage.AlertRule, inc storage.AlertIncident) ([]
 						"tag": "markdown",
 						"content": fmt.Sprintf(
 							"**App**: `%s` (%s / %s)\n**Metric**: `%s`\n**Observed**: `%s` (n=%d)\n**Threshold**: `%s %.2f`\n**Incident**: `%s`",
-							rule.AppID, rule.Platform, rule.AppVersion, rule.MetricID, obsStr, inc.SampleSize, rule.Operator, rule.Threshold, inc.IncidentID,
+							rule.AppID, rule.Platform, rule.AppVersion, metric, obsStr, inc.SampleSize, rule.Operator, rule.Threshold, inc.IncidentID,
 						),
 					},
 				},
@@ -142,7 +160,7 @@ func FormatWebhookPayload(rule storage.AlertRule, inc storage.AlertIncident) ([]
 					"text": map[string]string{
 						"type": "mrkdwn",
 						"text": fmt.Sprintf("*App:* `%s` (`%s` / `%s`)\n*Metric:* `%s` = *%s* (threshold `%s %.2f`, samples: `%d`)",
-							rule.AppID, rule.Platform, rule.AppVersion, rule.MetricID, obsStr, rule.Operator, rule.Threshold, inc.SampleSize),
+							rule.AppID, rule.Platform, rule.AppVersion, metric, obsStr, rule.Operator, rule.Threshold, inc.SampleSize),
 					},
 				},
 			},

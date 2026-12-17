@@ -260,6 +260,7 @@ func main() {
 							// screen timing, rather than counting many views on a single device.
 							first := batchEvents[0]
 							batchEvents = append(batchEvents, firstPage(pageRNG, prof, first, "home_feed"))
+							batchEvents = append(batchEvents, actionExample(first, prof.version, tier)...)
 							batchEvents = append(batchEvents, powerExample(first, platform, adapterSpec.name, prof.version, nativeBatches))
 							if platform == "ios" && adapterSpec.name == "native" && nativeBatches%6 == 0 {
 								batchEvents = append(batchEvents, metricKitExample(first, prof.version, nativeBatches))

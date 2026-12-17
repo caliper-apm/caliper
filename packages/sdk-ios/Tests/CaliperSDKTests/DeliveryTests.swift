@@ -16,6 +16,31 @@ final class DeliveryTests: XCTestCase {
             leaseTTLMS: 60_000, maxEvents24h: cap, enabledCollectors: collectors)
     }
 
+    func testActionRecordsOnePairAndRespectsQuota() throws {
+        let c = makeClient()
+        XCTAssertNil(c.beginAction(name: "open", scene: "feed", budgetMS: 800))
+        c.applyLease(lease(["custom_scene"], cap: 2))
+        XCTAssertNil(c.beginAction(name: "open", scene: "feed", budgetMS: 800, experiment: "prefetch"))
+        let a = try XCTUnwrap(c.beginAction(name: "open", scene: "feed", budgetMS: 800,
+            experiment: "prefetch", variant: "off", deviceTier: "low", networkQuality: "weak"))
+        a.firstFeedback()
+        XCTAssertTrue(a.checkpoint("decode"))
+        XCTAssertFalse(a.transfer(resource: "file/name", wireBytes: 1, disposition: "used"))
+        XCTAssertFalse(a.transfer(resource: "image", wireBytes: 1, disposition: "used", cacheHit: true))
+        XCTAssertTrue(a.transfer(resource: "image", wireBytes: 512, disposition: "after_exit", retry: true))
+        XCTAssertTrue(a.finish("cancelled"))
+        XCTAssertFalse(a.finish("success"))
+        XCTAssertNil(c.beginAction(name: "open", scene: "feed", budgetMS: 800))
+        let events = c.pendingEventsSnapshot()
+        XCTAssertEqual(events.count, 2)
+        let data = try JSONEncoder().encode(events)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let payloads = rows.compactMap { $0["payload"] as? [String: Any] }
+        XCTAssertEqual(payloads.compactMap { $0["status"] as? String }, ["started", "cancelled"])
+        XCTAssertEqual(Set(payloads.compactMap { $0["attempt_id"] as? String }).count, 1)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("wire_bytes"))
+    }
+
     func testRenewalPreservesCapAndHonorsCollectors() {
         let c = makeClient()
         let payload = EventPayload.startup(StartupPayload(totalDurationMS: 400))

@@ -407,7 +407,7 @@ func (s *miniPGWireServer) execSimpleQuery(bw *bufio.Writer, q string) {
 			AppID: vals[0], Platform: vals[1], Env: vals[2], AppVersion: vals[3], BuildNumber: vals[4],
 			GitSHA: vals[5], SymbolID: vals[6], Adapter: vals[7],
 			BinarySizeBytes: parseI64(vals[8]), BinaryArtifactKind: vals[9],
-			Registered: parseBool(vals[10]),
+			Registered:  parseBool(vals[10]),
 			FirstSeenMS: parseI64(vals[11]), LastSeenMS: parseI64(vals[12]), EventCount: parseI64(vals[13]),
 		}
 		key := r.AppID + "|" + r.Platform + "|" + r.Env + "|" + r.AppVersion + "|" + r.BuildNumber
@@ -513,7 +513,7 @@ func (s *miniPGWireServer) execSimpleQuery(bw *bufio.Writer, q string) {
 		r := storage.AlertRule{
 			RuleID: vals[0], Name: vals[1], AppID: vals[2], Platform: vals[3], Env: vals[4], AppVersion: vals[5], Scene: vals[6],
 			MetricID: vals[7], Operator: vals[8], Threshold: parseF64(vals[9]), MinSamples: parseI64(vals[10]),
-			WebhookURL: vals[11], WebhookFormat: vals[12], CooldownSec: parseI64(vals[13]), Enabled: parseBool(vals[14]), UpdatedAtMS: parseI64(vals[15]),
+			WebhookURL: vals[11], WebhookFormat: vals[12], CooldownSec: parseI64(vals[13]), Enabled: parseBool(vals[14]), UpdatedAtMS: parseI64(vals[15]), WindowMinutes: parseI64(vals[16]), MinFailures: parseI64(vals[17]), DelaySeconds: parseI64(vals[18]), JourneyName: vals[19],
 		}
 		s.rules[r.RuleID] = r
 		writePGComplete(bw, "INSERT 0 1")
@@ -534,12 +534,12 @@ func (s *miniPGWireServer) execSimpleQuery(bw *bufio.Writer, q string) {
 		return
 	}
 	if strings.Contains(upper, "FROM CALIPER_ALERT_RULES") {
-		cols := []string{"rule_id", "name", "app_id", "platform", "env", "app_version", "scene", "metric_id", "operator", "threshold", "min_samples", "webhook_url", "webhook_format", "cooldown_sec", "enabled", "updated_at_ms"}
+		cols := []string{"rule_id", "name", "app_id", "platform", "env", "app_version", "scene", "metric_id", "operator", "threshold", "min_samples", "webhook_url", "webhook_format", "cooldown_sec", "enabled", "updated_at_ms", "window_minutes", "min_failures", "delay_seconds", "journey_name"}
 		writePGRowDesc(bw, cols)
 		var n int
 		for _, r := range s.rules {
 			if matchWhere(q, map[string]string{"app_id": r.AppID, "platform": r.Platform}) {
-				writePGDataRow(bw, []any{r.RuleID, r.Name, r.AppID, r.Platform, r.Env, r.AppVersion, r.Scene, r.MetricID, r.Operator, fmt.Sprintf("%g", r.Threshold), i64Str(r.MinSamples), r.WebhookURL, r.WebhookFormat, i64Str(r.CooldownSec), boolStr(r.Enabled), i64Str(r.UpdatedAtMS)})
+				writePGDataRow(bw, []any{r.RuleID, r.Name, r.AppID, r.Platform, r.Env, r.AppVersion, r.Scene, r.MetricID, r.Operator, fmt.Sprintf("%g", r.Threshold), i64Str(r.MinSamples), r.WebhookURL, r.WebhookFormat, i64Str(r.CooldownSec), boolStr(r.Enabled), i64Str(r.UpdatedAtMS), i64Str(r.WindowMinutes), i64Str(r.MinFailures), i64Str(r.DelaySeconds), r.JourneyName})
 				n++
 			}
 		}

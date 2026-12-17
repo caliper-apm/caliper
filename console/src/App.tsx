@@ -22,9 +22,11 @@ import type {
   ReleaseRecord,
 } from './types.ts';
 
-type Tab = 'overview' | 'stability' | 'fluency' | 'resources' | 'power' | 'diagnostics' | 'operations';
+import { ImpactPage } from './pages/ImpactPage.tsx';
 
-const VALID_TABS: Tab[] = ['overview', 'stability', 'fluency', 'resources', 'power', 'diagnostics', 'operations'];
+type Tab = 'impact' | 'waste' | 'overview' | 'stability' | 'fluency' | 'resources' | 'power' | 'diagnostics' | 'operations';
+
+const VALID_TABS: Tab[] = ['impact', 'waste', 'overview', 'stability', 'fluency', 'resources', 'power', 'diagnostics', 'operations'];
 const DEFAULT_SCENES = ['home_feed', 'media_gallery', 'streaming_reader'];
 
 function readInitialQuery() {
@@ -166,7 +168,9 @@ export function App() {
   const navGroups: Array<{ label: string; items: Array<{ id: Tab; label: string; icon: string }> }> = [
     {
       label: t(lang, 'grpOverview'),
-      items: [{ id: 'overview', label: t(lang, 'navOverview'), icon: '◈' }],
+      items: [{ id: 'overview', label: t(lang, 'navOverview'), icon: '◈' },
+        { id: 'impact', label: lang === 'zh' ? '业务体验与转化' : 'Action outcomes', icon: '◎' },
+        { id: 'waste', label: lang === 'zh' ? '无效流量分析' : 'Wasted traffic', icon: '⇣' }],
     },
     {
       label: t(lang, 'grpStability'),
@@ -486,6 +490,12 @@ export function App() {
           </div>
 
           <main className="content">
+            {showPaths && <div className="impact-invite">
+              <strong>{lang === 'zh' ? '视频预取拖慢了首帧吗？' : 'Does prefetch delay playback?'}</strong>
+              {(['impact', 'waste'] as const).map(k => <button type="button" key={k} onClick={() => {
+                setFocus(undefined); setAppVersion('1.1.0'); setTab(k);
+              }}>{k === 'impact' ? (lang === 'zh' ? '比较按时播放率' : 'Compare on-time playback') : (lang === 'zh' ? '查找未播放的下载' : 'Find unused downloads')} ↗</button>)}
+            </div>}
             {showPaths && <PerformanceExamples key={platform + example} filters={filters} lang={lang} refreshTick={refreshTick}
               example={example} version={exampleVersion} onVersion={setExampleVersion}
               onExample={key => {
@@ -529,6 +539,8 @@ export function App() {
             {tab === 'fluency' && (
               <FluencyPage key={JSON.stringify(filters)} focus={activeFocus} filters={filters} refreshTick={refreshTick} lang={lang} />
             )}
+            {(tab === 'impact' || tab === 'waste') && <ImpactPage key={JSON.stringify(filters)} filters={filters} lang={lang}
+              versions={versions} refreshTick={refreshTick} waste={tab === 'waste'} switchTab={setTab} />}
             {tab === 'power' && <PowerPage background={activeFocus === 'power' || activeFocus === 'mcp'} key={JSON.stringify(filters)} filters={filters} lang={lang} refreshTick={refreshTick} />}
             {tab === 'resources' && (
               <ResourcesNetworkPage

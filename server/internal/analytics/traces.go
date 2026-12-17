@@ -19,6 +19,7 @@ type JourneyStageReport struct {
 // CustomJourneyReport exposes Zero-Lie duration quantiles, success rates, and child stage waterfalls
 // for custom business transactions (e.g. article_open_to_readable, feed_refresh_pipeline).
 type CustomJourneyReport struct {
+	SuccessBuckets  []HistogramBucket       `json:"success_duration_buckets,omitempty"`
 	JourneyName     string                  `json:"journey_name"`
 	TotalCount      int64                   `json:"total_count"`
 	SuccessCount    int64                   `json:"success_count"`
@@ -45,6 +46,7 @@ func (e *Engine) CustomJourneys(ctx context.Context, f storage.QueryFilter) ([]C
 	out := make([]CustomJourneyReport, 0, len(aggs))
 	for _, a := range aggs {
 		rep := CustomJourneyReport{
+			SuccessBuckets:  DurationBucketsSlice(a.SuccessHist),
 			JourneyName:     a.JourneyName,
 			TotalCount:      a.TotalCount,
 			SuccessCount:    a.SuccessCount,
@@ -57,6 +59,9 @@ func (e *Engine) CustomJourneys(ctx context.Context, f storage.QueryFilter) ([]C
 			DurationP99:     contract.QuantileDurationSketch(a.DurationSketch, a.DurationHist, 0.99, contract.DefaultDisplayMinSamples),
 			DurationBuckets: DurationBucketsSlice(a.DurationHist),
 			ErrorCodes:      a.ErrorCodes,
+		}
+		if a.MissingSuccessHist || a.DurationHist.Total() == 0 {
+			rep.SuccessBuckets = nil
 		}
 		if a.TotalCount == 0 {
 			rep.MissingReason = contract.MissingNoObservations

@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS caliper_alert_rules (
     updated_at_ms  BIGINT NOT NULL
 );
 
+ALTER TABLE caliper_alert_rules ADD COLUMN IF NOT EXISTS window_minutes BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE caliper_alert_rules ADD COLUMN IF NOT EXISTS min_failures BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE caliper_alert_rules ADD COLUMN IF NOT EXISTS delay_seconds BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE caliper_alert_rules ADD COLUMN IF NOT EXISTS journey_name TEXT NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS caliper_alert_incidents (
     incident_id          TEXT PRIMARY KEY,
     rule_id              TEXT NOT NULL REFERENCES caliper_alert_rules(rule_id) ON DELETE CASCADE,

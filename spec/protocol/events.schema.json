@@ -205,7 +205,27 @@
       "required": ["journey_name", "status"],
       "properties": {
         "journey_name": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "status": { "type": "string", "enum": ["success", "failure", "cancelled", "timeout"] },
+        "status": { "type": "string", "enum": ["started", "success", "failure", "cancelled", "timeout"] },
+        "attempt_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "budget_ms": { "type": "integer", "minimum": 0, "maximum": 600000 },
+        "feedback_ms": { "type": "number", "minimum": 0, "maximum": 600000 },
+        "experiment": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,47}$" },
+        "variant": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,47}$" },
+        "device_tier": { "enum": ["low", "mid", "high"] },
+        "network_quality": { "enum": ["weak", "normal", "offline"] },
+        "transfers": {
+          "type": "array", "maxItems": 16,
+          "items": {
+            "type": "object", "required": ["resource", "disposition"],
+            "properties": {
+              "resource": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,47}$" },
+              "wire_bytes": { "type": "integer", "minimum": 0, "maximum": 1099511627776 },
+              "disposition": { "enum": ["used", "unused_prefetch", "duplicate", "after_exit", "failed_retry", "unknown"] },
+              "retry": { "type": "boolean" },
+              "cache_hit": { "type": "boolean" }
+            }
+          }
+        },
         "duration_ms": { "type": "number", "minimum": 0, "maximum": 600000 },
         "error_code": { "type": "string", "maxLength": 64 }
       }

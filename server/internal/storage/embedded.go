@@ -20,6 +20,7 @@ import (
 )
 
 type rollupKey struct {
+	Journey     string `json:",omitempty"`
 	AppID       string
 	Platform    string
 	Env         string
@@ -53,6 +54,10 @@ type persistedMeta struct {
 // EmbeddedStore is a zero-CGO, WAL-durable, in-process columnar rollup store implementing
 // both AnalyticsStore and MetaStore. Designed for <1s builds and sub-10ms 100k-event queries.
 type EmbeddedStore struct {
+	actions          map[rollupKey][]ImpactPoint
+	recentNetwork    map[rollupKey][]NetworkPoint
+	lastNetworkDay   string
+	lastActionDay    string
 	cohorts          map[cohortKey]*cohortBucket
 	mu               sync.RWMutex
 	dataDir          string
@@ -171,6 +176,8 @@ func OpenEmbedded(dataDir string) (*EmbeddedStore, error) {
 		resources:        make(map[rollupKey]*ResourceAggregate),
 		networks:         make(map[rollupKey]*NetworkAggregate),
 		power:            make(map[powerKey]PowerTotals),
+		actions:          make(map[rollupKey][]ImpactPoint),
+		recentNetwork:    make(map[rollupKey][]NetworkPoint),
 		customScenes:     make(map[rollupKey]*CustomSceneAggregate),
 		screenLoads:      make(map[rollupKey]*ScreenLoadAggregate),
 		issues:           make(map[string]*issueBucket),
@@ -437,6 +444,8 @@ type embeddedSnapshot struct {
 	Resources        []resourceSnapshotEntry           `json:"resources,omitempty"`
 	Networks         []networkSnapshotEntry            `json:"networks,omitempty"`
 	Power            []powerEntry                      `json:"power,omitempty"`
+	Actions          []impactEntry                     `json:"actions,omitempty"`
+	RecentNetwork    []networkEntry                    `json:"recent_network,omitempty"`
 	CustomScenes     []customSceneSnapshotEntry        `json:"custom_scenes,omitempty"`
 	ScreenLoads      []screenLoadSnapshotEntry         `json:"screen_loads,omitempty"`
 	Spans            []SpanRecord                      `json:"spans,omitempty"`
@@ -533,6 +542,12 @@ func (s *EmbeddedStore) compactLocked() error {
 	}
 	for k, v := range s.power {
 		snap.Power = append(snap.Power, powerEntry{k, v})
+	}
+	for k, v := range s.actions {
+		snap.Actions = append(snap.Actions, impactEntry{k, v})
+	}
+	for k, v := range s.recentNetwork {
+		snap.RecentNetwork = append(snap.RecentNetwork, networkEntry{k, v})
 	}
 	for k, v := range s.customScenes {
 		snap.CustomScenes = append(snap.CustomScenes, customSceneSnapshotEntry{Key: k, Value: v})
@@ -670,7 +685,24 @@ func (s *EmbeddedStore) loadSnapshotLocked() error {
 			s.networks[entry.Key] = entry.Value
 		}
 	}
+	for _, entry := range snap.Actions {
+		for _, p := range entry.Points {
+			s.addAction(entry.Key, p)
+		}
+	}
+	for _, entry := range snap.RecentNetwork {
+		for _, p := range entry.Points {
+			s.addNetworkPoint(entry.Key, p)
+		}
+	}
 	for _, entry := range snap.CustomScenes {
+		// Pre-entry snapshots used the journey name as the scene. Never
+		// attribute that history to a real entry or infer a joint distribution.
+		if entry.Key.Journey == "" && entry.Value != nil {
+			entry.Key.Journey = entry.Value.JourneyName
+			entry.Value.MissingSuccessHist = true
+			entry.Key.Scene = ""
+		}
 		if entry.Value != nil {
 			if entry.Value.PolicyIDs == nil {
 				entry.Value.PolicyIDs = map[string]struct{}{}
@@ -903,6 +935,7 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		}
 
 	case protocol.NetworkSummaryPayload:
+		s.addNetworkPoint(baseKey, NetworkPoint{e.OccurredAtMS, p.CallCount, p.FailureCounts.Total()})
 		agg := s.networks[baseKey]
 		if agg == nil {
 			agg = &NetworkAggregate{TransportSamples: map[string]*TransportOpAggregate{}, PolicyIDs: map[string]struct{}{}}
@@ -1023,8 +1056,12 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		}
 		s.power[key].Add(PowerContribution(p))
 	case protocol.CustomScenePayload:
+		s.addAction(baseKey, ImpactPoint{Rate: e.SampleRatePPM, At: e.OccurredAtMS, Install: r.InstallHash, Payload: p})
+		if p.Status == "started" {
+			break
+		}
 		ck := baseKey
-		ck.Scene = p.JourneyName
+		ck.Journey = p.JourneyName
 		agg := s.customScenes[ck]
 		if agg == nil {
 			agg = &CustomSceneAggregate{
@@ -1051,6 +1088,9 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 			agg.ErrorCodes[p.ErrorCode]++
 		}
 		if p.DurationMS != nil {
+			if p.Status == "success" {
+				agg.SuccessHist[contract.DurationBucketIndex(*p.DurationMS)]++
+			}
 			agg.DurationHist[contract.DurationBucketIndex(*p.DurationMS)]++
 			contract.AddToDDSketch(&agg.DurationSketch, *p.DurationMS)
 		}
@@ -1545,9 +1585,7 @@ func (s *EmbeddedStore) QueryCustomScenes(_ context.Context, f QueryFilter) ([]C
 		if agg.JourneyName == protocol.LegacyThermalJourney {
 			continue
 		}
-		sub := f
-		sub.Scene = ""
-		if !matchesFilter(k, sub) {
+		if !matchesFilter(k, f) {
 			continue
 		}
 		dst := grouped[agg.JourneyName]
@@ -1566,6 +1604,8 @@ func (s *EmbeddedStore) QueryCustomScenes(_ context.Context, f QueryFilter) ([]C
 		dst.FailureCount += agg.FailureCount
 		dst.TimeoutCount += agg.TimeoutCount
 		dst.CancelledCount += agg.CancelledCount
+		dst.SuccessHist.Add(agg.SuccessHist)
+		dst.MissingSuccessHist = dst.MissingSuccessHist || agg.MissingSuccessHist
 		dst.DurationHist.Add(agg.DurationHist)
 		contract.MergeDDSketch(&dst.DurationSketch, agg.DurationSketch)
 		for _, stName := range agg.StageOrder {
@@ -1919,6 +1959,9 @@ func (s *EmbeddedStore) GetSymbolContent(ctx context.Context, symbolID string) (
 }
 
 func (s *EmbeddedStore) UpsertAlertRule(_ context.Context, rule AlertRule) (AlertRule, error) {
+	if err := rule.ValidateWindow(); err != nil {
+		return AlertRule{}, err
+	}
 	if rule.RuleID == "" || rule.Name == "" || rule.MetricID == "" {
 		return AlertRule{}, errors.New("rule_id, name, and metric_id are required")
 	}
@@ -2084,7 +2127,7 @@ func (s *EmbeddedStore) ListDimensionValues(_ context.Context, f QueryFilter, di
 		collect(k.Key)
 	}
 	for k := range s.customScenes {
-		if k.Scene == protocol.LegacyThermalJourney {
+		if k.Journey == protocol.LegacyThermalJourney {
 			continue
 		}
 		collect(k)

@@ -188,6 +188,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
     fluency,
     resources,
     power,
+    impact,
     network,
     networkSamples,
     networkSamplesIssues,
@@ -207,6 +208,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
     req(`/v1/analytics/fluency${q}`),
     req(`/v1/analytics/resources${q}`),
     req(`/v1/analytics/power${q}`),
+    req(`/v1/analytics/impact${q}`),
     req(`/v1/analytics/network${q}`),
     req(`/v1/analytics/network/samples${qs({ ...base, limit: 50 })}`),
     req(`/v1/analytics/network/samples${qs({ ...base, only_issues: 'true', limit: 50 })}`),
@@ -261,6 +263,7 @@ async function exportSlice(platform, env, appVersion, adapter, filters = {}) {
     fluency,
     resources,
     power,
+    impact,
     network,
     networkSamples,
     networkSamplesIssues,
@@ -367,6 +370,11 @@ async function main() {
     }
     console.log(`[scopes] ${platform}: ${checked} filter combinations checked`);
     checkPerformanceExamples(platform, slices);
+    const sample = slices[sliceKey('1.1.0')].impact.groups.find(g => g.name === 'open_media' && g.scene === 'home_feed');
+    if (!sample?.total.waste || !sample.devices.low || !sample.networks.weak || !sample.experiments.prefetch?.adaptive ||
+        !sample.experiments.prefetch?.eager || !sample.examples?.[0].stages?.length) {
+      throw new Error(`${platform}: incomplete impact replay`);
+    }
     const scenes = slices[sliceKey('1.1.0', 'flutter')].fluency.scenes || [];
     for (const name of ['flutter_catalog', 'flutter_checkout']) {
       const scene = scenes.find(s => s.scene === name && s.algorithm === 'flutter_frame_timings');

@@ -124,6 +124,7 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("POST /v1/analytics/regressions/scan", h.withPerm(auth.PermReadAnalytics, h.handleScanRegressions))
 	h.mux.HandleFunc("GET /v1/analytics/startup", h.withPerm(auth.PermReadAnalytics, h.handleStartup))
 	h.mux.HandleFunc("GET /v1/analytics/fluency", h.withPerm(auth.PermReadAnalytics, h.handleFluency))
+	h.mux.HandleFunc("GET /v1/analytics/impact", h.withPerm(auth.PermReadAnalytics, h.handleImpact))
 	h.mux.HandleFunc("GET /v1/analytics/power", h.withPerm(auth.PermReadAnalytics, h.handlePower))
 	h.mux.HandleFunc("GET /v1/analytics/resources", h.withPerm(auth.PermReadAnalytics, h.handleResources))
 	h.mux.HandleFunc("GET /v1/analytics/network", h.withPerm(auth.PermReadAnalytics, h.handleNetwork))
@@ -636,6 +637,23 @@ func (h *Handler) handleFluency(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scenes": rep})
+}
+
+func (h *Handler) handleImpact(w http.ResponseWriter, r *http.Request) {
+	f, ok := h.parseFilterOrWriteError(w, r)
+	if !ok {
+		return
+	}
+	rep, err := h.engine.Actions(r.Context(), f)
+	if err == storage.ErrImpactScope {
+		writeError(w, http.StatusUnprocessableEntity, "scope_too_large", err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }
 
 func (h *Handler) handlePower(w http.ResponseWriter, r *http.Request) {

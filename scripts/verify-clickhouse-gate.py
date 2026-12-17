@@ -132,6 +132,39 @@ def run(tmp, expected):
             m = rows[0]["totals"]
             assert m["samples"] == 2 and m["drain_n"] == 1 and m["drop_pp"] == 1, m
             assert m["network_bytes"] == 0 and m["cpu_time_ms"] == 1620 and "wake_lock_ms" not in m, m
+            # The same action name must not combine different entry points.
+            attempt = dict(journey_name="open_media", attempt_id="a"*32, budget_ms=500,
+                           experiment="policy", variant="adaptive", network_quality="weak", device_tier="low")
+            def action(i, scene, **fields):
+                return dict(event_id=f"act-sql-{i}", kind="custom_scene", scene=scene,
+                            occurred_at_ms=gate.NOW-1000+i, contract_version=1, policy_id="actions",
+                            payload=dict(**attempt, **fields))
+            events = [action(0, "feed", status="started"),
+                      action(1, "feed", status="success", duration_ms=600, feedback_ms=40,
+                             transfers=[dict(resource="preview", wire_bytes=700, disposition="unused_prefetch")]),
+                      action(2, "cart", status="timeout", duration_ms=900)]
+            receipt = gate.http(base, "/v1/ingest", dict(schema_version=1, sent_at_ms=gate.NOW,
+                                                       resource=resource, events=events))
+            assert receipt["accepted"] == 3
+            actions = gate.http(base, "/v1/analytics/impact" + query)["groups"]
+            assert len(actions) == 1 and actions[0]["affected"] == 1, actions
+            total = actions[0]["total"]
+            assert total["matched"] == total["completed"] == 1 and total["waste"] == 700 and total["excess_ms"] == 100
+            j = gate.http(base, "/v1/analytics/journeys" + query)["journeys"][0]
+            assert j["total_count"] == j["success_count"] == 1, j
+            assert sum(b["count"] for b in j["success_duration_buckets"]) == 1
+            now_ms = int(time.time()*1000)
+            windows = [dict(event_id="window-"+str(i), kind="network_summary", scene="pay",
+                            occurred_at_ms=now_ms-i*86400000-500, contract_version=1, policy_id="actions",
+                            payload=dict(window_duration_ms=30000, call_count=100,
+                                         failure_counts={"http": 0 if i else 25}, duration_sum_ms=8000,
+                                         duration_buckets=[0,0,0,100]+[0]*15)) for i in (0,1)]
+            gate.http(base, "/v1/ingest", dict(schema_version=1, sent_at_ms=now_ms, resource=resource, events=windows))
+            gate.http(base, "/v1/alerts/rules", dict(app_id=gate.APP,platform="android",env="prod",scene="pay",
+                       rule_id="payment",name="Payment",min_samples=20,window_minutes=5,threshold=85,
+                       metric_id="network_api_success_rate_pct",operator="lt",enabled=True))
+            ev = gate.http(base, "/v1/alerts/rules/payment/evaluate", {})
+            assert ev["state"] == "firing" and ev["window"]["failures"] == 25 and ev["yesterday"]["failures"] == 0, ev
             return results
         finally:
             proc.terminate()

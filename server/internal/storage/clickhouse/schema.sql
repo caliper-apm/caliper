@@ -211,6 +211,11 @@ PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, app_version, journey_name, day_utc, event_id)
 TTL day_utc + INTERVAL 90 DAY;
 
+ALTER TABLE caliper_custom_scene_events ADD COLUMN IF NOT EXISTS scene LowCardinality(String) DEFAULT '';
+ALTER TABLE caliper_custom_scene_events ADD COLUMN IF NOT EXISTS install_hash String DEFAULT '';
+ALTER TABLE caliper_custom_scene_events ADD COLUMN IF NOT EXISTS action_rate UInt32 DEFAULT 0;
+ALTER TABLE caliper_custom_scene_events ADD COLUMN IF NOT EXISTS action_json String DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS caliper_stability_events (
     event_id         String,
     ingested_at_ms   UInt64,

@@ -13,14 +13,17 @@ import (
 
 // EvaluationOutcome captures one rule evaluation pass (including gated / healthy / firing / resolved).
 type EvaluationOutcome struct {
-	RuleID         string                 `json:"rule_id"`
-	RuleName       string                 `json:"rule_name"`
-	State          string                 `json:"state"` // firing | resolved | healthy | gated | disabled
-	ObservedValue  *float64               `json:"observed_value"`
-	SampleSize     int64                  `json:"sample_size"`
-	GateReason     string                 `json:"gate_reason,omitempty"`
-	Incident       *storage.AlertIncident `json:"incident,omitempty"`
-	EvaluatedAtMS  int64                  `json:"evaluated_at_ms"`
+	Window        *storage.WindowCounts  `json:"window,omitempty"`
+	Yesterday     *storage.WindowCounts  `json:"yesterday,omitempty"`
+	WindowMinutes int64                  `json:"window_minutes,omitempty"`
+	RuleID        string                 `json:"rule_id"`
+	RuleName      string                 `json:"rule_name"`
+	State         string                 `json:"state"` // firing | resolved | healthy | gated | disabled
+	ObservedValue *float64               `json:"observed_value"`
+	SampleSize    int64                  `json:"sample_size"`
+	GateReason    string                 `json:"gate_reason,omitempty"`
+	Incident      *storage.AlertIncident `json:"incident,omitempty"`
+	EvaluatedAtMS int64                  `json:"evaluated_at_ms"`
 }
 
 // Engine evaluates Zero-Lie alert rules against live analytical metrics and sends real webhooks.
@@ -94,7 +97,12 @@ func (e *Engine) evaluateRuleLocked(ctx context.Context, rule storage.AlertRule,
 		return out, nil
 	}
 
-	val, n, missing, err := e.readMetric(ctx, rule)
+	val, n, missing, err := e.readMetric(ctx, rule, nowMS, &out)
+	if err == storage.ErrImpactScope {
+		out.State = "gated"
+		out.GateReason = "scope_too_large"
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}
@@ -119,6 +127,11 @@ func (e *Engine) evaluateRuleLocked(ctx context.Context, rule storage.AlertRule,
 	}
 
 	breached := (rule.Operator == "gt" && *val > rule.Threshold) || (rule.Operator == "lt" && *val < rule.Threshold)
+	if breached && out.Window != nil && out.Window.Failures < rule.MinFailures {
+		out.State = "gated"
+		out.GateReason = "insufficient_failures"
+		return out, nil
+	}
 	existing, _ := e.findActiveIncident(ctx, rule.RuleID)
 
 	if breached {
@@ -207,7 +220,7 @@ func (e *Engine) findActiveIncident(ctx context.Context, ruleID string) (*storag
 	return nil, nil
 }
 
-func (e *Engine) readMetric(ctx context.Context, rule storage.AlertRule) (*float64, int64, string, error) {
+func (e *Engine) readMetric(ctx context.Context, rule storage.AlertRule, nowMS int64, out *EvaluationOutcome) (*float64, int64, string, error) {
 	f := storage.QueryFilter{
 		AppID:      rule.AppID,
 		Platform:   rule.Platform,
@@ -308,12 +321,35 @@ func (e *Engine) readMetric(ctx context.Context, rule storage.AlertRule) (*float
 		q := contract.QuantileMemoryMiBSketch(sk, hist, p, rule.MinSamples)
 		return q.Value, q.SampleSize, q.MissingReason, nil
 
-	case "network_api_success_rate_pct":
-		rep, err := e.analytics.Network(ctx, f)
+	case "network_api_success_rate_pct", "journey_success_rate_pct":
+		minutes := rule.WindowMinutes
+		if minutes == 0 {
+			minutes = 15
+		}
+		out.WindowMinutes = minutes
+		read := func(end int64) (storage.WindowCounts, error) {
+			start := end - minutes*60000
+			f.StartDayUTC = time.UnixMilli(start).UTC().Format("2006-01-02")
+			f.EndDayUTC = time.UnixMilli(end).UTC().Format("2006-01-02")
+			if rule.MetricID == "journey_success_rate_pct" {
+				return e.analytics.JourneyWindow(ctx, f, rule.JourneyName, start, end)
+			}
+			return e.store.QueryNetworkWindow(ctx, f, start, end)
+		}
+		end := nowMS - rule.DelaySeconds*1000
+		counts, err := read(end)
 		if err != nil {
 			return nil, 0, "", err
 		}
-		return rep.SuccessRatePct, rep.TotalCalls, rep.MissingReason, nil
+		out.Window = &counts
+		if counts.Total == 0 {
+			return nil, 0, contract.MissingNoObservations, nil
+		}
+		if prior, err := read(end - 86400000); err == nil && prior.Total >= max(1, rule.MinSamples) {
+			out.Yesterday = &prior
+		}
+		pct := 100 * float64(counts.Total-counts.Failures) / float64(counts.Total)
+		return &pct, counts.Total, "", nil
 
 	case "network_api_p90_ms":
 		rep, err := e.analytics.Network(ctx, f)

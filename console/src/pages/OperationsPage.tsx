@@ -34,6 +34,12 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
   const [metricId, setMetricId] = useState('startup_cold_p90_ms');
   const [operator, setOperator] = useState<'gt' | 'lt'>('gt');
   const [threshold, setThreshold] = useState('1000');
+  const [windowMinutes, setWindowMinutes] = useState('15');
+  const [minFailures, setMinFailures] = useState('3');
+  const [delay, setDelay] = useState('0');
+  const [journey, setJourney] = useState('');
+  const isJourney = metricId === 'journey_success_rate_pct';
+  const rolling = isJourney || metricId === 'network_api_success_rate_pct';
   const [minSamples, setMinSamples] = useState('20');
   const [webhookFormat, setWebhookFormat] = useState<'generic' | 'feishu' | 'slack' | 'discord'>('feishu');
   const [webhookUrl, setWebhookUrl] = useState('');
@@ -151,9 +157,11 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
       await api.upsertAlertRule({
         rule_id: id,
         name: ruleName.trim() || metricId,
-        app_id: releases[0]?.app_id || 'dev.caliper.demo',
+        app_id: activeAppId,
         platform: filters.platform,
         env: filters.env,
+        ...(rolling ? { app_version: filters.appVersion, scene: filters.scene, window_minutes: Number(windowMinutes),
+          min_failures: Number(minFailures), delay_seconds: Number(delay), journey_name: isJourney ? journey.trim() : undefined } : {}),
         metric_id: metricId,
         operator,
         threshold: Number(threshold),
@@ -175,7 +183,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
     setStatusMsg('');
     try {
       const res = await api.evaluateAlerts(apiKey || undefined);
-      const summary = res.outcomes.map(o => `${o.rule_id}: ${o.state}${o.gate_reason ? ` (${o.gate_reason})` : ''}`).join(' · ');
+      const summary = res.outcomes.map(o => `${o.rule_id}: ${o.state}${o.window ? ` · ${o.window.failures}/${o.window.total} ${lang === 'zh' ? '未成功' : 'unsuccessful'}` : ''}${o.yesterday ? ` · ${lang === 'zh' ? '昨日同期' : 'Yesterday'} ${o.yesterday.failures}/${o.yesterday.total}` : ''}${o.gate_reason ? ` (${o.gate_reason})` : ''}`).join(' · ');
       setStatusMsg(summary || (lang === 'zh' ? '暂无已启用的告警规则。' : 'No enabled rules.'));
       onMutated();
     } catch (err) {
@@ -376,7 +384,13 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
           <div className="form-grid">
             <label className="field">{lang === 'zh' ? '规则名称' : 'Rule Name'}<input value={ruleName} onChange={e => setRuleName(e.target.value)} required /></label>
             <label className="field">{lang === 'zh' ? '监控指标' : 'Metric'}
-              <select value={metricId} onChange={e => setMetricId(e.target.value)}>
+              <select value={metricId} onChange={e => {
+                const next = e.target.value;
+                setMetricId(next);
+                if (next.endsWith('success_rate_pct')) {
+                  setRuleName(next); setOperator('lt'); setThreshold('95');
+                } else if (rolling) { setRuleName(next); setOperator('gt'); setThreshold('1000'); }
+              }}>
                 <option value="startup_cold_p90_ms">startup_cold_p90_ms</option>
                 <option value="startup_cold_p95_ms">startup_cold_p95_ms</option>
                 <option value="startup_cold_p99_ms">startup_cold_p99_ms</option>
@@ -385,10 +399,18 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
                 <option value="resource_memory_peak_p90_mib">resource_memory_peak_p90_mib</option>
                 <option value="resource_memory_peak_p95_mib">resource_memory_peak_p95_mib</option>
                 <option value="resource_memory_peak_p99_mib">resource_memory_peak_p99_mib</option>
+                <option value="journey_success_rate_pct">journey_success_rate_pct</option>
                 <option value="network_api_success_rate_pct">network_api_success_rate_pct</option>
                 <option value="network_api_p90_ms">network_api_p90_ms</option>
               </select>
             </label>
+            {rolling && <>
+              {isJourney && <label className="field">{lang === 'zh' ? '操作名' : 'Action'}<input value={journey} required maxLength={64} onChange={e => setJourney(e.target.value)} /></label>}
+              <label className="field">{lang === 'zh' ? '最近（分钟）' : 'Window (min)'}<select value={windowMinutes} onChange={e => setWindowMinutes(e.target.value)}><option>5</option><option>15</option></select></label>
+              <label className="field">{lang === 'zh' ? '最少未成功次数' : 'Min unsuccessful'}<input required type="number" min="0" value={minFailures} onChange={e => setMinFailures(e.target.value)} /></label>
+              <label className="field">{lang === 'zh' ? '等待迟到数据（秒）' : 'Ingestion lag (s)'}<input required type="number" min="0" max="300" value={delay} onChange={e => setDelay(e.target.value)} /></label>
+              <div className="card-sub">{lang === 'zh' ? '沿用当前版本及入口' : 'Current version and entry'} · {filters.appVersion || 'All'} / {filters.scene || 'All'}</div>
+            </>}
             <label className="field">{lang === 'zh' ? '条件' : 'Op'}
               <select value={operator} onChange={e => setOperator(e.target.value as 'gt' | 'lt')}>
                 <option value="gt">&gt; 大于</option>
@@ -424,7 +446,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
                       <span className={`badge ${r.enabled ? 'green' : 'slate'}`}>{r.enabled ? (lang === 'zh' ? '启用' : 'ON') : (lang === 'zh' ? '暂停' : 'OFF')}</span>
                       <div className="mono kpi-meta">{r.rule_id}</div>
                     </td>
-                    <td className="mono">{r.metric_id} {r.operator} {r.threshold} (n≥{r.min_samples})</td>
+                    <td className="mono">{r.metric_id} {r.operator} {r.threshold} (n≥{r.min_samples}){r.metric_id.endsWith('success_rate_pct') && <div>{r.journey_name} · {r.app_version || 'All'} / {r.scene || 'All'} · {r.window_minutes || 15} min · {lang === 'zh' ? '未成功' : 'unsuccessful'} ≥ {r.min_failures ?? 0} · {r.delay_seconds || 0}s</div>}</td>
                     <td><span className="badge slate">{r.webhook_format}</span></td>
                     <td>
                       {inc ? (

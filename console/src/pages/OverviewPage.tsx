@@ -35,6 +35,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   const [dimBreakdown, setDimBreakdown] = useState<DimensionSlice[]>([]);
   const [adapterBreakdown, setAdapterBreakdown] = useState<DimensionSlice[]>([]);
   const [compare, setCompare] = useState<CompareReport | null>(null);
+  const [byFrames, setByFrames] = useState(false);
   const [scan, setScan] = useState<RegressionScanReport | null>(null);
   const [gate, setGate] = useState<ReleaseGateReport | null>(null);
   const [copiedGate, setCopiedGate] = useState(false);
@@ -695,6 +696,9 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
               <h2 className="card-title">{t(lang, 'scannerTitle')} (α = {scan.alpha})</h2>
               <p className="card-sub">{t(lang, 'scannerSub')}</p>
             </div>
+            <button className="btn" aria-pressed={byFrames} onClick={() => setByFrames(!byFrames)}>
+              {byFrames ? (lang === 'zh' ? '按回归分排序' : 'Sort by severity') : (lang === 'zh' ? '按新增卡顿帧排序' : 'Sort by excess frames')}
+            </button>
             <span className={`badge ${scan.regressed_count > 0 ? 'red' : 'green'}`}>
               {scan.regressed_count} {lang === 'zh' ? '项显著回归' : 'significant regressions'}
             </span>
@@ -707,12 +711,13 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                   <th>{lang === 'zh' ? '指标' : 'Metric'}</th>
                   <th>{lang === 'zh' ? '变化幅度' : 'Delta'}</th>
                   <th>p-value</th>
-                  <th>{lang === 'zh' ? '影响分' : 'Impact'}</th>
+                  <th>{lang === 'zh' ? '回归分' : 'Severity'}</th>
+                  <th title={lang === 'zh' ? '当前帧数 × 卡顿率差值' : 'Current frames × change in jank rate'}>{lang === 'zh' ? '估计新增卡顿帧' : 'Est. excess frames'}</th>
                   <th>{lang === 'zh' ? '状态' : 'Status'}</th>
                 </tr>
               </thead>
               <tbody>
-                {scan.findings.slice(0, 10).map((f, idx) => (
+                {(byFrames ? [...scan.findings].sort((a,b) => (b.excess_jank_frames ?? -Infinity) - (a.excess_jank_frames ?? -Infinity)) : scan.findings).slice(0, 10).map((f, idx) => (
                   <tr
                     key={`${f.scope}-${f.comparison.metric_id}-${idx}`}
                     className={f.scene && onDrillScene ? 'clickable' : undefined}
@@ -727,6 +732,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
                     <td className="mono">{formatDelta(f.comparison.absolute_delta, f.comparison.unit, f.comparison.relative_pct)}</td>
                     <td className="mono">{formatPValue(f.comparison.p_value)}</td>
                     <td className="mono"><strong>{f.impact_score.toFixed(1)}</strong></td>
+                    <td className="mono">{f.excess_jank_frames?.toLocaleString() ?? '—'}</td>
                     <td>
                       <span className={`badge ${f.comparison.status === 'regressed' ? 'red' : 'green'}`}>
                         {f.comparison.status}

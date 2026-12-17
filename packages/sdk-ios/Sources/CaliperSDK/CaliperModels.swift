@@ -507,14 +507,28 @@ public struct SceneStage: Codable, Sendable {
 
 public struct CustomScenePayload: Codable, Sendable {
     public let journeyName: String
-    public let status: String
-    public let durationMS: Double?
-    public let errorCode: String?
-    public let stages: [SceneStage]?
+    public internal(set) var status: String
+    public internal(set) var durationMS: Double?
+    public internal(set) var errorCode: String?
+    public internal(set) var stages: [SceneStage]?
+
+    public internal(set) var attemptID: String?
+    public internal(set) var budgetMS: Int?
+    public internal(set) var feedbackMS: Double?
+    public internal(set) var experiment: String?
+    public internal(set) var variant: String?
+    public internal(set) var deviceTier: String?
+    public internal(set) var networkQuality: String?
+    public internal(set) var transfers: [CaliperTransfer]?
 
     enum CodingKeys: String, CodingKey {
         case journeyName = "journey_name"
-        case status
+        case status, experiment, variant, transfers
+        case attemptID = "attempt_id"
+        case budgetMS = "budget_ms"
+        case feedbackMS = "feedback_ms"
+        case deviceTier = "device_tier"
+        case networkQuality = "network_quality"
         case durationMS = "duration_ms"
         case errorCode = "error_code"
         case stages

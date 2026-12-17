@@ -529,6 +529,7 @@ export interface RegressionFinding {
   scene?: string;
   algorithm?: string;
   impact_score: number;
+  excess_jank_frames?: number;
   comparison: MetricComparison;
 }
 
@@ -716,6 +717,10 @@ export interface CompareReport {
 }
 
 export interface AlertRule {
+  window_minutes?: number;
+  min_failures?: number;
+  delay_seconds?: number;
+  journey_name?: string;
   rule_id: string;
   name: string;
   app_id: string;

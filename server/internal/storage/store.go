@@ -57,7 +57,8 @@ type IngestResult struct {
 
 // QueryFilter scopes analytical reads by app, platform, release, date range, and scene.
 type QueryFilter struct {
-	GateBreakdown bool // request distinct model and fatal issue counts for a release gate
+	JourneyName   string // optional action selector for rolling alerts
+	GateBreakdown bool   // request distinct model and fatal issue counts for a release gate
 	AppID         string
 	Platform      string // "android" | "ios"
 	Env           string // default "prod"
@@ -191,19 +192,21 @@ type NetworkTransportSample struct {
 
 // CustomSceneAggregate holds mergeable Zero-Lie histograms and DDSketches for custom business journey traces.
 type CustomSceneAggregate struct {
-	JourneyName    string
-	TotalCount     int64
-	SuccessCount   int64
-	FailureCount   int64
-	TimeoutCount   int64
-	CancelledCount int64
-	DurationHist   contract.Histogram
-	DurationSketch *contract.DDSketch
-	StageHists     map[string]contract.Histogram
-	StageSketches  map[string]*contract.DDSketch
-	StageOrder     []string
-	ErrorCodes     map[string]int64
-	PolicyIDs      map[string]struct{}
+	SuccessHist        contract.Histogram
+	MissingSuccessHist bool
+	JourneyName        string
+	TotalCount         int64
+	SuccessCount       int64
+	FailureCount       int64
+	TimeoutCount       int64
+	CancelledCount     int64
+	DurationHist       contract.Histogram
+	DurationSketch     *contract.DDSketch
+	StageHists         map[string]contract.Histogram
+	StageSketches      map[string]*contract.DDSketch
+	StageOrder         []string
+	ErrorCodes         map[string]int64
+	PolicyIDs          map[string]struct{}
 }
 
 // TransportOpAggregate summarizes per-operation Native DNS/TCP/TLS/TTFB/Body observations.
@@ -494,6 +497,8 @@ type DailyTrendPoint struct {
 
 // AnalyticsStore is the pluggable OLAP ingestion and query interface.
 type AnalyticsStore interface {
+	QueryActions(ctx context.Context, f QueryFilter, after, until int64) ([]ActionRow, error)
+	QueryNetworkWindow(ctx context.Context, f QueryFilter, after, until int64) (WindowCounts, error)
 	QueryCohorts(ctx context.Context, f QueryFilter) (Cohorts, error)
 	IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) (IngestResult, error)
 	QueryStartup(ctx context.Context, f QueryFilter) (StartupAggregate, error)
@@ -539,6 +544,10 @@ type SymbolRecord struct {
 
 // AlertRule defines a threshold-based alert rule with explicit Zero-Lie minimum sample gate.
 type AlertRule struct {
+	WindowMinutes int64   `json:"window_minutes,omitempty"`
+	MinFailures   int64   `json:"min_failures,omitempty"`
+	DelaySeconds  int64   `json:"delay_seconds,omitempty"`
+	JourneyName   string  `json:"journey_name,omitempty"`
 	RuleID        string  `json:"rule_id"`
 	Name          string  `json:"name"`
 	AppID         string  `json:"app_id"`

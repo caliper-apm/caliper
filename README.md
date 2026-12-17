@@ -4,9 +4,9 @@
 
 **Open-source, self-hosted mobile APM for Android, iOS, React Native and Flutter**
 
-Measure the impact of every performance change.
+**Find performance problems that interrupt user actions, uncover wasted downloads and measure the effect of a fix.**
 
-Which objects hold memory? What keeps running in the background? Why do successful HTTP requests still leave users stuck? Trace the evidence to a scene or function and compare the same experience across releases.
+Do people still wait when playback takes two seconds longer? How much prefetched content goes unwatched? Start with an entry point, device tier or network condition, then inspect individual actions, requests, stack samples and release changes.
 
 **[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo) · [Self-host](docs/self-hosting.md)
 
@@ -18,6 +18,21 @@ Which objects hold memory? What keeps running in the background? Why do successf
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
 </div>
+
+## Can better prefetching improve playback and reduce traffic?
+
+Explore 14 days of simulated Android traffic. In the home feed, `open_media` starts with a tap and succeeds when the first frame appears. The time budget is 1.5 seconds.
+
+| Question | Baseline 1.0.0 | Regression 1.1.0 | Fix 1.2.0 |
+| --- | ---: | ---: | ---: |
+| [How often did playback start on time?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=impact&version=1.1.0&scene=home_feed) | 95.5% | **33.0%** | 98.7% |
+| [How much traffic went to waste?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 8.5% | **44.9%** | 8.1% |
+
+Of 193 starts in the regression, 188 have a recorded outcome and 62 met the budget. Five unmatched starts remain separate. Select `next_clip` to inspect 109.84 MiB of unused prefetch. Compare two strategies within one build, check low-tier devices and weak networks, then inspect the stages of an individual attempt.
+
+[Inspect iOS outcomes](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&platform=ios&tab=impact&version=1.1.0&scene=home_feed) · [Inspect iOS downloads](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&platform=ios&tab=waste&version=1.1.0&scene=home_feed) · [Instrument Android and iOS and configure rolling alerts](docs/impact.md#english)
+
+On-time rate uses timed terminal events. Waste share uses measured response-body bytes. These comparisons are observational. The new `beginAction` APIs are source previews pending device benchmarks and are absent from the published `1.12.1` SDKs. Enable `custom_scene` and supply usage labels in the app.
 
 ## Start with a user problem
 

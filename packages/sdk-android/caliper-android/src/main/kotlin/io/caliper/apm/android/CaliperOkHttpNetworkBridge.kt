@@ -221,6 +221,7 @@ class CaliperOkHttpEventListener(
 
     override fun responseBodyEnd(call: Call, byteCount: Long) {
         respBodyEndNs = System.nanoTime()
+        runCatching { call.request().tag(CaliperDownload::class.java)?.onNetworkBody(byteCount) }
         delegate?.responseBodyEnd(call, byteCount)
     }
 

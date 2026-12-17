@@ -4,9 +4,9 @@
 
 **开源、可自托管的移动端性能分析与体验优化平台**
 
-让每一次性能优化，都有据可依。
+**找出影响用户完成操作的性能问题，定位浪费的资源，验证优化效果。**
 
-图片缓存为什么一直占着内存？应用退到后台后，哪些任务还在跑？请求返回了，为什么用户仍然操作失败？Caliper 把这些问题关联到具体场景、代码和版本，帮你决定先改哪里，再验证改动效果。支持 Android、iOS、React Native 和 Flutter。
+视频首帧晚了两秒，用户还会等吗？预取的内容有多少从未播放？从入口、设备和网络找到受影响的用户群，再看单次操作、请求、采样栈和版本差异。支持 Android、iOS、React Native 和 Flutter。
 
 **[在线体验](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo) · [自托管部署](docs/self-hosting.md)
 
@@ -18,6 +18,21 @@
 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
 </div>
+
+## 一次视频预取优化，能同时改善播放和流量吗？
+
+用 14 天模拟数据试一次。打开 Android 首页的 `open_media`，比较三个版本。每次操作从点击开始，首帧出现算成功，时间预算为 1.5 秒。
+
+| 想回答的问题 | 基线 1.0.0 | 问题版 1.1.0 | 修复版 1.2.0 |
+| --- | ---: | ---: | ---: |
+| [有多少次按时开始播放？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tab=impact&version=1.1.0&scene=home_feed) | 95.5% | **33.0%** | 98.7% |
+| [下载的流量有多少被浪费？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 8.5% | **44.9%** | 8.1% |
+
+问题版有 193 次开始，188 次记录到结果，其中 62 次按时播放。另有 5 次缺少结果，单独列出。点开 `next_clip`，可以看到 109.84 MiB 的预取内容没有用到。切到同版本实验，对比两种预取策略，再检查弱网、低端机和单次操作的阶段耗时。
+
+[查看 iOS 操作结果](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&platform=ios&tab=impact&version=1.1.0&scene=home_feed) · [查看 iOS 无效下载](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&platform=ios&tab=waste&version=1.1.0&scene=home_feed) · [Android 和 iOS 接入、统计口径与分钟告警](docs/impact.md)
+
+按时播放率以已记录耗时的终态为分母，浪费占比以测得的响应体字节为分母。示例只展示观测差异。新增 `beginAction` 接口提供双端源码预览，尚未包含在 `1.12.1`。应用需启用 `custom_scene` 并标记资源用途。
 
 ## 从一个用户问题，找到值得改的代码
 

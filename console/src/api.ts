@@ -180,6 +180,9 @@ const liveApi = {
     return JSON.parse(response.result.content[0].text);
   },
 
+  impact: (f: GlobalFilters) =>
+    requestJson<import('./impact.ts').ImpactReport>(`/v1/analytics/impact${filterQuery(f)}`),
+
   power: (f: GlobalFilters) =>
     requestJson<import('./power.ts').PowerReport>(`/v1/analytics/power${filterQuery(f)}`),
 
@@ -395,7 +398,7 @@ const liveApi = {
     ),
 
   evaluateAlerts: (apiKey?: string) =>
-    requestJson<{ outcomes: Array<{ rule_id: string; state: string; gate_reason?: string; sample_size: number }> }>(
+    requestJson<{ outcomes: Array<{ rule_id: string; state: string; gate_reason?: string; sample_size: number; window?: {total:number; failures:number}; yesterday?: {total:number; failures:number} }> }>(
       '/v1/alerts/evaluate',
       {
         method: 'POST',

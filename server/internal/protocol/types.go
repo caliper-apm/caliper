@@ -255,11 +255,19 @@ type SceneStage struct {
 // CustomScenePayload tracks arbitrary business journeys with explicit start/terminal outcome
 // and optional ordered child stage durations for multi-stage waterfall attribution.
 type CustomScenePayload struct {
-	JourneyName string       `json:"journey_name"`
-	Status      string       `json:"status"` // "success" | "failure" | "cancelled" | "timeout"
-	DurationMS  *float64     `json:"duration_ms,omitempty"`
-	ErrorCode   string       `json:"error_code,omitempty"`
-	Stages      []SceneStage `json:"stages,omitempty"`
+	AttemptID      string       `json:"attempt_id,omitempty"`
+	BudgetMS       int          `json:"budget_ms,omitempty"`
+	FeedbackMS     *float64     `json:"feedback_ms,omitempty"`
+	Experiment     string       `json:"experiment,omitempty"`
+	Variant        string       `json:"variant,omitempty"`
+	DeviceTier     string       `json:"device_tier,omitempty"`
+	NetworkQuality string       `json:"network_quality,omitempty"`
+	Transfers      []Transfer   `json:"transfers,omitempty"`
+	JourneyName    string       `json:"journey_name"`
+	Status         string       `json:"status"` // "success" | "failure" | "cancelled" | "timeout"
+	DurationMS     *float64     `json:"duration_ms,omitempty"`
+	ErrorCode      string       `json:"error_code,omitempty"`
+	Stages         []SceneStage `json:"stages,omitempty"`
 }
 
 // ProfileStackSample holds one folded root-to-leaf callstack and sample count for CPU flamegraphs.
@@ -648,7 +656,7 @@ func ValidateEvent(e *Event) (any, error) {
 			return nil, errors.New("journey_name is required")
 		}
 		switch p.Status {
-		case "success", "failure", "cancelled", "timeout":
+		case "started", "success", "failure", "cancelled", "timeout":
 		default:
 			return nil, fmt.Errorf("invalid custom_scene status %q", p.Status)
 		}
@@ -665,6 +673,9 @@ func ValidateEvent(e *Event) (any, error) {
 			if !isFiniteNonNeg(st.DurationMS) || st.DurationMS > 600_000 {
 				return nil, errors.New("custom_scene stage duration_ms out of bounds")
 			}
+		}
+		if err := validateImpact(p); err != nil {
+			return nil, err
 		}
 		if p.JourneyName == LegacyThermalJourney {
 			return legacyPower(p), nil

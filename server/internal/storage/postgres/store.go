@@ -406,6 +406,9 @@ ON CONFLICT (app_id, platform, env) DO UPDATE SET
 // ===== Alert Rules & Incidents =====
 
 func (s *Store) UpsertAlertRule(ctx context.Context, rule storage.AlertRule) (storage.AlertRule, error) {
+	if err := rule.ValidateWindow(); err != nil {
+		return storage.AlertRule{}, err
+	}
 	if rule.RuleID == "" {
 		rule.RuleID = "rule-" + randomHexSuffix(6)
 	}
@@ -420,8 +423,8 @@ func (s *Store) UpsertAlertRule(ctx context.Context, rule storage.AlertRule) (st
 INSERT INTO caliper_alert_rules (
     rule_id, name, app_id, platform, env, app_version, scene,
     metric_id, operator, threshold, min_samples, webhook_url, webhook_format,
-    cooldown_sec, enabled, updated_at_ms
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+    cooldown_sec, enabled, updated_at_ms, window_minutes, min_failures, delay_seconds, journey_name
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
 ON CONFLICT (rule_id) DO UPDATE SET
     name           = EXCLUDED.name,
     app_id         = EXCLUDED.app_id,
@@ -435,13 +438,14 @@ ON CONFLICT (rule_id) DO UPDATE SET
     min_samples    = EXCLUDED.min_samples,
     webhook_url    = EXCLUDED.webhook_url,
     webhook_format = EXCLUDED.webhook_format,
+    window_minutes = EXCLUDED.window_minutes, min_failures = EXCLUDED.min_failures, delay_seconds = EXCLUDED.delay_seconds, journey_name = EXCLUDED.journey_name,
     cooldown_sec   = EXCLUDED.cooldown_sec,
     enabled        = EXCLUDED.enabled,
     updated_at_ms  = EXCLUDED.updated_at_ms`
 	if _, err := s.db.ExecContext(ctx, q,
 		rule.RuleID, rule.Name, rule.AppID, rule.Platform, rule.Env, rule.AppVersion, rule.Scene,
 		rule.MetricID, rule.Operator, rule.Threshold, rule.MinSamples, rule.WebhookURL, rule.WebhookFormat,
-		rule.CooldownSec, rule.Enabled, rule.UpdatedAtMS,
+		rule.CooldownSec, rule.Enabled, rule.UpdatedAtMS, rule.WindowMinutes, rule.MinFailures, rule.DelaySeconds, rule.JourneyName,
 	); err != nil {
 		return storage.AlertRule{}, err
 	}
@@ -461,7 +465,7 @@ func (s *Store) ListAlertRules(ctx context.Context, appID, platform string) ([]s
 		{"app_id", appID},
 		{"platform", platform},
 	})
-	q := `SELECT rule_id, name, app_id, platform, env, app_version, scene, metric_id, operator, threshold, min_samples, webhook_url, webhook_format, cooldown_sec, enabled, updated_at_ms
+	q := `SELECT rule_id, name, app_id, platform, env, app_version, scene, metric_id, operator, threshold, min_samples, webhook_url, webhook_format, cooldown_sec, enabled, updated_at_ms, window_minutes, min_failures, delay_seconds, journey_name
 FROM caliper_alert_rules` + where + ` ORDER BY updated_at_ms DESC`
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -474,7 +478,7 @@ FROM caliper_alert_rules` + where + ` ORDER BY updated_at_ms DESC`
 		if err := rows.Scan(
 			&r.RuleID, &r.Name, &r.AppID, &r.Platform, &r.Env, &r.AppVersion, &r.Scene,
 			&r.MetricID, &r.Operator, &r.Threshold, &r.MinSamples, &r.WebhookURL, &r.WebhookFormat,
-			&r.CooldownSec, &r.Enabled, &r.UpdatedAtMS,
+			&r.CooldownSec, &r.Enabled, &r.UpdatedAtMS, &r.WindowMinutes, &r.MinFailures, &r.DelaySeconds, &r.JourneyName,
 		); err != nil {
 			return nil, err
 		}

@@ -119,6 +119,19 @@ func TestRealPostgreSQLMultiReplicaHA(t *testing.T) {
 	}
 
 	// 5. Alert Rules + Incidents (NULL & non-NULL DOUBLE PRECISION/BIGINT) + real ON DELETE CASCADE
+	rolling := storage.AlertRule{RuleID: "rolling-" + tag, Name: "Playback", AppID: appID, Platform: "ios", Env: "prod",
+		MetricID: "journey_success_rate_pct", JourneyName: "play", Scene: "feed", Operator: "lt", Threshold: 95, MinSamples: 20,
+		WindowMinutes: 5, MinFailures: 3, DelaySeconds: 30, Enabled: true}
+	if _, err := replicaA.UpsertAlertRule(ctx, rolling); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := replicaB.ListAlertRules(ctx, appID, "ios")
+	if err != nil || len(rules) != 1 || rules[0].WindowMinutes != 5 || rules[0].MinFailures != 3 || rules[0].DelaySeconds != 30 || rules[0].JourneyName != "play" {
+		t.Fatal(rules, err)
+	}
+	if err := replicaB.DeleteAlertRule(ctx, rolling.RuleID); err != nil {
+		t.Fatal(err)
+	}
 	ruleID := "rule-" + tag
 	if _, err := replicaA.UpsertAlertRule(ctx, storage.AlertRule{
 		RuleID: ruleID, Name: "Real PG Jank Gate", AppID: appID, Platform: "android", Env: "prod",
