@@ -3,6 +3,7 @@ package collector
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -497,5 +498,33 @@ func TestSessionTimelineRoutesAndAudit(t *testing.T) {
 	}
 	if !foundSessionAudit {
 		t.Fatalf("expected audit log entry with target_type=session_id for %s, got %+v", sessionA, auditResp.AuditLogs)
+	}
+}
+
+func TestStallSampleUsesItsOwnBuildEvenWithoutVersionFilter(t *testing.T) {
+	store, err := storage.OpenEmbedded("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	h := NewHandler(store, store, Config{})
+	m := storage.SymbolRecord{AppID: "dev.caliper.feed", Platform: "ios", Env: "dev", AppVersion: "1.0", BuildNumber: "10", SymbolID: "feed-10", SHA256: "feed-10-sha", Kind: "dsym"}
+	if _, err = store.SaveSymbol(context.Background(), m, []byte(`[{"address":"0x5700","size":4,"symbol":"draw","file":"src/Feed.swift","line":16}]`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, build := range []string{"10", "11"} {
+		body := `{"schema_version":1,"sent_at_ms":1763540000000,"resource":{"app_id":"dev.caliper.feed","platform":"ios","env":"dev","app_version":"1.0","build_number":"` + build + `","adapter":"native","sdk_name":"caliper-ios","sdk_version":"1.0","install_hash":"fedcba9876543210"},"events":[
+  {"event_id":"feed-ios-stall-` + build + `","kind":"fluency_window","occurred_at_ms":1763539990000,"scene":"feed","contract_version":1,"payload":{"algorithm":"ios_display_link","window_duration_ms":450,"frame_count":15,"jank_frame_count":1,"stall_stack":["legacy"],"stall_frames":[{"symbol":"raw","address":"0x5704","address_kind":"return","module":"Feed"}]}}]}`
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/ingest", strings.NewReader(body)))
+		if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"accepted":1`) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/analytics/fluency?app_id=dev.caliper.feed&platform=ios&env=dev", nil))
+	s := w.Body.String()
+	if !strings.Contains(s, `"stall_window_count":2`) || strings.Count(s, "Feed.swift:16") != 1 || strings.Count(s, "raw [0x5704]") != 1 || strings.Contains(s, "legacy") {
+		t.Fatalf("unexpected response %d %s", w.Code, s)
 	}
 }

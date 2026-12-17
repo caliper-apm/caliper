@@ -44,6 +44,8 @@ swift run --package-path examples/first-event/swift FirstEvent
 
 看到「已收到事件」后，点击 **查看启动样本**。检查成功启动次数，再看启动耗时分布。只有一条样本时，P90 暂时留空。Flutter 和 React Native 项目还可对照[跨端演示](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=flutter)，确认技术栈筛选位置。
 
+展开 **接入自检**，核对所选应用、平台在 `dev` 中收到的渲染帧、带栈窗口、完全展示、业务旅程和网络数据。**策略关闭** 时，点击 **查看采样策略** 核对开关。例如，100% 采样仍需单独启用 `custom_scene` 才能记录业务旅程。保存后等待设备续租，重新触发操作，再点 **重新检查**。**未观察到** 只说明尚无对应记录，单次掉帧也未必有同窗口堆栈。历史计数覆盖所有版本和安装。
+
 页面等待期间每 2.5 秒检查一次。也可以直接查看 `event_count`，iOS 请把 `android` 换为 `ios`。
 
 ```bash

@@ -76,6 +76,9 @@ func (s *Service) ResolveFrames(ctx context.Context, scope LookupScope, frames [
 		frameResolved := false
 		var extraFrames []protocol.StackFrame
 		for _, b := range bundles {
+			if f.AddressKind != "" && (b.kind == "r8_mapping" || b.kind == "hermes_sourcemap") {
+				continue
+			}
 			switch b.kind {
 			case "r8_mapping":
 				if sym, file, ln, ok := b.r8.ResolveFrame(f.Symbol, f.Line); ok {
@@ -112,6 +115,9 @@ func (s *Service) ResolveFrames(ctx context.Context, scope LookupScope, frames [
 						continue
 					}
 				} else {
+					if b.kind == "dsym" && f.BuildID != "" && normalizeBuildID(b.nativeTbl.BuildUUID) == "" {
+						continue
+					}
 					if !buildIDCompatible(f.BuildID, b.nativeTbl.BuildUUID) || !nativeModuleMatches(f.Module, b.nativeTbl.ModuleName) {
 						continue
 					}
@@ -124,7 +130,7 @@ func (s *Service) ResolveFrames(ctx context.Context, scope LookupScope, frames [
 					}
 				}
 				if addr != "" {
-					isReturnAddr := b.kind == "flutter_dwarf" && i > 0
+					isReturnAddr := f.AddressKind == "return" || (f.AddressKind == "" && b.kind == "flutter_dwarf" && i > 0)
 					if chain, ok := b.nativeTbl.ResolveAddressChainAdjusted(addr, isReturnAddr); ok && len(chain) > 0 {
 						first := chain[0]
 						if first.Symbol != "" {

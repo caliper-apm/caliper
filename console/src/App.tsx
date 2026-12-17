@@ -495,7 +495,11 @@ export function App() {
               onInspect={inspectExample} onScenario={launchScenario} />}
             {replay && !showPaths && !IS_DEMO_MODE && <button className="demo-back" onClick={() => launchScenario()}>← {t(lang, 'allExamples')}</button>}
             {init.setup && <FirstEvent key={'receipt-' + platform + env} app={init.setup} platform={platform} lang={lang}
-              dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt}
+              dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt} refresh={refreshTick}
+              onPolicy={() => {
+                setTab('operations');
+                requestAnimationFrame(() => document.getElementById('sampling-policy')?.scrollIntoView({ block: 'center' }));
+              }}
               onInspect={tab === 'fluency' && !hasActiveSubFilters ? undefined : () => {
                 resetFilters();
                 setTab('fluency');

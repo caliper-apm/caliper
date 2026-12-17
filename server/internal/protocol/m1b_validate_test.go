@@ -141,3 +141,22 @@ func TestValidateScreenLoadSpanAndDiagnosticArtifact(t *testing.T) {
 		}
 	}
 }
+
+func TestFluencyStallFrameBounds(t *testing.T) {
+	valid := StackFrame{Module: "Gallery", Symbol: "draw", Address: "0x5704", AddressKind: "return"}
+	for _, tc := range []struct {
+		frames []StackFrame
+		ok     bool
+	}{
+		{[]StackFrame{valid}, true},
+		{[]StackFrame{{Symbol: "draw", Address: "not-an-address"}}, false},
+		{[]StackFrame{{Symbol: "draw", AddressKind: "lr"}}, false},
+		{[]StackFrame{{Symbol: strings.Repeat("x", 257)}}, false},
+		{append(make([]StackFrame, 32), valid), false},
+	} {
+		ev := mkEvent(KindFluencyWindow, FluencyWindowPayload{Algorithm: "ios_display_link", WindowDurationMS: 300, FrameCount: 2, StallFrames: tc.frames})
+		if _, err := ValidateEvent(&ev); (err == nil) != tc.ok {
+			t.Fatalf("unexpected result for %d frames: %v", len(tc.frames), err)
+		}
+	}
+}

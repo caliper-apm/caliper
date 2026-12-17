@@ -857,11 +857,13 @@ func (s *EmbeddedStore) applyEventLocked(r protocol.Resource, e protocol.Event, 
 		if len(p.FrameDurationBuckets) == contract.HistogramBucketCount {
 			_ = agg.FrameDurationHist.AddSlice(p.FrameDurationBuckets)
 		}
-		if len(p.StallStack) > 0 {
+		if len(p.StallStack) > 0 || len(p.StallFrames) > 0 {
 			agg.StallWindowCount++
-			if len(agg.SampleStallStacks) < 5 {
-				cp := append([]string(nil), p.StallStack...)
-				agg.SampleStallStacks = append(agg.SampleStallStacks, cp)
+			if len(agg.StallSamples) < 5 {
+				agg.StallSamples = append(agg.StallSamples, StallSample{
+					AppID: r.AppID, Platform: r.Platform, AppVersion: r.AppVersion, BuildNumber: r.BuildNumber,
+					Lines: append([]string(nil), p.StallStack...), Frames: append([]protocol.StackFrame(nil), p.StallFrames...),
+				})
 			}
 		}
 
@@ -1342,9 +1344,9 @@ func (s *EmbeddedStore) QueryFluency(_ context.Context, f QueryFilter) ([]Fluenc
 		dst.RasterJankFrames += agg.RasterJankFrames
 		dst.FrameDurationHist.Add(agg.FrameDurationHist)
 		dst.StallWindowCount += agg.StallWindowCount
-		for _, stack := range agg.SampleStallStacks {
-			if len(dst.SampleStallStacks) < 5 {
-				dst.SampleStallStacks = append(dst.SampleStallStacks, stack)
+		for _, stack := range agg.StallSamples {
+			if len(dst.StallSamples) < 5 {
+				dst.StallSamples = append(dst.StallSamples, stack)
 			}
 		}
 		for pid := range agg.PolicyIDs {

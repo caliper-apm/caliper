@@ -261,10 +261,19 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 			}
 			hasStall := uint8(0)
 			stack := p.StallStack
-			if len(stack) > 0 {
-				hasStall = 1
-			} else {
+			if stack == nil {
 				stack = []string{}
+			}
+			var framesJSON string
+			if len(p.StallFrames) > 0 {
+				raw, err := json.Marshal(p.StallFrames)
+				if err != nil {
+					return storage.IngestResult{}, err
+				}
+				framesJSON = string(raw)
+			}
+			if len(stack) > 0 || framesJSON != "" {
+				hasStall = 1
 			}
 			tableRows["caliper_fluency_events"] = append(tableRows["caliper_fluency_events"], map[string]any{
 				"event_id":                ev.EventID,
@@ -292,6 +301,7 @@ func (s *Store) IngestBatch(ctx context.Context, batch *protocol.BatchEnvelope) 
 				"has_stall_stack":         hasStall,
 				"frame_buckets":           fb[:],
 				"stall_stack":             stack,
+				"stall_frames_json":       framesJSON,
 			})
 
 		case protocol.ResourceWindowPayload:
@@ -834,7 +844,7 @@ SELECT
     sum(raster_jank_frame_count) AS raster_jank_frames,
     sum(has_stall_stack) AS stall_window_count,
     sumForEach(frame_buckets) AS frame_buckets,
-    groupArrayIf(5)(stall_stack, has_stall_stack = 1) AS sample_stall_stacks,
+    groupArrayIf(5)(arrayConcat([toString(app_id), toString(platform), toString(app_version), toString(build_number), stall_frames_json], stall_stack), has_stall_stack = 1) AS sample_stall_stacks,
     groupUniqArray(policy_id) AS policy_ids
 FROM %s.caliper_fluency_events FINAL
 WHERE %s
@@ -869,6 +879,19 @@ FORMAT JSON`, s.database, where)
 				pids[pid] = struct{}{}
 			}
 		}
+		var samples []storage.StallSample
+		for _, row := range r.SampleStallStacks {
+			if len(row) < 5 {
+				return nil, fmt.Errorf("invalid stall sample scope")
+			}
+			sample := storage.StallSample{AppID: row[0], Platform: row[1], AppVersion: row[2], BuildNumber: row[3], Lines: row[5:]}
+			if row[4] != "" {
+				if err := json.Unmarshal([]byte(row[4]), &sample.Frames); err != nil {
+					return nil, fmt.Errorf("decode stall frames: %w", err)
+				}
+			}
+			samples = append(samples, sample)
+		}
 		out = append(out, storage.FluencyAggregate{
 			Scene:             r.Scene,
 			Algorithm:         r.Algorithm,
@@ -882,7 +905,7 @@ FORMAT JSON`, s.database, where)
 			RasterJankFrames:  int64(r.RasterJankFrames),
 			FrameDurationHist: toHistogram(r.FrameBuckets),
 			StallWindowCount:  int64(r.StallWindowCount),
-			SampleStallStacks: r.SampleStallStacks,
+			StallSamples:      samples,
 			PolicyIDs:         pids,
 		})
 	}

@@ -44,6 +44,8 @@ Check for `accepted 1` and open the iOS tab. This [command-line sample](../examp
 
 Select **View startup samples** after the receipt appears. Check the successful start count and duration histogram. P90 stays blank with one sample. For hybrid apps, see the stack filter in the [Flutter example](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter).
 
+Open **Integration check** to inspect frames, windows with stacks, full displays, journeys and network activity across all dev builds and installs of the selected app and platform. If a signal is **Disabled**, open **View policy**. For example, even at 100% sampling, journeys require `custom_scene`. After saving a policy, wait for lease renewal, repeat the action and select **Check again**. **Not observed** means no matching record has arrived. A dropped frame alone does not guarantee a same-window stack.
+
 The page checks every 2.5 seconds until an event arrives. To check `event_count` directly, run the following request. For iOS, change `android` to `ios`.
 
 ```bash

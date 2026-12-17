@@ -2,7 +2,10 @@ package analytics
 
 import (
 	"context"
+	"fmt"
+	"path"
 	"sort"
+	"strings"
 
 	"github.com/caliper-apm/caliper/server/internal/contract"
 	"github.com/caliper-apm/caliper/server/internal/protocol"
@@ -70,6 +73,7 @@ type FluencySceneReport struct {
 	FrameP90          contract.QuantileResult `json:"frame_p90_ms"`
 	FrameBuckets      []HistogramBucket       `json:"frame_buckets,omitempty"`
 	StallWindowCount  int64                   `json:"stall_window_count"`
+	StallSamples      []storage.StallSample   `json:"-"`
 	SampleStallStacks [][]string              `json:"sample_stall_stacks,omitempty"`
 }
 
@@ -213,6 +217,24 @@ func buildLaunchTypeReport(kind string, agg *storage.LaunchTypeAggregate) *Launc
 	}
 }
 
+// StallLines keeps the console and legacy consumers on the same bounded text format.
+func StallLines(frames []protocol.StackFrame) []string {
+	out := make([]string, 0, len(frames))
+	for _, f := range frames {
+		line := f.Symbol
+		if f.Module != "" {
+			line = f.Module + " · " + line
+		}
+		if f.File != "" && f.Line > 0 {
+			line += fmt.Sprintf(" (%s:%d)", path.Base(f.File), f.Line)
+		} else if f.Address != "" && !strings.Contains(line, f.Address) {
+			line += " [" + f.Address + "]"
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
 func (e *Engine) Fluency(ctx context.Context, f storage.QueryFilter) ([]FluencySceneReport, error) {
 	aggs, err := e.store.QueryFluency(ctx, f)
 	if err != nil {
@@ -221,17 +243,24 @@ func (e *Engine) Fluency(ctx context.Context, f storage.QueryFilter) ([]FluencyS
 	out := make([]FluencySceneReport, 0, len(aggs))
 	for _, agg := range aggs {
 		item := FluencySceneReport{
-			Scene:             agg.Scene,
-			Algorithm:         agg.Algorithm,
-			TotalWindows:      agg.TotalWindows,
-			ValidWindows:      agg.ValidWindows,
-			ZeroFrameWindows:  agg.ZeroFrameWindows,
-			TotalFrames:       agg.TotalFrames,
-			JankFrames:        agg.JankFrames,
-			FrameP90:          contract.QuantileDuration(agg.FrameDurationHist, 0.90, contract.DefaultDisplayMinSamples),
-			FrameBuckets:      DurationBucketsSlice(agg.FrameDurationHist),
-			StallWindowCount:  agg.StallWindowCount,
-			SampleStallStacks: agg.SampleStallStacks,
+			Scene:            agg.Scene,
+			Algorithm:        agg.Algorithm,
+			TotalWindows:     agg.TotalWindows,
+			ValidWindows:     agg.ValidWindows,
+			ZeroFrameWindows: agg.ZeroFrameWindows,
+			TotalFrames:      agg.TotalFrames,
+			JankFrames:       agg.JankFrames,
+			FrameP90:         contract.QuantileDuration(agg.FrameDurationHist, 0.90, contract.DefaultDisplayMinSamples),
+			FrameBuckets:     DurationBucketsSlice(agg.FrameDurationHist),
+			StallWindowCount: agg.StallWindowCount,
+			StallSamples:     agg.StallSamples,
+		}
+		for _, sample := range agg.StallSamples {
+			lines := sample.Lines
+			if len(sample.Frames) > 0 {
+				lines = StallLines(sample.Frames)
+			}
+			item.SampleStallStacks = append(item.SampleStallStacks, lines)
 		}
 		if agg.ValidWindows == 0 || agg.TotalFrames == 0 {
 			item.Severity = "unknown"

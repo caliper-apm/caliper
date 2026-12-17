@@ -624,16 +624,15 @@ func (h *Handler) handleFluency(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "query_failed", err.Error())
 		return
 	}
-	scope := symbolicator.LookupScope{
-		AppID:       f.AppID,
-		Platform:    f.Platform,
-		AppVersion:  f.AppVersion,
-		BuildNumber: f.BuildNumber,
-	}
 	for i := range rep {
-		for sIdx, stack := range rep[i].SampleStallStacks {
-			resolved, _ := h.symbolicator.ResolveLines(r.Context(), scope, stack)
-			rep[i].SampleStallStacks[sIdx] = resolved
+		for j, sample := range rep[i].StallSamples {
+			scope := symbolicator.LookupScope{AppID: sample.AppID, Platform: sample.Platform, AppVersion: sample.AppVersion, BuildNumber: sample.BuildNumber}
+			if len(sample.Frames) > 0 {
+				resolved := h.symbolicator.ResolveFrames(r.Context(), scope, sample.Frames)
+				rep[i].SampleStallStacks[j] = analytics.StallLines(resolved.Frames)
+			} else {
+				rep[i].SampleStallStacks[j], _ = h.symbolicator.ResolveLines(r.Context(), scope, sample.Lines)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scenes": rep})
@@ -791,6 +790,15 @@ func (h *Handler) handleIssueDetail(w http.ResponseWriter, r *http.Request) {
 		if open := strings.IndexByte(rel, '('); open > 0 && strings.HasSuffix(rel, ")") {
 			scope.AppVersion = strings.TrimSpace(rel[:open])
 			scope.BuildNumber = rel[open+1 : len(rel)-1]
+		}
+	}
+	// Existing Apple watchdogs report the interrupted PC followed by raw caller return addresses.
+	if scope.Platform == "ios" && issue.ExceptionType == "WatchdogHang" {
+		for i := range issue.SampleFrames {
+			f := &issue.SampleFrames[i]
+			if i > 0 && f.Address != "" && f.AddressKind == "" {
+				f.AddressKind = "return"
+			}
 		}
 	}
 	symRes := h.symbolicator.ResolveFrames(r.Context(), scope, issue.SampleFrames)

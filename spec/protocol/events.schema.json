@@ -42,6 +42,7 @@
               "file": { "type": "string", "maxLength": 256 },
               "line": { "type": "integer", "minimum": 0 },
               "address": { "type": "string", "maxLength": 32 },
+              "address_kind": { "enum": ["pc", "return"] },
               "build_id": { "type": "string", "maxLength": 64 },
               "in_app": { "type": "boolean" }
             }
@@ -83,9 +84,15 @@
           "maxItems": 19,
           "items": { "type": "integer", "minimum": 0 }
         },
+        "stall_frames": {
+          "description": "One main-thread sample from this window. Relative instruction address for the leaf, unadjusted return addresses for callers.",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/stability_issue/properties/frames/items" }
+        },
         "stall_stack": {
           "type": "array",
-          "maxItems": 64,
+          "maxItems": 32,
           "items": { "type": "string", "maxLength": 256 }
         }
       }

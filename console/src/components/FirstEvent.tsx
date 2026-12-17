@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SignalCheck } from './SignalCheck.tsx';
 import { api } from '../api.ts';
 import { t, type Lang } from '../i18n.ts';
 import { receivedEvents } from '../onboarding.ts';
@@ -11,12 +12,15 @@ type Props = {
   dev: boolean;
   onDev: () => void;
   onReceipt: () => void;
+  refresh: number;
+  onPolicy: () => void;
   onInspect?: () => void;
 };
 
-export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt, onInspect }: Props) {
+export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt, onInspect, refresh, onPolicy }: Props) {
   const [count, setCount] = useState(0);
   const [rate, setRate] = useState<number>();
+  const [received, setReceived] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
     if (!dev) return;
@@ -31,7 +35,7 @@ export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt, onInspe
         setRate(policy.rate_ppm / 10000);
         setCount(total);
         if (total > 0) {
-          onReceipt();
+          if (!received) { setReceived(true); onReceipt(); }
           return;
         }
       } catch {
@@ -41,7 +45,7 @@ export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt, onInspe
     }
     void poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [app, platform, dev, onReceipt]);
+  }, [app, platform, dev, onReceipt, refresh, received]);
 
   const guide = lang === 'zh' ? 'first-event.zh-CN.md' : 'first-event.md';
   return (
@@ -61,6 +65,7 @@ export function FirstEvent({ app, platform, lang, dev, onDev, onReceipt, onInspe
         {!dev && <button className="btn" onClick={onDev}>{t(lang, 'setupOpenDev')}</button>}
         <a href={'https://github.com/caliper-apm/caliper/blob/main/docs/' + guide} target="_blank" rel="noreferrer">{t(lang, 'setupGuide')} ↗</a>
       </div>
+      {dev && <SignalCheck app={app} platform={platform} lang={lang} refresh={refresh} onPolicy={onPolicy} />}
     </section>
   );
 }

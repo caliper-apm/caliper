@@ -59,11 +59,13 @@ CREATE TABLE IF NOT EXISTS caliper_fluency_events (
     is_zero_frame_window   UInt8,
     has_stall_stack        UInt8,
     frame_buckets          Array(UInt64),
-    stall_stack            Array(String)
+    stall_stack            Array(String),
+    stall_frames_json      String DEFAULT ''
 ) ENGINE = ReplacingMergeTree(ingested_at_ms)
 PARTITION BY toYYYYMM(day_utc)
 ORDER BY (app_id, platform, env, app_version, scene, algorithm, day_utc, event_id)
 TTL day_utc + INTERVAL 90 DAY;
+ALTER TABLE caliper_fluency_events ADD COLUMN IF NOT EXISTS stall_frames_json String DEFAULT '';
 ALTER TABLE caliper_fluency_events ADD COLUMN IF NOT EXISTS ui_jank_frame_count UInt64 DEFAULT 0;
 ALTER TABLE caliper_fluency_events ADD COLUMN IF NOT EXISTS raster_jank_frame_count UInt64 DEFAULT 0;
 

@@ -104,6 +104,13 @@ type StartupAggregate struct {
 	Hot              *LaunchTypeAggregate
 }
 
+// StallSample carries the original symbol scope even across multi-release queries.
+type StallSample struct {
+	AppID, Platform, AppVersion, BuildNumber string
+	Lines                                    []string
+	Frames                                   []protocol.StackFrame
+}
+
 // FluencyAggregate holds frame & zero-frame window rollups isolated by algorithm and scene.
 type FluencyAggregate struct {
 	Scene             string
@@ -118,7 +125,7 @@ type FluencyAggregate struct {
 	RasterJankFrames  int64
 	FrameDurationHist contract.Histogram
 	StallWindowCount  int64
-	SampleStallStacks [][]string
+	StallSamples      []StallSample
 	PolicyIDs         map[string]struct{}
 }
 

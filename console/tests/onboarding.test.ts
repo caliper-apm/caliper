@@ -18,3 +18,13 @@ test('canary dates stay in UTC across year boundaries', () => {
   assert.equal(canaryCutoff('2026-12-30'), '2027-01-03');
   assert.equal(canaryCutoff(), undefined);
 });
+
+import { signalPolicy } from '../src/onboarding.ts';
+
+test('a 100% lease is independent of per-signal permissions and event receipts', () => {
+  assert.equal(signalPolicy(['fluency'], 1000000, 'custom_scene'), 'disabled');
+  assert.equal(signalPolicy(['fluency'], 1000000, 'fluency_window'), 'allowed');
+  assert.equal(signalPolicy(['network_summary'], 1000000, 'network_transport'), 'disabled');
+  assert.equal(signalPolicy(['network'], 1, 'network_transport'), 'allowed');
+  assert.equal(signalPolicy(['custom_scene'], 0, 'custom_scene'), 'paused');
+});

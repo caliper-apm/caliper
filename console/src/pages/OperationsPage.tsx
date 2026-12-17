@@ -39,7 +39,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
   const [webhookUrl, setWebhookUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
 
-  const activeAppId = releases[0]?.app_id || 'dev.caliper.demo';
+  const activeAppId = filters.appId || releases[0]?.app_id || 'dev.caliper.demo';
 
   useEffect(() => {
     let active = true;
@@ -243,7 +243,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
         </div>
       )}
 
-      <div className="card">
+      <div className="card" id="sampling-policy">
         <div className="card-header">
           <div>
             <h2 className="card-title">{lang === 'zh' ? '动态采样与探针开关远程配置 (Dynamic Policy Control)' : 'Dynamic Sampling & Collector Policy Control'}</h2>
@@ -254,7 +254,7 @@ export function OperationsPage({ filters, releases, refreshTick, lang, onMutated
             </p>
           </div>
           <span className="badge blue mono">
-            {policy?.policy_id || `default-${filters.platform}`} · {filters.platform}/{filters.env}
+            {activeAppId} · {policy?.policy_id || `default-${filters.platform}`} · {filters.platform}/{filters.env}
           </span>
         </div>
         <form onSubmit={savePolicy}>

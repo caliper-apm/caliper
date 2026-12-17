@@ -10,6 +10,8 @@ import (
 	"github.com/caliper-apm/caliper/server/internal/contract"
 )
 
+var stallAddress = regexp.MustCompile(`^(?:0[xX])?[[:xdigit:]]{1,16}$`)
+
 const (
 	CurrentSchemaVersion     = 1
 	MaxBatchEvents           = 200
@@ -137,14 +139,15 @@ func (p StartupPayload) EffectiveLaunchType() string {
 
 // StackFrame represents one raw or symbolicated frame.
 type StackFrame struct {
-	Module  string `json:"module,omitempty"`
-	Symbol  string `json:"symbol"`
-	File    string `json:"file,omitempty"`
-	Line    int    `json:"line,omitempty"`
-	Address string `json:"address,omitempty"`
-	BuildID string `json:"build_id,omitempty"` // Optional ELF GNU build-id or Mach-O LC_UUID for exact multi-ABI DWARF matching
-	InApp   bool   `json:"in_app,omitempty"`
-	Inlined bool   `json:"inlined,omitempty"`
+	AddressKind string `json:"address_kind,omitempty"` // pc or unadjusted return address
+	Module      string `json:"module,omitempty"`
+	Symbol      string `json:"symbol"`
+	File        string `json:"file,omitempty"`
+	Line        int    `json:"line,omitempty"`
+	Address     string `json:"address,omitempty"`
+	BuildID     string `json:"build_id,omitempty"` // Optional ELF GNU build-id or Mach-O LC_UUID for exact multi-ABI DWARF matching
+	InApp       bool   `json:"in_app,omitempty"`
+	Inlined     bool   `json:"inlined,omitempty"`
 }
 
 // Breadcrumb records a bounded trail of pre-fault lifecycle/user events.
@@ -169,16 +172,17 @@ type StabilityPayload struct {
 
 // FluencyWindowPayload tracks frame rendering smoothness and optional same-window stall stack.
 type FluencyWindowPayload struct {
-	Algorithm            string   `json:"algorithm"` // android_frame_metrics_deadline | android_frame_metrics_heuristic | ios_display_link | flutter_frame_timings
-	WindowDurationMS     int64    `json:"window_duration_ms"`
-	FrameCount           int64    `json:"frame_count"`
-	JankFrameCount       int64    `json:"jank_frame_count"`
-	SevereJankFrameCount int64    `json:"severe_jank_frame_count,omitempty"`
-	UIJankFrameCount     int64    `json:"ui_jank_frame_count,omitempty"`
-	RasterJankFrameCount int64    `json:"raster_jank_frame_count,omitempty"`
-	RefreshRateHz        float64  `json:"refresh_rate_hz,omitempty"`
-	FrameDurationBuckets []int64  `json:"frame_duration_buckets,omitempty"`
-	StallStack           []string `json:"stall_stack,omitempty"`
+	Algorithm            string       `json:"algorithm"` // android_frame_metrics_deadline | android_frame_metrics_heuristic | ios_display_link | flutter_frame_timings
+	WindowDurationMS     int64        `json:"window_duration_ms"`
+	FrameCount           int64        `json:"frame_count"`
+	JankFrameCount       int64        `json:"jank_frame_count"`
+	SevereJankFrameCount int64        `json:"severe_jank_frame_count,omitempty"`
+	UIJankFrameCount     int64        `json:"ui_jank_frame_count,omitempty"`
+	RasterJankFrameCount int64        `json:"raster_jank_frame_count,omitempty"`
+	RefreshRateHz        float64      `json:"refresh_rate_hz,omitempty"`
+	FrameDurationBuckets []int64      `json:"frame_duration_buckets,omitempty"`
+	StallFrames          []StackFrame `json:"stall_frames,omitempty"`
+	StallStack           []string     `json:"stall_stack,omitempty"`
 }
 
 // ResourceWindowPayload tracks low-frequency process CPU and resident memory readings.
@@ -454,6 +458,11 @@ func ValidateEvent(e *Event) (any, error) {
 		if len(p.Frames) > 128 {
 			return nil, errors.New("frames exceed maximum of 128")
 		}
+		for _, f := range p.Frames {
+			if f.AddressKind != "" && f.AddressKind != "pc" && f.AddressKind != "return" {
+				return nil, errors.New("unknown frame address_kind")
+			}
+		}
 		if len(p.Breadcrumbs) > MaxBreadcrumbs {
 			return nil, fmt.Errorf("breadcrumbs exceed maximum of %d", MaxBreadcrumbs)
 		}
@@ -497,8 +506,15 @@ func ValidateEvent(e *Event) (any, error) {
 			p.RasterJankFrameCount < 0 || p.RasterJankFrameCount > p.FrameCount {
 			return nil, errors.New("fluency frame/jank counts inconsistent")
 		}
-		if len(p.StallStack) > 32 {
+		if len(p.StallFrames) > 32 || len(p.StallStack) > 32 {
 			return nil, errors.New("stall stack exceeds 32 frames")
+		}
+		for _, f := range p.StallFrames {
+			if len(f.Module) > 128 || len(f.Symbol) == 0 || len(f.Symbol) > 256 || len(f.File) > 256 || f.Line < 0 ||
+				len(f.BuildID) > 64 || (f.Address != "" && !stallAddress.MatchString(f.Address)) ||
+				(f.AddressKind != "" && f.AddressKind != "pc" && f.AddressKind != "return") {
+				return nil, errors.New("invalid structured stall frame")
+			}
 		}
 		for _, frame := range p.StallStack {
 			if len(frame) > 1024 {
