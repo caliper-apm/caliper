@@ -29,6 +29,8 @@ Caliper 是可自托管的移动端性能监控平台。比较新旧版本的启
 
 演示应用通过 `/v1/ingest` 上报 14 天的模拟流量。GitHub Pages 展示服务端计算出的静态快照，不能接收你的上报。[门禁规则与退出码](docs/release-safety.md) · [真机开销与测试版本](benchmarks/REPORT.md)
 
+两版的崩溃影响率都从 5% 降到 2.5%，为什么要拦下一版？[在本机复现实验](examples/crash-rollout/README.zh-CN.md) · [用自己的调试包试接并反馈](https://github.com/caliper-apm/caliper/discussions/1)
+
 <a id="local-demo"></a>
 <a id="1-分钟本地极速体验"></a>
 

@@ -4,6 +4,8 @@
 
 **Success looks like** “Waiting for the first event” changing to “✓ Events received”. The local collector starts empty. The console checks ingested event counts for your exact app ID, platform and `dev` environment. Release registration or a symbol upload alone cannot trigger the confirmation.
 
+**Trying Caliper?** [Tell us whether the event arrived](https://github.com/caliper-apm/caliper/discussions/1). One line is enough. Include the platform, sample or own app, and time taken or where you got stuck. Keep app IDs, credentials and logs out of the public thread.
+
 ## 1. Start a local collector
 
 Use Bash, Go 1.23+, Node.js 22.13+ and npm. Run from the repository root and leave this terminal open. The first build downloads dependencies.

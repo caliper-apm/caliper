@@ -29,6 +29,8 @@ The [interactive demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark
 
 The demo replays 14 days of simulated app traffic through `/v1/ingest`. GitHub Pages serves a static snapshot of the results. To receive SDK events, run your own collector. [Release rules and exit codes](docs/release-safety.md) · [Device benchmarks and tested versions](benchmarks/REPORT.md)
 
+Two builds cut the crash rate from 5% to 2.5%. Why block one? [Run the experiment](examples/crash-rollout) · [Try your own debug build and report back](https://github.com/caliper-apm/caliper/discussions/1)
+
 <a id="local-demo"></a>
 <a id="1-minute-local-quickstart"></a>
 
