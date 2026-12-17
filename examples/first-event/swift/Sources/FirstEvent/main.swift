@@ -23,13 +23,18 @@ CaliperIOSAgent.markFirstContentFrame()
 for _ in 0..<60 {
     try await Task.sleep(nanoseconds: 250_000_000)
     if client.isCollectorEnabled("startup") {
-        _ = try await client.flush()
+        do {
+            _ = try await client.flush()
+        } catch {
+            print("Delivery failed. Check ./scripts/first-event.sh on port 8088. \(error)")
+            exit(1)
+        }
         if client.deliveryStats().accepted > 0 { break }
     }
 }
 let stats = client.deliveryStats()
 guard stats.accepted > 0 else {
     print("No receipt. Check scripts/first-event.sh, port 8088 and dev.caliper.first. Stats: \(stats)")
-    throw URLError(.badServerResponse)
+    exit(1)
 }
 print("Swift SDK · dev.caliper.first · dev · accepted \(stats.accepted)")

@@ -8,6 +8,9 @@ let package = Package(
     targets: [
         .executableTarget(name: "FirstEvent", dependencies: [
             .product(name: "CaliperSDK", package: "caliper")
+        ]),
+        .executableTarget(name: "HeapProbe", dependencies: [
+            .product(name: "CaliperSDK", package: "caliper")
         ])
     ]
 )

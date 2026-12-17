@@ -59,3 +59,19 @@ curl -fsS 'http://127.0.0.1:8088/v1/releases?app_id=dev.caliper.first&env=dev&pl
 切换到自己的应用时，先用 Ctrl+C 停止示例服务，再执行 `./scripts/first-event.sh com.example.shop`。把参数换成实际的 debug 应用 ID，打开终端打印的新链接。按 [Android](sdk-android.md) 或 [iOS](sdk-ios.md) 指南设置同一 ID、`env=dev` 和稳定的随机安装标识。也可接入 [Flutter](sdk-flutter.md) 或 [React Native](sdk-react-native.md)。
 
 **隔离范围**　服务只监听回环地址，指定应用的 Android 和 iOS 在 `dev` 下使用 5 分钟策略租约，每个安装 24 小时限 500 条。其他应用及生产默认采样率仍为 3%。Ctrl+C 会清除本次服务端内存数据，客户端队列独立保留。Android 可通过 `adb reverse --remove tcp:8088` 撤销转发。真机或生产部署应使用设备可访问的 HTTPS 服务和独立的采集策略，参见[自托管指南](self-hosting.md)。
+
+<a id="heap-probe"></a>
+
+## 可选实验　哪条引用链留住了图片缓存？
+
+在 macOS 上保持第 1 步的 `./scripts/first-event.sh` 运行，沿用默认的 `dev.caliper.first`。从仓库根目录执行以下命令。
+
+```bash
+swift run --package-path examples/first-event/swift HeapProbe
+```
+
+[示例源码](../examples/first-event/swift/Sources/HeapProbe/main.swift)用两份模拟探针摘要调用已发布 Swift SDK 的 `CaliperExternalProbeBridge`。终端会打印两次 `accepted 1`，并自动核对服务端的差值和引用链。示例只在本机为每个版本授权一条堆事件，不会启动堆扫描或修改服务端策略。
+
+打开[本地深度诊断](http://127.0.0.1:8088/?setup=dev.caliper.first&env=dev&platform=ios&tab=diagnostics&lang=zh)，找到 `ImageCache`。从 `1.0` 到 `1.1`，缓存保留的内存从 8 MiB 增到 32 MiB。展开「查看候选版引用链」，可见 `AppRoot → GridController → ImageCache`。增长 24 MiB 触发了泄漏嫌疑提示。实际排查时，还应确认离开页面并清理缓存后，这条引用链是否仍存在。
+
+**接入自己的探针**　使用已接入应用的客户端，在采集策略中启用 `heap_snapshot`，保留 `bypassSampling: false`。将探针输出转换为 KiB、实例数和经过审核的类名。仅当探针实际提供引用链时才填写 `retainerPath`，否则传 `nil`。不要上传原始堆、对象内容或用户文本。示例中的固定路径、测试租约和预期差值仅供本地验证。[Android 桥接入口](../packages/sdk-android/caliper-core/src/main/kotlin/io/caliper/apm/CaliperExternalProbeBridge.kt)支持同样的摘要字段。

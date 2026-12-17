@@ -117,6 +117,7 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           curl --retry 6 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8088/healthz
           swift run --package-path examples/first-event/swift FirstEvent
+          swift run --package-path examples/first-event/swift HeapProbe
 
   sdk-android-kotlin:
     runs-on: ubuntu-latest

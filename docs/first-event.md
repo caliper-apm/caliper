@@ -59,3 +59,19 @@ curl -fsS 'http://127.0.0.1:8088/v1/releases?app_id=dev.caliper.first&env=dev&pl
 To try your own app, stop the collector with Ctrl+C. Run `./scripts/first-event.sh com.example.shop` using your debug application ID and open the new link in the terminal. Match the app ID and `env=dev` in the [Android](sdk-android.md) or [iOS](sdk-ios.md) guide. Keep one random ID per installation. For hybrid apps see [Flutter](sdk-flutter.md) and [React Native](sdk-react-native.md).
 
 **Scope** · This in-memory collector listens on loopback. The selected app's Android and iOS policies use 100% sampling in `dev`, a five-minute lease and a cap of 500 events per install per 24 hours. Production and other apps retain the default 3% rate. Ctrl+C discards server data. Device queues have a separate lifetime. Remove the Android port mapping with `adb reverse --remove tcp:8088` when done. For physical iOS devices or production use a reachable HTTPS endpoint and a dedicated policy. See [self-hosting](self-hosting.md).
+
+<a id="heap-probe"></a>
+
+## Optional experiment · What keeps the image cache alive?
+
+On macOS, leave `./scripts/first-event.sh` from step 1 running with the default `dev.caliper.first` app. In a second terminal, run this command from the repository root.
+
+```bash
+swift run --package-path examples/first-event/swift HeapProbe
+```
+
+The [sample](../examples/first-event/swift/Sources/HeapProbe/main.swift) sends two synthetic probe summaries through `CaliperExternalProbeBridge` in the published Swift SDK. It prints `accepted 1` twice and verifies the difference and reference path returned by the collector. Its local lease permits one heap event per build. The sample leaves server policies untouched and performs no heap scan.
+
+Open [Diagnostics](http://127.0.0.1:8088/?setup=dev.caliper.first&env=dev&platform=ios&tab=diagnostics&lang=en). Find `ImageCache`, which retains 8 MiB on `1.0` and 32 MiB on `1.1`. Expand **Candidate retainer path** to see `AppRoot → GridController → ImageCache`. The 24 MiB increase flags a suspected leak. In an app, check whether the same path survives leaving the screen and clearing the cache.
+
+**Connect your probe** · Use the installed app client, enable `heap_snapshot` in its policy and keep `bypassSampling: false`. Map your probe's output to KiB, instance counts and reviewed class names. Supply `retainerPath` only when the probe recorded it. Otherwise pass `nil`. Omit raw heaps, object contents and user text. Keep the sample's fixed path, test lease and expected delta local to this experiment. The [Android bridge](../packages/sdk-android/caliper-core/src/main/kotlin/io/caliper/apm/CaliperExternalProbeBridge.kt) accepts the same summary fields.

@@ -33,7 +33,7 @@ The demo sends 14 days of simulated app activity through `/v1/ingest`. GitHub Pa
 
 - **Native and hybrid apps** · Use [Android](docs/sdk-android.md) or [iOS](docs/sdk-ios.md) independently. The [Flutter](docs/sdk-flutter.md) and [React Native](docs/sdk-react-native.md) adapters share native sessions and delivery, adding Flutter frame timings and JS long tasks.
 - **Screens and requests** · Separate first display from full readiness and inspect DNS, TCP, TLS and time to first byte. [Instrument your app](docs/release-safety.md#sdk-接入与核对) to report full readiness, user actions and business failures inside HTTP 200 responses.
-- **Resources and failures** · Inspect CPU, memory and stall stacks by scene. Connect existing probes such as Matrix or KOOM for heap evidence. Reference paths depend on what the probe uploads. The SDK does not scan the entire heap by default.
+- **Resources and failures** · Inspect CPU, memory and stall stacks by scene. Follow a [retainer path from a heap summary](docs/first-event.md#heap-probe) supplied by an existing probe. The SDK does not scan the entire heap by default.
 - **Fix verification** · [Release checks](docs/release-safety.md) compare distinct installs, sampling policies and algorithms. Check native and Flutter frames separately because they use different measurements. See the [device benchmarks and tested builds](benchmarks/REPORT.md).
 
 Two builds cut the crash rate from 5% to 2.5%. Why block one? [Run the experiment](examples/crash-rollout) · [Try your own debug build and report back](https://github.com/caliper-apm/caliper/discussions/1)

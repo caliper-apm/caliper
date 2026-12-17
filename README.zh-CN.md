@@ -33,7 +33,7 @@
 
 - **原生与跨端**　[Android](docs/sdk-android.md) 和 [iOS](docs/sdk-ios.md) 可独立使用。[Flutter](docs/sdk-flutter.md) 和 [React Native](docs/sdk-react-native.md) 适配层共享原生会话与上报通道，分别提供帧阶段和 JS 长任务等信息。
 - **页面与网络**　区分首次显示与完整可用，查看慢请求的 DNS、TCP、TLS 与首字节耗时。完整可用时间、用户操作和 HTTP 200 中的业务失败需要应用[显式标记](docs/release-safety.md#sdk-接入与核对)。
-- **资源与故障**　按场景排查 CPU、内存和卡顿栈。已有 Matrix、KOOM 等探针的团队可接入堆诊断数据。引用路径取决于探针实际上传的内容，SDK 默认不会扫描整个堆。
+- **资源与故障**　按场景排查 CPU、内存和卡顿栈。已有探针的团队可以[从堆摘要追查引用链](docs/first-event.zh-CN.md#heap-probe)。路径由探针提供，SDK 默认不会扫描整个堆。
 - **修复验证**　[版本检查](docs/release-safety.md)会核对独立安装数、采样策略与算法。原生帧和 Flutter 帧的口径不同，应分开比较。[查看真机开销与测试版本](benchmarks/REPORT.md)。
 
 两版的崩溃影响率都从 5% 降到 2.5%，为什么要拦下一版？[在本机复现实验](examples/crash-rollout/README.zh-CN.md) · [用自己的调试包试接并反馈](https://github.com/caliper-apm/caliper/discussions/1)
