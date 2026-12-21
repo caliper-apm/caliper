@@ -62,17 +62,20 @@ private struct ReceiptView: View {
     }
 
     @MainActor private func verify() async {
+        NSLog("CaliperFirstEvent · view appeared")
         CaliperIOSAgent.markFirstContentFrame()
-        for _ in 0..<100 {
+        for _ in 0..<200 {
             if Task.isCancelled { return }
             let stats = client.deliveryStats()
             if stats.accepted > 0 {
+                NSLog("CaliperFirstEvent · received %ld", stats.accepted)
                 status = "Startup received"
                 detail = "The local collector accepted the event. Open the iOS link printed in your terminal."
                 accepted = true
                 return
             }
             if stats.rejected > 0 || stats.invalidReceipts > 0 {
+                NSLog("CaliperFirstEvent · rejected %ld, invalid %ld", stats.rejected, stats.invalidReceipts)
                 status = "Check the receipt"
                 detail = "The collector rejected the event or returned an invalid receipt. Check its logs."
                 failed = true
@@ -81,11 +84,16 @@ private struct ReceiptView: View {
             if client.isCollectorEnabled("startup") {
                 status = "Sending startup"
                 detail = "Waiting for an ingestion receipt."
-                do { _ = try await client.flush() } catch { break }
+                do { _ = try await client.flush() } catch {
+                    NSLog("CaliperFirstEvent · upload failed (%ld)", (error as NSError).code)
+                    break
+                }
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         if !Task.isCancelled {
+            let stats = client.deliveryStats()
+            NSLog("CaliperFirstEvent · refresh failures %ld, dropped %ld", stats.refreshFailures, stats.dropped)
             status = "No receipt yet"
             detail = "Check port 8088 and the dev.caliper.first policy. Restart the app after starting the collector."
             failed = true

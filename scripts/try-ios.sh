@@ -17,10 +17,15 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+# Match the selected Xcode SDK before trying newer installed runtimes.
+sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
 pair="$(xcrun simctl list -j | python3 -c '
 import json,sys
 data=json.load(sys.stdin)
-for runtime in sorted(data["runtimes"],key=lambda r:tuple(int(n) for n in r["version"].split(".") if n.isdigit()),reverse=True):
+def rank(runtime):
+    version = tuple(int(n) for n in runtime["version"].split(".") if n.isdigit())
+    return (runtime["version"] == sys.argv[1], version)
+for runtime in sorted(data["runtimes"], key=rank, reverse=True):
     if not runtime["isAvailable"] or not runtime["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-"):
         continue
     models=[d["deviceTypeIdentifier"] for d in data["devices"].get(runtime["identifier"],[])
@@ -31,23 +36,30 @@ for runtime in sorted(data["runtimes"],key=lambda r:tuple(int(n) for n in r["ver
         break
 else:
     sys.exit("Install an iOS Simulator runtime in Xcode Settings → Components.")
-')"
+' "$sdk")"
 read -r model runtime <<< "$pair"
+echo "Building for $model · $runtime · SDK $sdk"
 device="$(xcrun simctl create CaliperFirstEvent "$model" "$runtime")"
-xcrun simctl boot "$device"
 xcodebuild -quiet -project examples/first-event/ios/FirstEvent.xcodeproj \
   -scheme FirstEvent -configuration Debug -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath "$tmp/build" CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath "$tmp/build" build
 app="$tmp/build/Build/Products/Debug-iphonesimulator/FirstEvent.app"
 manifest="$(find "$app" -path '*CaliperSDK*.bundle/PrivacyInfo.xcprivacy' -print -quit)"
 [[ -n "$manifest" ]] || { echo "Missing SDK privacy manifest in simulator app" >&2; exit 1; }
 plutil -lint "$manifest"
+echo "Booting the isolated simulator and waiting for SpringBoard"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 before="$(python3 scripts/first-startup.py ios)"
 xcrun simctl launch "$device" dev.caliper.first
-python3 scripts/first-startup.py ios --since "$before"
+result=0
+python3 scripts/first-startup.py ios --since "$before" --timeout 180 || result=$?
 if [[ -n "${CALIPER_IOS_SCREENSHOT:-}" ]]; then
-  sleep 2
+  sleep 4
   xcrun simctl io "$device" screenshot "$CALIPER_IOS_SCREENSHOT"
+fi
+if [[ $result -ne 0 ]]; then
+  xcrun simctl spawn "$device" log show --last 5m --style compact \
+    --predicate 'process == "FirstEvent" AND eventMessage CONTAINS "CaliperFirstEvent"' || true
+  exit "$result"
 fi

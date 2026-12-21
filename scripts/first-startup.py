@@ -35,10 +35,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("android", "ios"))
     parser.add_argument("--since", type=int)
+    parser.add_argument("--timeout", type=int, default=60, help="seconds to wait for a new startup")
     parser.add_argument("--adapter", choices=("native", "flutter"), default="native")
     args = parser.parse_args()
     if args.since is not None and args.since < 0:
         parser.error("baseline must be non-negative")
+    if not 1 <= args.timeout <= 300:
+        parser.error("timeout must be between 1 and 300 seconds")
     platform = args.platform
     policy = read("policy", platform)
     if (policy["policy_id"] != "first-event-dev" or policy["env"] != "dev"
@@ -48,7 +51,7 @@ def main():
     if args.since is None:
         print(count(platform, args.adapter))
         return
-    end = time.monotonic() + 60
+    end = time.monotonic() + args.timeout
     while time.monotonic() < end:
         current = count(platform, args.adapter)
         if current > args.since:
@@ -56,7 +59,7 @@ def main():
             print(f"http://127.0.0.1:8088/?setup={APP}&env=dev&platform={platform}")
             return
         time.sleep(1)
-    sys.exit(f"No new {platform} startup after 60s. Check the receipt on the device and collector logs.")
+    sys.exit(f"No new {platform} startup after {args.timeout}s. Check the receipt on the device and collector logs.")
 
 
 if __name__ == "__main__":
