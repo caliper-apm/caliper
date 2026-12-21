@@ -6,6 +6,15 @@
 
 **Trying Caliper?** [Tell us whether the event arrived](https://github.com/caliper-apm/caliper/discussions/1). One line is enough. Include the platform, sample or own app, and time taken or where you got stuck. Keep app IDs, credentials and logs out of the public thread.
 
+<details>
+<summary>View Android and iOS receipts from real SDK runs</summary>
+
+The Android API 36 emulator and the iPhone 16 Pro Simulator (iOS 18.5) sent events to separate local collectors. Each script also checks that the platform’s startup count increases.
+
+<img src="assets/first-android-receipt.png" width="220" alt="Android · Event received"> <img src="assets/first-ios-receipt.png" width="224" alt="iOS · Startup received">
+
+</details>
+
 ## 1. Start a local collector
 
 Use Bash, Go 1.23+, Node.js 22.13+ and npm. The automated checks also use Python 3.9+. Run from the repository root and leave this terminal open. The first build downloads dependencies.

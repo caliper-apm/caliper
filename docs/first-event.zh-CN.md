@@ -6,6 +6,15 @@
 
 **试接反馈**　[告诉我们有没有收到事件](https://github.com/caliper-apm/caliper/discussions/1)。一行写清平台、示例或自己的项目、耗时或卡住的步骤即可。讨论区是公开的，请省略应用 ID、密钥和日志。
 
+<details>
+<summary>查看 Android 和 iOS 的实跑回执</summary>
+
+Android API 36 模拟器和 iPhone 16 Pro 模拟器（iOS 18.5）分别向各自的本地服务发送了启动事件。脚本还会检查对应平台的启动成功数是否增加。
+
+<img src="assets/first-android-receipt.png" width="220" alt="Android · Event received"> <img src="assets/first-ios-receipt.png" width="224" alt="iOS · Startup received">
+
+</details>
+
 ## 1. 启动一个空的本地服务
 
 需要 Bash、Go 1.23+、Node.js 22.13+ 和 npm。自动验证还需要 Python 3.9+。在仓库根目录运行，首次构建需要联网。保持这个终端运行。

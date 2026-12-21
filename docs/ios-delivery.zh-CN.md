@@ -39,6 +39,10 @@ swift test --package-path packages/sdk-ios --filter testInstallationDefersCreati
 
 [SwiftUI 应用](../examples/first-event/ios/FirstEvent.swift)使用仓库内的本地 SDK，只在模拟器 Debug 构建启用。它在首屏出现时标记启动，等待 `startup` 策略，再请求上传。页面只在收到有效接受回执后显示 **Startup received**。脚本还会核对同一应用、同一环境、同一平台的启动成功计数增加。保持一次只运行一个同配置的发送端。
 
+在 [iPhone 16 Pro 模拟器的实跑记录](https://github.com/caliper-apm/caliper/actions/runs/50810531185/job/156807208254)中，iOS 18.5 应用显示了下方回执，服务端同时记录了 `startup 0 → 1 (native)`。
+
+<img src="assets/first-ios-receipt.png" width="224" alt="iOS 模拟器收到本地服务的启动回执">
+
 | 观察到的现象 | 可以先查什么 |
 | --- | --- |
 | 等待策略 | 本机 8088 端口能否访问，策略中的应用 ID、`ios` 和 `dev` 是否一致 |
