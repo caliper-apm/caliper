@@ -10,6 +10,8 @@
 
 **[在线体验](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo) · [自托管部署](docs/self-hosting.md)
 
+[Android 模拟器接入](docs/first-event.zh-CN.md#android) · [iOS 模拟器接入](docs/first-event.zh-CN.md#ios) · [Flutter 示例](packages/sdk-flutter/example/main.dart)
+
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
@@ -191,7 +193,7 @@ Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服�
 
 ### SDK 安装与示例
 
-先用[空白环境接收第一条事件](docs/first-event.zh-CN.md)。仓库包含可运行的 [Android 调试应用](examples/first-event/android)和 [macOS Swift 上报示例](examples/first-event/swift)。
+先用[空白环境接收第一条事件](docs/first-event.zh-CN.md)。仓库包含可运行的 [Android 调试应用](examples/first-event/android)、[iOS 模拟器应用](examples/first-event/ios)和 [macOS Swift 上报示例](examples/first-event/swift)。
 
 - **Android**　从 [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) 引入 `io.github.caliper-apm:caliper-android:1.12.1`，最低 API 26。使用 Gradle 插件时，在 `pluginManagement.repositories` 中加入 `mavenCentral()`。[接入指南](docs/sdk-android.md)
 - **iOS**　在 [SwiftPM](docs/sdk-ios.md) 中添加 `https://github.com/caliper-apm/caliper.git`，选择版本 `1.12.1` 和产品 `CaliperSDK`。

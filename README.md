@@ -10,6 +10,8 @@ Do people still wait when playback takes two seconds longer? How much prefetched
 
 **[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · **[Send your first SDK event](docs/first-event.md)** · [Run locally](#local-demo) · [Self-host](docs/self-hosting.md)
 
+[Android emulator quickstart](docs/first-event.md#android) · [iOS Simulator quickstart](docs/first-event.md#ios) · [Flutter example](packages/sdk-flutter/example/main.dart)
+
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
@@ -191,7 +193,7 @@ Full methodology, scripts (`./benchmarks/collect-device-bench.sh`), and raw uned
 
 ### Install an SDK
 
-Start with an [empty local collector](docs/first-event.md) and the [Android debug app](examples/first-event/android) or the [Swift sender for macOS](examples/first-event/swift).
+Start with an [empty local collector](docs/first-event.md) and the [Android debug app](examples/first-event/android), [iOS Simulator app](examples/first-event/ios) or [Swift sender for macOS](examples/first-event/swift).
 
 - **Android** — Add `io.github.caliper-apm:caliper-android:1.12.1` from [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) (API 26+). For the optional Gradle plugins, include `mavenCentral()` in `pluginManagement.repositories`. [Android guide](docs/sdk-android.md)
 - **iOS** — Add `https://github.com/caliper-apm/caliper.git` in [SwiftPM](docs/sdk-ios.md) and select version `1.12.1` and product `CaliperSDK`.

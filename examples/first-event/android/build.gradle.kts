@@ -20,5 +20,5 @@ android {
 }
 
 dependencies {
-    implementation("io.github.caliper-apm:caliper-android:1.12.1")
+    debugImplementation("io.github.caliper-apm:caliper-android:1.12.1")
 }

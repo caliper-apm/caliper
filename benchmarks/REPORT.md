@@ -1,5 +1,7 @@
 # Caliper APM — Reproducible Overhead Benchmark Report
 
+> **Scope.** The physical results below cover the historical `v1.8.1` Release builds. The simulator receipt tests on `main` verify SDK delivery only. Follow the [device protocol](README.md) to measure a current build.
+
 > **Honesty Rule (`AGENTS.md` §4)**: Host micro-benchmarks validate algorithmic efficiency and memory bounds, and physical mid-tier Android + physical iOS Release device `OFF vs ON` runs independently verify real-world mobile overhead. Exact hardware, build flags, sample sizes, and outliers are disclosed below with zero smoothing or omission.
 
 ---

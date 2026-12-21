@@ -8,9 +8,12 @@
 
 ## 1. Start a local collector
 
-Use Bash, Go 1.23+, Node.js 22.13+ and npm. Run from the repository root and leave this terminal open. The first build downloads dependencies.
+Use Bash, Go 1.23+, Node.js 22.13+ and npm. The automated checks also use Python 3.9+. Run from the repository root and leave this terminal open. The first build downloads dependencies.
 
 ```bash
+# In an existing checkout, just run the last command from the repository root.
+git clone https://github.com/caliper-apm/caliper.git
+cd caliper
 ./scripts/first-event.sh
 ```
 
@@ -18,17 +21,33 @@ Open [Android setup](http://127.0.0.1:8088/?setup=dev.caliper.first&env=dev&plat
 
 ## 2. Send an event
 
+<a id="android"></a>
 ### Android debug app
 
-Use JDK 17 or 21, Gradle 8.11.1, Android SDK 35, `adb` and one API 26+ emulator or authorized USB device. The [sample app](../examples/first-event/android) resolves version `1.12.1` from Maven Central. Only its debug build installs the agent and permits HTTP to loopback.
+Start an API 26+ emulator or authorize a USB device. Install JDK 17 or 21, Android SDK Platform 35 and Platform-Tools. In a second terminal at the repository root, run
 
 ```bash
-adb reverse tcp:8088 tcp:8088
-gradle -p examples/first-event/android installDebug
-adb shell am start -W -n dev.caliper.first/.FirstActivity
+./scripts/try-android.sh
 ```
 
-Keep the app in the foreground for about 20 seconds. You can also open `examples/first-event/android` in Android Studio and run the debug build after setting up port forwarding. If several devices are attached, check `adb devices` and select the intended device with `ANDROID_SERIAL`. For another cold start, run `adb shell am force-stop dev.caliper.first` before launching again.
+The script checks the local policy, JDK and device, builds the [sample](../examples/first-event/android) with the included Gradle 8.11.1 wrapper, installs the APK and cold starts the app. Expect `android · dev.caliper.first · dev · startup 0 → 1`. The check compares the current startup count with a baseline so old events cannot pass a second run.
+
+- With multiple devices, use `adb devices` and select one with `ANDROID_SERIAL=emulator-5554 ./scripts/try-android.sh`. Substitute your serial.
+- The script removes only the port forward it created. For ongoing Android Studio debugging, set `adb reverse tcp:8088 tcp:8088` yourself first and run the Debug variant.
+- Only the Debug variant depends on `caliper-android:1.12.1` from Maven Central, requests internet access and allows loopback HTTP. See the [Android guide](sdk-android.md) for your app.
+
+<a id="ios"></a>
+### iOS Simulator app
+
+With full Xcode and an iOS Simulator runtime on macOS, run
+
+```bash
+./scripts/try-ios.sh
+```
+
+This creates a temporary iPhone Simulator, builds the [SwiftUI sample](../examples/first-event/ios) against the local package, checks its bundled privacy manifest and verifies a new iOS startup in the collector. Only the temporary device is removed. To watch the receipt in the app, open `examples/first-event/ios/FirstEvent.xcodeproj` in Xcode and run Debug on an iPhone Simulator.
+
+The sample uses one fixed test installation and installs the agent only in Simulator Debug builds. Generate a stable random identifier per install in your own app. See the [iOS integration and offline tests](sdk-ios.md). To try the published Swift package separately, use the macOS sender below.
 
 ### Swift sender
 
@@ -60,7 +79,7 @@ curl -fsS 'http://127.0.0.1:8088/v1/releases?app_id=dev.caliper.first&env=dev&pl
 
 To try your own app, stop the collector with Ctrl+C. Run `./scripts/first-event.sh com.example.shop` using your debug application ID and open the new link in the terminal. Match the app ID and `env=dev` in the [Android](sdk-android.md) or [iOS](sdk-ios.md) guide. Keep one random ID per installation. For hybrid apps see [Flutter](sdk-flutter.md) and [React Native](sdk-react-native.md).
 
-**Scope** · This in-memory collector listens on loopback. The selected app's Android and iOS policies use 100% sampling in `dev`, a five-minute lease and a cap of 500 events per install per 24 hours. Production and other apps retain the default 3% rate. Ctrl+C discards server data. Device queues have a separate lifetime. Remove the Android port mapping with `adb reverse --remove tcp:8088` when done. For physical iOS devices or production use a reachable HTTPS endpoint and a dedicated policy. See [self-hosting](self-hosting.md).
+**Scope** · This in-memory collector listens on loopback. The selected app's Android and iOS policies use 100% sampling in `dev`, a five-minute lease and a cap of 500 events per install per 24 hours. Production and other apps retain the default 3% rate. Ctrl+C discards server data. Device queues have a separate lifetime. Remove any manually created Android port mapping with `adb reverse --remove tcp:8088` when done. For physical iOS devices or production use a reachable HTTPS endpoint and a dedicated policy. See [self-hosting](self-hosting.md).
 
 <a id="heap-probe"></a>
 

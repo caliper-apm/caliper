@@ -160,10 +160,19 @@ jobs:
             sdk_manager="$(find -L "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print -quit)"
           fi
           test -x "$sdk_manager" || { echo "::error::Android command-line tools missing in $ANDROID_HOME"; exit 1; }
-          "$sdk_manager" 'platforms;android-35' 'cmake;3.22.1' 'ndk;24.0.8215888'
+          "$sdk_manager" 'platforms;android-35' 'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;24.0.8215888'
           bash scripts/check-android-consumer.sh -PcaliperNdkVersion=24.0.8215888
-      - name: Assemble the first-event app from Maven Central
-        run: gradle -p examples/first-event/android assembleDebug
+      - name: Check the Android sample wrapper and both build variants
+        working-directory: examples/first-event/android
+        run: |
+          echo '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+          ./gradlew assembleDebug assembleRelease
+          apk=(build/outputs/apk/release/*.apk)
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "${apk[0]}" > "$RUNNER_TEMP/first-permissions"
+          if grep -q 'android.permission.INTERNET' "$RUNNER_TEMP/first-permissions"; then
+            echo "Local sample networking must remain debug-only" >&2
+            exit 1
+          fi
 
   ci-build-plugins:
     runs-on: ubuntu-latest

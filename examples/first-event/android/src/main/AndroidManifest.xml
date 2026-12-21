@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Caliper First Event" android:allowBackup="false">
+    <application android:label="Caliper First Event" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".FirstActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

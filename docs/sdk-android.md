@@ -18,7 +18,7 @@ dependencies {
 }
 ```
 
-For the shortest working path, follow [First event](first-event.md) and run the [standalone app](../examples/first-event/android). The following setup is for **debug builds only**. In the repo root start `./scripts/first-event.sh com.example.shop` with your actual debug package name. Run `adb reverse tcp:8088 tcp:8088`.
+To try the [standalone app](../examples/first-event/android), start `./scripts/first-event.sh` and run `./scripts/try-android.sh` in a second terminal. [First event](first-event.md#android) covers prerequisites and the startup count check. The following setup is for **debug builds only**. In the repo root start `./scripts/first-event.sh com.example.shop` with your actual debug package name. Run `adb reverse tcp:8088 tcp:8088`.
 
 Give the app `android.permission.INTERNET`. Register your application class and reference a loopback-only network policy in the [debug manifest](../examples/first-event/android/src/debug/AndroidManifest.xml). Copy [caliper_debug.xml](../examples/first-event/android/src/debug/res/xml/caliper_debug.xml) into `src/debug/res/xml`. For an existing Application, merge the example into its startup code and keep the local configuration in the debug source set.
 

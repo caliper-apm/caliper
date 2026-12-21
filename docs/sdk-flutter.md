@@ -28,7 +28,10 @@ flutter pub add caliper_flutter:1.12.1
 Copy [the tested debug example](../packages/sdk-flutter/example/main.dart) to
 `lib/main.dart` and run `flutter run`. The adapter marks the first content frame.
 Keep the app foregrounded for 30 seconds, then check **Events received** using
-the [first-event checklist](first-event.md). The screen itself confirms only
+the [first-event checklist](first-event.md). Run `python3 scripts/first-startup.py android --adapter flutter`
+in the Caliper checkout before and after the launch. Expect an increase of one. Use `ios` on Simulator.
+If Gradle cannot find `jlink`, use a full JDK 17 or 21 for the app’s Gradle build.
+The screen itself confirms only
 that Flutter rendered. The sample skips SDK initialization outside debug builds.
 
 ---

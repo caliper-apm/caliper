@@ -9,8 +9,10 @@ import time
 APP = "dev.caliper.first"
 
 
-def read(route, platform):
+def read(route, platform, adapter=None):
     query = f"app_id={APP}&platform={platform}&env=dev"
+    if adapter:
+        query += f"&adapter={adapter}"
     connection = http.client.HTTPConnection("127.0.0.1", 8088, timeout=3)
     try:
         connection.request("GET", f"/v1/{route}?{query}")
@@ -22,8 +24,8 @@ def read(route, platform):
         connection.close()
 
 
-def count(platform):
-    value = read("analytics/overview", platform)["startup"]["success_count"]
+def count(platform, adapter):
+    value = read("analytics/overview", platform, adapter)["startup"]["success_count"]
     if type(value) is not int or value < 0:
         raise ValueError("missing startup count")
     return value
@@ -33,6 +35,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("android", "ios"))
     parser.add_argument("--since", type=int)
+    parser.add_argument("--adapter", choices=("native", "flutter"), default="native")
     args = parser.parse_args()
     if args.since is not None and args.since < 0:
         parser.error("baseline must be non-negative")
@@ -43,13 +46,13 @@ def main():
             or policy["rate_ppm"] != 1_000_000 or "startup" not in policy["enabled_collectors"]):
         sys.exit("Wrong local policy. Run ./scripts/first-event.sh for dev.caliper.first on port 8088.")
     if args.since is None:
-        print(count(platform))
+        print(count(platform, args.adapter))
         return
     end = time.monotonic() + 60
     while time.monotonic() < end:
-        current = count(platform)
+        current = count(platform, args.adapter)
         if current > args.since:
-            print(f"✓ {platform} · {APP} · dev · startup {args.since} → {current}")
+            print(f"✓ {platform} · {APP} · dev · startup {args.since} → {current} ({args.adapter})")
             print(f"http://127.0.0.1:8088/?setup={APP}&env=dev&platform={platform}")
             return
         time.sleep(1)

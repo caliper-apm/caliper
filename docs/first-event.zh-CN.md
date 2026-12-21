@@ -8,9 +8,12 @@
 
 ## 1. 启动一个空的本地服务
 
-需要 Bash、Go 1.23+、Node.js 22.13+ 和 npm。在仓库根目录运行，首次构建需要联网。保持这个终端运行。
+需要 Bash、Go 1.23+、Node.js 22.13+ 和 npm。自动验证还需要 Python 3.9+。在仓库根目录运行，首次构建需要联网。保持这个终端运行。
 
 ```bash
+# 首次使用时先下载仓库。已有代码可直接在仓库根目录运行最后一行。
+git clone https://github.com/caliper-apm/caliper.git
+cd caliper
 ./scripts/first-event.sh
 ```
 
@@ -18,17 +21,33 @@
 
 ## 2. 发送事件
 
+<a id="android"></a>
 ### Android 调试应用
 
-准备 JDK 17 或 21、Gradle 8.11.1、Android SDK 35、`adb` 及一台 API 26+ 模拟器或已授权的 USB 设备。[示例](../examples/first-event/android)从 Maven Central 下载 `1.12.1`。只有 debug 构建会安装 SDK 并允许访问本机 HTTP。
+启动一台 API 26+ 模拟器或连接已授权的 USB 设备。安装 JDK 17 或 21、Android SDK Platform 35 和 Platform-Tools。第二个终端在仓库根目录执行以下命令。
 
 ```bash
-adb reverse tcp:8088 tcp:8088
-gradle -p examples/first-event/android installDebug
-adb shell am start -W -n dev.caliper.first/.FirstActivity
+./scripts/try-android.sh
 ```
 
-保持前台约 20 秒。也可以在 Android Studio 中打开 `examples/first-event/android` 并运行 debug 构建，同样需要端口反向转发。有多台设备时，先用 `adb devices` 确认目标，可通过 `ANDROID_SERIAL` 选择设备。再次验证冷启动前可执行 `adb shell am force-stop dev.caliper.first`。
+命令会检查本机策略、JDK 和设备，通过仓库自带的 Gradle 8.11.1 构建[示例](../examples/first-event/android)，安装后冷启动。看到 `android · dev.caliper.first · dev · startup 0 → 1` 即验证成功。重跑时左侧数字可以大于 0。脚本检查计数增加，旧数据不会触发成功。
+
+- 多台设备时用 `adb devices` 查序列号，再运行 `ANDROID_SERIAL=emulator-5554 ./scripts/try-android.sh`，按需替换序列号。
+- 脚本只清理自己创建的端口转发。想持续调试时先执行 `adb reverse tcp:8088 tcp:8088`，再从 Android Studio 打开示例并运行 Debug。
+- 只有 Debug 包依赖 Maven Central 的 `caliper-android:1.12.1`、声明联网权限和允许回环 HTTP。接入自己的应用见 [Android 指南](sdk-android.md)。
+
+<a id="ios"></a>
+### iOS 模拟器应用
+
+在安装了完整 Xcode 和 iOS Simulator 运行时的 Mac 上，从仓库根目录运行以下命令。
+
+```bash
+./scripts/try-ios.sh
+```
+
+脚本创建独立的临时 iPhone 模拟器，构建[本地 SwiftUI 应用](../examples/first-event/ios)，检查 SDK 隐私清单，启动应用，再确认服务端的 `ios` 启动数增加。结束时仅删除本次创建的模拟器。也可直接打开 `examples/first-event/ios/FirstEvent.xcodeproj`，选择 iPhone 模拟器运行 Debug，查看应用内的回执。
+
+示例使用本地 Swift Package 和固定测试标识，仅在模拟器 Debug 构建中安装 SDK。真实项目应使用自己的随机安装标识。[iOS 离线上报实验](ios-delivery.zh-CN.md)介绍了断网、缓存损坏和回执异常的区别。下面的 macOS 命令可单独验证已发行的 Swift 包。
 
 ### Swift 上报示例
 
@@ -60,7 +79,7 @@ curl -fsS 'http://127.0.0.1:8088/v1/releases?app_id=dev.caliper.first&env=dev&pl
 
 切换到自己的应用时，先用 Ctrl+C 停止示例服务，再执行 `./scripts/first-event.sh com.example.shop`。把参数换成实际的 debug 应用 ID，打开终端打印的新链接。按 [Android](sdk-android.md) 或 [iOS](sdk-ios.md) 指南设置同一 ID、`env=dev` 和稳定的随机安装标识。也可接入 [Flutter](sdk-flutter.md) 或 [React Native](sdk-react-native.md)。
 
-**隔离范围**　服务只监听回环地址，指定应用的 Android 和 iOS 在 `dev` 下使用 5 分钟策略租约，每个安装 24 小时限 500 条。其他应用及生产默认采样率仍为 3%。Ctrl+C 会清除本次服务端内存数据，客户端队列独立保留。Android 可通过 `adb reverse --remove tcp:8088` 撤销转发。真机或生产部署应使用设备可访问的 HTTPS 服务和独立的采集策略，参见[自托管指南](self-hosting.md)。
+**隔离范围**　服务只监听回环地址，指定应用的 Android 和 iOS 在 `dev` 下使用 5 分钟策略租约，每个安装 24 小时限 500 条。其他应用及生产默认采样率仍为 3%。Ctrl+C 会清除本次服务端内存数据，客户端队列独立保留。手动创建的 Android 转发可通过 `adb reverse --remove tcp:8088` 撤销转发。真机或生产部署应使用设备可访问的 HTTPS 服务和独立的采集策略，参见[自托管指南](self-hosting.md)。
 
 <a id="heap-probe"></a>
 

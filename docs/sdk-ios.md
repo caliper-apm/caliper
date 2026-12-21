@@ -2,7 +2,9 @@
 
 > Current working tree · [Collection and gate migration](release-safety.md). Installed agents refresh the collector policy automatically. Logical network outcomes and full display require explicit app signals. Historical device numbers apply only to the builds named in the report.
 
-`CaliperSDK` is a **pure Swift Package Manager (Swift 6 Sendable-clean)** native library with **zero React Native or third-party dependencies**.
+`CaliperSDK` is a Swift package with a C crash core and no React Native or third-party dependencies.
+
+**Try it on a simulator.** Run `./scripts/first-event.sh` and then `./scripts/try-ios.sh` in a second terminal. The [SwiftUI app](../examples/first-event/ios) uses this checkout. The [macOS sender](first-event.md#swift-sender) uses the published tag. See [what each test covers](#offline-delivery) and the [offline case study in Chinese](ios-delivery.zh-CN.md).
 
 The [power and thermal integration guide](power.md#ios) covers the opt-in source preview, policy switch, measurement limits and verification. These new APIs are absent from the published 1.12.1 package.
 
@@ -66,6 +68,13 @@ Call `CaliperIOSAgent.markFirstContentFrame()` once when meaningful content firs
 - **URLSession auto-metrics & W3C `traceparent`**: use `CaliperAutoURLSessionDelegate.makeSession(client: client, forwardingTo: yourDelegate)` and wrap outbound requests via `proxy.instrumentedRequest(req)` (or `req.withCaliperTraceparent()`) to propagate W3C `traceparent` to allowlisted backend hosts and correlate `trace_id`/`span_id` on `network_transport` samples + `GET /v1/otlp/export/traces` without disturbing SSL pinning or auth callbacks.
 
 ---
+
+<a id="offline-delivery"></a>
+### Offline delivery and privacy checks
+
+Run `swift test --package-path packages/sdk-ios --filter OfflineDeliveryTests` with full Xcode. The tests use a temporary spool and a session-scoped URL protocol. A malformed local file must not stop a valid offline batch or a new startup. A malformed HTTP receipt must retain both batches for retry. Check `client.deliveryStats().corruptBatches` for discarded files and `invalidReceipts` for responses. Unreadable files are left in place. These changes and the packaged privacy manifest are newer than tag `1.12.1`.
+
+The simulator app disables crash interception, watchdog, MetricKit, fluency and resource probes. Its receipt covers delivery only. For a production review, verify a physical Release build, the symbol upload and the host app’s consent and retention policies. The SDK sends an installation identifier to the configured collector. Some integrations also supply a user hash or interaction data. The bundled [API reason manifest](../packages/sdk-ios/Sources/CaliperSDK/PrivacyInfo.xcprivacy) covers elapsed-time measurement. Review the final archive’s [privacy report](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) for the data your app actually collects, including app-owned preferences such as the identifier storage above.
 
 ## 3. Custom Multi-Stage Business Journeys
 
