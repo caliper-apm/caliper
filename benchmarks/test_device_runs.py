@@ -30,6 +30,17 @@ class TestDeviceRuns(unittest.TestCase):
         self.assertEqual(result["verdict"], "block")
         self.assertEqual([k for k,v in result["checks"].items() if not v], ["binary"])
 
+    def test_tail_startup_regression_despite_unchanged_p90(self):
+        self.data["platform"] = "ios"
+        for r in self.data["runs"]:
+            # Two slow launches in 25 change nearest-rank P95 but leave P90 flat.
+            slow = r["variant"] == "caliper" and r["round"] >= 24
+            r["cold_ms"] = 220 if slow else 200
+        result = verify(self.data)
+        self.assertEqual(result["deltas_vs_off"]["caliper"]["cold_p95_delta_ms"], 20)
+        self.assertFalse(result["checks"]["startup"])
+        self.assertEqual(result["verdict"], "block")
+
     def test_regressions(self):
         for r in self.data["runs"]:
             if r["variant"] == "caliper":

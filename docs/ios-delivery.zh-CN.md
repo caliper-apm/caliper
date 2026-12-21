@@ -21,6 +21,18 @@ swift test --package-path packages/sdk-ios --filter OfflineDeliveryTests
 
 [修复后的投递逻辑](../packages/sdk-ios/Sources/CaliperSDK/CaliperClient.swift)只丢弃已成功读出且无法解析、缺失有效事件数组或批次大小越界的本地文件。无法读取的文件留待下次尝试。服务端返回的三项计数必须与发送条数匹配。统计里的 `corruptBatches` 按文件计数，无法从坏文件推断丢失了多少条事件。
 
+## 离线队列要在启动时创建吗？
+
+旧代码在安装 SDK 时就创建状态目录、离线队列目录和诊断附件目录。没有离线数据、没有启用附件采集的应用也会执行这些文件系统操作。现在由写入方在需要时创建相应目录。崩溃处理器和异常退出检测器仍然会为自己的持久化需求准备目录。
+
+[目录回归测试](../packages/sdk-ios/Tests/CaliperSDKTests/ProductionModulesTests.swift)关闭自动刷新和其他采集器，避免后台写入影响断言。初始化后不应有新目录。把启动事件写入离线队列后，队列目录应出现。首次写入附件后，附件目录应出现且只能读回一条记录。
+
+```bash
+swift test --package-path packages/sdk-ios --filter testInstallationDefersCreatingSpoolDirectoriesUntilFirstWrite
+```
+
+这个测试验证了创建目录的时机。要判断对启动速度的影响，还需要在真机 Release 包上比较开关 SDK 的结果。
+
 ## 再用 iPhone 模拟器验证真实网络
 
 测试会话可以稳定复现错误。要检查 SwiftUI、Swift Package、策略和 HTTP 服务能否一起工作，请在第一个终端运行 `./scripts/first-event.sh`，在第二个终端运行 `./scripts/try-ios.sh`。前置条件见[首次接入](first-event.zh-CN.md)。
@@ -38,4 +50,4 @@ swift test --package-path packages/sdk-ios --filter OfflineDeliveryTests
 - 示例使用一个固定的合成安装标识，多次点击运行只代表同一个测试安装。真实项目应按安装生成并持久化随机标识。请勿将原始用户 ID、令牌、完整 URL 或输入内容写入面包屑。
 - 示例关闭原生崩溃处理器、看门狗和资源监控，便于和宿主的现有监控分开验证。接收一条启动事件不能证明崩溃捕获、符号还原、撤回同意或真机开销已验收。
 - 这些改动位于当前源码。`1.12.1` 标签中的 Swift SDK 没有这次离线修复和资源清单。旧版真机数据见[基准报告](../benchmarks/REPORT.md)，当前构建仍需在目标物理设备上比较 Release 包开关 SDK 的差值。
-- Swift 包随附的[隐私清单](../packages/sdk-ios/Sources/CaliperSDK/PrivacyInfo.xcprivacy)说明进程内计时用到的系统运行时间 API。Flutter 桥接层另有应用本地偏好设置声明。集成方还需核对实际启用的诊断数据、安装标识、可选账号标识和数据保留策略。请检查最终归档中的[隐私报告](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)。
+- Swift 包随附的[隐私清单](../packages/sdk-ios/Sources/CaliperSDK/PrivacyInfo.xcprivacy)列出两项用途。SDK 用系统运行时间计算应用内的时间差，按应用容器内文件的修改时间清理过期的崩溃上下文。Flutter 桥接层另有应用本地偏好设置声明。集成方还需核对实际启用的诊断数据、安装标识、可选账号标识和数据保留策略。请检查最终归档中的[隐私报告](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)。

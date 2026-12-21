@@ -1,6 +1,6 @@
 # Caliper APM — Reproducible Overhead Benchmark Report
 
-> **Scope.** The physical results below cover the historical `v1.8.1` Release builds. The simulator receipt tests on `main` verify SDK delivery only. Follow the [device protocol](README.md) to measure a current build.
+> **Scope.** The physical results below cover the historical `v1.8.1` Release builds. The iOS cold-start P95 in that sample exceeded the target. The simulator receipt tests on `main` verify SDK delivery only. Follow the [device protocol](README.md) to measure a current build.
 
 > **Honesty Rule (`AGENTS.md` §4)**: Host micro-benchmarks validate algorithmic efficiency and memory bounds, and physical mid-tier Android + physical iOS Release device `OFF vs ON` runs independently verify real-world mobile overhead. Exact hardware, build flags, sample sizes, and outliers are disclosed below with zero smoothing or omission.
 
@@ -50,8 +50,8 @@ Reproduce via: `./benchmarks/run-overhead-bench.sh`
 
 | Metric | SDK OFF | SDK ON (Full 100% Lease) | Measured Delta | North Star Gate | Verdict |
 |---|---:|---:|---:|---|---|
-| **Cold Start Median / Mean (n=18)** | `195.37 / 195.45 ms` | `199.34 / 199.38 ms` | **`+3.98 / +3.93 ms`** | ≤ 15 ms | **PASS** |
-| **Cold Start P90 / P95 (n=18)** | `203.20 / 210.08 ms` | `204.71 / 227.92 ms`\* | **`+1.51 ms` P90** (`+17.84 ms` P95\*) | ≤ 15 ms | **PASS**\* |
+| **Cold Start Median / Mean (n=18)** | `195.37 / 195.45 ms` | `199.34 / 199.38 ms` | **`+3.98 / +3.93 ms`** | P95 only | Descriptive |
+| **Cold Start P90 / P95 (n=18)** | `203.20 / 210.08 ms` | `204.71 / 227.92 ms`\* | `+1.51 ms` P90 · **`+17.84 ms` P95** (`+8.49%`) | P95 ≤ 15 ms or ≤ 1.5% | **Above target**\* |
 | **Scroll Fluency (`CADisplayLink`, 3 runs)** | `516 frames`, `3` jank (`0.58%`), P50/P90/P95 `16.67 ms` | `517 frames`, `3` jank (`0.58%`), P50/P90/P95 `16.67 ms` | **`+0.00%` aggregate jank** (median `-0.58%`) | ≤ +1% jank | **PASS** |
 | **Resident Memory (`phys_footprint`, boot)** | `14.11 MiB` (median, n=18) | `14.47 MiB` (median, n=18) | **`+0.36 MiB`** | ≤ 4 MiB | **PASS (11× under)** |
 | **Resident Memory (`phys_footprint`, scroll)** | `20.99 MiB` (median, n=3) | `21.33 MiB` (median, n=3) | **`+0.34 MiB`** | ≤ 4 MiB | **PASS (11.8× under)** |
@@ -60,15 +60,17 @@ Reproduce via: `./benchmarks/run-overhead-bench.sh`
 | **Self-Induced Crashes** | `0 / 20` | `0 / 20` | **`0`** | 0 | **PASS** |
 | **Live Physical-Device E2E Ingest** | — | `startup`, `173` `ios_display_link` frames (`0` jank), `ios_phys_footprint_kib`, 2-stage custom journey | **`0` rejected events** | 0 schema errors | **PASS** |
 
-> \* **iOS P95 Transparency Note**: Across 18 `ON` cold launches, 17/18 completed in `189.51–204.71 ms` (`P50 +3.98 ms`, `P90 +1.51 ms`); 1 single OS launch hit `227.92 ms` (reported unedited per Zero-Lie policy).
+> \* In 18 launches, the nearest-rank P95 is the maximum. With the SDK on, 17 launches took `189.51–204.71 ms` and one took `227.92 ms`. Keeping that sample gives `227.92 − 210.08 = 17.84 ms`, or `8.49%` above the OFF P95. The earlier verdict used P50 and P90. The [project target](../NORTH_STAR.md) applies to P95. These summaries cannot establish the cause of the slow launch.
 
 ---
 
-## 3. North Star Physical Device Release Gates Summary (All Measured)
+## 3. Historical device results against the project targets
+
+The historical runs used 20 Android and 18 iOS cold starts per variant. The [current protocol](README.md) requires 25 interleaved rounds and raw per-run observations. Neither summary qualifies as a current Release pass.
 
 | Metric | Target Gate | Android Physical Release (`vivo V2343A`, API 34) | iOS Physical Release (`iPhone 13 Pro Max`, iOS 27.2.1) |
 |---|---|---|---|
-| Cold Start Overhead | ≤ 15 ms | **PASS** (`+6.0 ms` P50, `+12 ms` P90, `-1 ms` P95, n=20) | **PASS** (`+3.98 ms` P50, `+1.51 ms` P90, n=18) |
+| Cold Start P95 delta | ≤ 15 ms or ≤ 1.5% | Within target (`-1 ms`, n=20) | **Above target** (`+17.84 ms`, `+8.49%`, n=18) |
 | Scroll Fluency Jank Delta | ≤ +1% dropped frames | **PASS** (`+0.00%` jank across 512 vs 518 frames) | **PASS** (`+0.00%` aggregate jank across 516 vs 517 frames) |
 | Resident Memory Delta | ≤ 4 MiB | **PASS** (`+2.67 MiB` PSS) | **PASS** (`+0.34 MiB` `phys_footprint`) |
 | Active-State CPU Delta | ≤ 1% of 1 core (steady-state) | **Measured** (`+0.19 s` in 10.5 s burst w/ live HTTP flush; Watchdog tuned 500→1000 ms) | **PASS** (`+0.10%` median / `-0.19%` mean of 1 core) |

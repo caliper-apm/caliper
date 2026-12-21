@@ -94,4 +94,4 @@ sequenceDiagram
 | **CI/CD Statistical Release Gate** | Built-in `caliper-gate` CLI + GitHub PR Action (`exit 0/2/3`) | Usually manual dashboard checks | Custom scripting required |
 | **Build-Bound Auto-Symbolication** | Built-in pure-Go R8, SourceMap v3, Mach-O `.dSYM`/ELF `.so` DWARF + Swift 5+ & Itanium C++ demanglers, Breakpad | Built-in | Requires external symbolication service |
 | **Data Ownership & Privacy** | Non-PII hex hashes only, fail-closed audited UID trace & remote log pull | Vendor-hosted | Self-hosted |
-| **Verified Physical Overhead** | Android `+6.0 ms` / `+28 KB` APK; iOS `+3.98 ms` / `+0.34 MiB` mem | Rarely published with reproducible harnesses | N/A |
+| [Physical overhead in v1.8.1](../benchmarks/REPORT.md) | Android start P95 `-1 ms`, APK `+28 KiB`. iOS start P95 `+17.84 ms` (above target), memory `+0.34 MiB` | Rarely published with reproducible harnesses | N/A |

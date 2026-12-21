@@ -123,7 +123,7 @@ Metodología completa y distribuciones reales en [`benchmarks/REPORT.md`](benchm
 | Plataforma / Componente | Carga de Prueba (Release OFF vs ON) | Resultado Medido |
 |---|---|---|
 | **Android Físico (`vivo V2343A`, API 34, AOT)** | 20 arranques en frío + 15 scrolls + PSS + APK | Arranque **`+6.0 ms` P50** · Jank **`+0.00%`** · PSS **`+2.67 MiB`** · APK **`+28.0 KiB`** · Crashes **`0`** |
-| **iOS Físico (`iPhone 13 Pro Max`, `-O`)** | 18 arranques en frío + ProMotion + `phys_footprint` | Arranque **`+3.98 ms` P50** · Jank **`+0.00%`** · Memoria **`+0.34 MiB`** · CPU **`+0.10%`** · Binario **`+247.5 KiB`** |
+| **iOS Físico (`iPhone 13 Pro Max`, `-O`)** | 18 arranques en frío + ProMotion + `phys_footprint` | Arranque `+3.98 ms` P50 · **`+17.84 ms` P95 (por encima del objetivo)** · Jank **`+0.00%`** · Memoria **`+0.34 MiB`** · CPU **`+0.10%`** · Binario **`+247.5 KiB`** |
 | **Servidor Go (Binario Único + WAL)** | Replay Gzip de 30,002 eventos + comparación | **40,489 events/s** · Comparación **1.55–2.47 ms** · RSS **15.2 → 69.0 MiB** |
 | **Adaptador RN (`sdk-react-native`)** | 100k llamadas API + 10k LongTasks | **42 ns / API** · **Reducción 550× del tráfico de bridge** |
 

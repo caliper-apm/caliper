@@ -683,7 +683,6 @@ internal final class CaliperArtifactSpool: @unchecked Sendable {
     internal init(directoryURL: URL, maxEntries: Int = 8) {
         self.dirURL = directoryURL.standardizedFileURL
         self.maxEntries = max(1, maxEntries)
-        try? FileManager.default.createDirectory(at: self.dirURL, withIntermediateDirectories: true)
     }
 
     internal static func isSafeEventID(_ eventID: String) -> Bool {

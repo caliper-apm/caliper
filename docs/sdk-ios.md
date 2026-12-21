@@ -74,7 +74,7 @@ Call `CaliperIOSAgent.markFirstContentFrame()` once when meaningful content firs
 
 Run `swift test --package-path packages/sdk-ios --filter OfflineDeliveryTests` with full Xcode. The tests use a temporary spool and a session-scoped URL protocol. A malformed local file must not stop a valid offline batch or a new startup. A malformed HTTP receipt must retain both batches for retry. Check `client.deliveryStats().corruptBatches` for discarded files and `invalidReceipts` for responses. Unreadable files are left in place. These changes and the packaged privacy manifest are newer than tag `1.12.1`.
 
-The simulator app disables crash interception, watchdog, MetricKit, fluency and resource probes. Its receipt covers delivery only. For a production review, verify a physical Release build, the symbol upload and the host app’s consent and retention policies. The SDK sends an installation identifier to the configured collector. Some integrations also supply a user hash or interaction data. The bundled [API reason manifest](../packages/sdk-ios/Sources/CaliperSDK/PrivacyInfo.xcprivacy) covers elapsed-time measurement. Review the final archive’s [privacy report](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) for the data your app actually collects, including app-owned preferences such as the identifier storage above.
+The simulator app disables crash interception, watchdog, MetricKit, fluency and resource probes. Its receipt covers delivery only. For a production review, verify a physical Release build, the symbol upload and the host app’s consent and retention policies. The SDK sends an installation identifier to the configured collector. Some integrations also supply a user hash or interaction data. The bundled [API reason manifest](../packages/sdk-ios/Sources/CaliperSDK/PrivacyInfo.xcprivacy) covers elapsed-time measurement and reading modification dates to prune old crash context files inside the app container. Review the final archive’s [privacy report](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) for the data your app actually collects, including app-owned preferences such as the identifier storage above.
 
 ## 3. Custom Multi-Stage Business Journeys
 
@@ -179,10 +179,11 @@ Capture activates **only** when BOTH `enableCrashDiagnosticArtifacts = true` loc
 
 ---
 
-## 6. Verified Physical-Device Release Overhead
+## 6. Historical device measurements for `v1.8.1`
 
-Measured on **`iPhone 13 Pro Max` (A15 Bionic, 120 Hz ProMotion, iOS `27.2.1`, `-O wholemodule`)** — full report in [`benchmarks/REPORT.md`](../benchmarks/REPORT.md):
-- Cold Start Overhead (`n=18`): **`+3.98 ms` P50 / `+1.51 ms` P90** (gate ≤ 15 ms)
+The [historical report](../benchmarks/REPORT.md) covers an iPhone 13 Pro Max (A15 Bionic, 120 Hz ProMotion, iOS `27.2.1`, `-O wholemodule`). Recheck the current SDK using the [physical Release protocol](../benchmarks/README.md).
+
+- Cold start (18 launches per variant) increased by `3.98 ms` at P50 and `1.51 ms` at P90. **P95 rose from 210.08 to 227.92 ms** (`+17.84 ms` or `+8.49%`), exceeding both the 15 ms and 1.5% limits.
 - ProMotion Scroll Fluency (`CADisplayLink`): **`+0.00%` aggregate jank** (3/517 vs 3/516 frames)
 - Resident Memory (`phys_footprint`): **`+0.34 MiB`** (gate ≤ 4 MiB — **11.8× under**)
 - Active Scroll CPU (`getrusage`): **`+0.10%` of 1 core** (gate ≤ 1% — **10× under**)

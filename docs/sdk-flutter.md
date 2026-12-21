@@ -25,6 +25,14 @@ In your Flutter app install the published package.
 flutter pub add caliper_flutter:1.12.1
 ```
 
+The published `1.12.1` plugin can trigger a Kotlin Gradle Plugin warning on recent Flutter versions. To test the built-in Kotlin fix before the next release, use the local plugin in your test app. Set the path relative to that app's `pubspec.yaml` and run `flutter pub get`.
+
+```yaml
+dependencies:
+  caliper_flutter:
+    path: ../caliper/packages/sdk-flutter
+```
+
 Copy [the tested debug example](../packages/sdk-flutter/example/main.dart) to
 `lib/main.dart` and run `flutter run`. The adapter marks the first content frame.
 Keep the app foregrounded for 30 seconds, then check **Events received** using

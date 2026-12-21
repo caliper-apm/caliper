@@ -536,9 +536,9 @@ public final class CaliperIOSAgent: @unchecked Sendable {
             return existing
         }
 
+        // Each writer creates its directory when it first persists state.
         let stateDir = options.stateDirectoryURL ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("caliper-apm-state")
-        try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
 
         let effectiveConfig = CaliperConfig(
             endpointURL: config.endpointURL,
@@ -825,6 +825,7 @@ public final class CaliperIOSAgent: @unchecked Sendable {
                 if let docs { roots.append(("documents", docs)) }
                 let report = CaliperDiskAuditProbe.auditDirectories(roots: roots)
                 CaliperDiskAuditProbe.recordAudit(client: client, report: report, quotaBudgetMiB: quotaMiB)
+                try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
                 try? String(nowSec).write(to: markerURL, atomically: true, encoding: .utf8)
             }
         }

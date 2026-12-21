@@ -45,7 +45,6 @@ public final class CaliperDiskQueue: @unchecked Sendable {
         self.dirURL = directoryURL
         self.maxFiles = max(1, maxFiles)
         self.maxTotalBytes = max(4096, maxTotalBytes)
-        try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
     }
 
     @discardableResult

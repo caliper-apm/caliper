@@ -10,7 +10,7 @@
 
 **[在线体验](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · **[接收第一条 SDK 事件](docs/first-event.zh-CN.md)** · [本地运行](#local-demo) · [自托管部署](docs/self-hosting.md)
 
-[Android 模拟器接入](docs/first-event.zh-CN.md#android) · [iOS 模拟器接入](docs/first-event.zh-CN.md#ios) · [Flutter 示例](packages/sdk-flutter/example/main.dart)
+[Android 模拟器接入](docs/first-event.zh-CN.md#android) · [iOS 模拟器接入](docs/first-event.zh-CN.md#ios) · [Flutter 示例](packages/sdk-flutter/example/main.dart) · [iOS 离线队列故障复现](docs/ios-delivery.zh-CN.md)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
@@ -165,14 +165,14 @@ Caliper 内置零依赖纯 Go **Model Context Protocol (MCP) JSON-RPC 2.0** 服�
 
 ---
 
-## 双端物理真机 Release 开销实测
+## 真机开销记录（v1.8.1）
 
-完整方法、复现脚本（`./benchmarks/collect-device-bench.sh`）与原始分布见 [`benchmarks/REPORT.md`](benchmarks/REPORT.md)：
+[历史报告](benchmarks/REPORT.md)保留了 iOS 最慢的一次启动。18 次测量中按最近秩计算的 P95 就是最大值。打开 SDK 后，P95 从 210.08 ms 增至 227.92 ms（+8.49%），超过 15 ms 和 1.5% 两项上限。当前版本需按[真机测量步骤](benchmarks/README.md)重新验证。
 
 | 实测平台 / 组件 | 压测场景（Release OFF vs ON） | 实测增量结果 |
 |---|---|---|
 | **Android 真机（`vivo V2343A`，Android 14 / AOT）** | 20 轮冷启 + 15 轮滑动 + `TOTAL PSS` + APK | 冷启 **`+6.0 ms` P50（`-1 ms` P95）** · 掉帧 **`+0.00%`** · PSS **`+2.67 MiB`** · APK **`+28.0 KiB`** · 自崩溃 **`0 / 26`** |
-| **iOS 真机（`iPhone 13 Pro Max`，120Hz ProMotion，`-O`）** | 18 轮冷启 + 3×3s 滑动 + `phys_footprint` + Mach-O | 冷启 **`+3.98 ms` P50（`+1.51 ms` P90）** · 掉帧 **`+0.00%`** · 内存 **`+0.34 MiB`** · CPU **`+0.10%`** · 体积 **`+247.5 KiB`** · 自崩溃 **`0 / 20`** |
+| **iOS 真机（`iPhone 13 Pro Max`，120Hz ProMotion，`-O`）** | 18 轮冷启 + 3×3s 滑动 + `phys_footprint` + Mach-O | 冷启 `+3.98 ms` P50 · **`+17.84 ms` P95，超出目标** · 掉帧 **`+0.00%`** · 内存 **`+0.34 MiB`** · CPU **`+0.10%`** · 体积 **`+247.5 KiB`** · 自崩溃 **`0 / 20`** |
 | **RN 适配层（`sdk-react-native`）** | 10 万次逻辑 API + 1 万次 LongTask | 单次 API **`42 ns`** · **`550×`** 过桥流量压缩 |
 | **Go 单二进制服务端 + Chaos Lab E2E** | 99,996 条 Gzip WAL 回放 + 12 项全链路断言 | 吞吐 **`33,566 events/s`**（进程内 958k/s）· 版本对比 **`0.34–0.90 ms`** · 12 项 E2E **`~3.8 s`** |
 

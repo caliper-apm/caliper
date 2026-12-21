@@ -165,14 +165,14 @@ Example agent prompts that work end-to-end out of the box:
 
 ---
 
-## Verified Physical-Device Release Overhead
+## Physical device measurements for v1.8.1
 
-Full methodology, scripts (`./benchmarks/collect-device-bench.sh`), and raw unedited distributions live in [`benchmarks/REPORT.md`](benchmarks/REPORT.md):
+The [historical report](benchmarks/REPORT.md) retains the slowest iOS launch. With 18 runs, nearest-rank P95 is the maximum. P95 rose from 210.08 to 227.92 ms (+8.49%), exceeding both the 15 ms and 1.5% limits. Measure the current build with the [device protocol](benchmarks/README.md).
 
 | Platform / Component | Release OFF vs ON Workload | Measured Delta |
 |---|---|---|
 | **Android Physical (`vivo V2343A`, Android 14 / AOT)** | 20 cold starts + 15-fling scroll + `TOTAL PSS` + APK | Cold Start **`+6.0 ms` P50 (`-1 ms` P95)** · Jank **`+0.00%`** · PSS **`+2.67 MiB`** · APK **`+28.0 KiB`** · Self-Crashes **`0 / 26`** |
-| **iOS Physical (`iPhone 13 Pro Max`, 120Hz ProMotion, `-O`)** | 18 cold starts + 3×3s scroll + `phys_footprint` + Mach-O | Cold Start **`+3.98 ms` P50 (`+1.51 ms` P90)** · Jank **`+0.00%`** · Memory **`+0.34 MiB`** · CPU **`+0.10%`** · Binary **`+247.5 KiB`** · Self-Crashes **`0 / 20`** |
+| **iOS Physical (`iPhone 13 Pro Max`, 120Hz ProMotion, `-O`)** | 18 cold starts + 3×3s scroll + `phys_footprint` + Mach-O | Cold Start `+3.98 ms` P50 · **`+17.84 ms` P95, above target** · Jank **`+0.00%`** · Memory **`+0.34 MiB`** · CPU **`+0.10%`** · Binary **`+247.5 KiB`** · Self-Crashes **`0 / 20`** |
 | **RN Adapter (`sdk-react-native`)** | 100k API calls + 10k LongTasks | **`42 ns / API call`** · **`550×`** bridge traffic reduction |
 | **Go Single-Binary Server + Chaos Lab E2E** | 99,996-event gzip WAL replay + 12-assertion Chaos E2E | **`33,566 events/s`** (958k/s in-process) · release compare **`0.34–0.90 ms`** · 12-assertion E2E **`~3.8 s`** |
 

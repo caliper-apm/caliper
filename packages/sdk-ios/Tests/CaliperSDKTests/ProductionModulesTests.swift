@@ -8,6 +8,43 @@ private func caliperTestMainThreadStallMarker(durationSec: TimeInterval) {
 }
 
 final class ProductionModulesTests: XCTestCase {
+    func testInstallationDefersCreatingSpoolDirectoriesUntilFirstWrite() {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let spool = root.appendingPathComponent("spool")
+        let artifacts = spool.appendingPathComponent("artifacts")
+        CaliperIOSAgent.resetForTesting()
+        defer {
+            CaliperIOSAgent.resetForTesting()
+            try? fm.removeItem(at: root)
+        }
+        let config = CaliperConfig(
+            endpointURL: URL(string: "https://collector.invalid")!,
+            resource: ResourceIdentity(appID: "dev.caliper.first", appVersion: "1", buildNumber: "1",
+                                       installHash: "0000111122223333")
+        )
+        // No policy refresh or crash handlers, so no background writes can race the assertions.
+        let options = CaliperIOSAgentOptions(
+            automaticallyRefreshPolicy: false, enableNativeCrash: false, enableFOOMDetector: false,
+            enableWatchdog: false, enableMetricKit: false, enableFluencyMonitor: false,
+            enableResourceMonitor: false, autoInstrumentViewControllers: false,
+            enableThermalMonitor: false, enableDailyDiskAudit: false, stateDirectoryURL: root
+        )
+        let client = CaliperIOSAgent.install(config: config, options: options)
+        XCTAssertFalse(fm.fileExists(atPath: root.path))
+        client.applyLease(PolicyLease(policyID: "test", ratePPM: 1_000_000,
+            issuedAtMS: Int64(Date().timeIntervalSince1970 * 1000) - 100,
+            leaseTTLMS: 60_000, maxEvents24h: 10, enabledCollectors: ["startup"]))
+        CaliperIOSAgent.markFirstContentFrame()
+        client.spoolPendingEventsForCrash()
+        XCTAssertTrue(fm.fileExists(atPath: spool.path))
+        XCTAssertFalse(fm.fileExists(atPath: artifacts.path))
+        let queue = CaliperArtifactSpool(directoryURL: artifacts)
+        XCTAssertFalse(fm.fileExists(atPath: artifacts.path))
+        XCTAssertTrue(queue.save(eventID: "artifact-0001", contentType: "application/json", data: Data("{}".utf8)))
+        XCTAssertEqual(queue.count(), 1)
+    }
+
     func testDiskQueuePersistsEvictsAndDrainsInFIFOOrder() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("caliper-ios-spool-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
