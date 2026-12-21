@@ -64,7 +64,7 @@ public struct ResourceIdentity: Codable, Sendable {
         symbolID: String? = nil,
         adapter: String = "native",
         sdkName: String = "caliper-ios",
-        sdkVersion: String = "1.1.0",
+        sdkVersion: String = "1.12.1",
         installHash: String,
         userHash: String? = nil,
         osVersion: String? = nil,

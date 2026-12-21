@@ -117,7 +117,8 @@ class MethodChannelCaliperBridge implements CaliperPlatformBridge {
 
   @override
   Future<void> markFirstContentFrame({double? runtimeInitMs}) async {
-    await _channel.invokeMethod<void>('markFirstContentFrame', <String, Object?>{
+    await _channel
+        .invokeMethod<void>('markFirstContentFrame', <String, Object?>{
       if (runtimeInitMs != null) 'runtimeInitMs': runtimeInitMs,
     });
   }

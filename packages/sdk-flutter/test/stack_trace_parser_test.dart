@@ -16,7 +16,8 @@ void main() {
 
       expect(parsed.frames[0].module, 'package:shop_app');
       expect(parsed.frames[0].symbol, 'CheckoutController.submitOrder');
-      expect(parsed.frames[0].file, 'package:shop_app/checkout/controller.dart');
+      expect(
+          parsed.frames[0].file, 'package:shop_app/checkout/controller.dart');
       expect(parsed.frames[0].line, 142);
       expect(parsed.frames[0].inApp, isTrue);
 
@@ -27,7 +28,9 @@ void main() {
       expect(fp, 'flutter-StateError-CheckoutController.submitOrder_142');
     });
 
-    test('parses Android Release AOT obfuscated --split-debug-info stack traces', () {
+    test(
+        'parses Android Release AOT obfuscated --split-debug-info stack traces',
+        () {
       const aotTrace = '''
 Warning: This VM has been configured to produce stack traces that violate the Dart standard.
 *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
@@ -51,7 +54,8 @@ isolate_instructions: 7a1204b000, vm_instructions: 7a12040000
       expect(parsed.frames[0].module, 'libapp.so');
       expect(parsed.frames[0].address, '0xfc4f8');
       expect(parsed.frames[0].buildId, '8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d');
-      expect(parsed.frames[0].symbol, '_kDartIsolateSnapshotInstructions+0xf14f8');
+      expect(
+          parsed.frames[0].symbol, '_kDartIsolateSnapshotInstructions+0xf14f8');
       expect(parsed.frames[0].inApp, isTrue);
 
       expect(parsed.frames[2].inApp, isFalse);

@@ -1,9 +1,7 @@
 name: caliper_flutter
 description: >-
-  First-class Flutter adapter plugin for Caliper APM. Attaches Flutter frame
-  timings (UI + Raster), Dart AOT obfuscated stack traces, dart:io HTTP
-  monitoring with W3C traceparent, route scenes, and 3-stage cold start onto
-  Caliper Native Android & iOS SDKs without duplicating queues or crash cores.
+  Send Flutter frame timings, startup events, route changes and crash reports
+  to a self-hosted Caliper APM collector on Android and iOS.
 version: 1.12.1
 homepage: https://github.com/caliper-apm/caliper
 repository: https://github.com/caliper-apm/caliper/tree/main/packages/sdk-flutter

@@ -68,8 +68,10 @@ jobs:
         working-directory: packages/sdk-flutter
         run: |
           flutter pub get
+          dart format --output=none --set-exit-if-changed lib test example
           flutter analyze
           flutter test
+          dart pub publish --dry-run
       - name: Analyze and test Flutter sample app
         working-directory: demo-app/flutter-sample
         run: |
@@ -114,7 +116,10 @@ jobs:
         with:
           go-version: '1.23'
           cache-dependency-path: server/go.sum
-      - name: Verify the published Swift SDK against a clean dev collector
+      - name: Verify iOS Simulator startup and the published macOS Swift sender
+        timeout-minutes: 12
+        env:
+          CALIPER_IOS_SCREENSHOT: ${{ runner.temp }}/ios-receipt.png
         run: |
           set -euo pipefail
           (cd server && go build -o bin/caliper ./cmd/caliper)
@@ -122,8 +127,16 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           curl --retry 6 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8088/healthz
+          ./scripts/try-ios.sh
           swift run --package-path examples/first-event/swift FirstEvent
           swift run --package-path examples/first-event/swift HeapProbe
+
+      - name: Save the isolated simulator receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-receipt
+          path: ${{ runner.temp }}/ios-receipt.png
+          retention-days: 7
 
   sdk-android-kotlin:
     runs-on: ubuntu-latest

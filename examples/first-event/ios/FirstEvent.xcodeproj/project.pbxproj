@@ -1,0 +1,95 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 60;
+    objects = {
+        112233440000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = 112233440000000000000010;
+            compatibilityVersion = "Xcode 15.0";
+            developmentRegion = en;
+            knownRegions = (en, Base);
+            mainGroup = 112233440000000000000002;
+            productRefGroup = 112233440000000000000003;
+            packageReferences = (112233440000000000000004,);
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (112233440000000000000005,);
+        };
+        112233440000000000000002 = {
+            isa = PBXGroup;
+            children = (112233440000000000000006, 112233440000000000000007, 112233440000000000000003,);
+            sourceTree = "<group>";
+        };
+        112233440000000000000003 = {
+            isa = PBXGroup;
+            children = (112233440000000000000008,);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        112233440000000000000004 = {
+            isa = XCLocalSwiftPackageReference;
+            relativePath = "../../..";
+        };
+        112233440000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 112233440000000000000011;
+            buildPhases = (112233440000000000000009, 11223344000000000000000A,);
+            buildRules = ();
+            dependencies = ();
+            name = FirstEvent;
+            packageProductDependencies = (11223344000000000000000B,);
+            productName = FirstEvent;
+            productReference = 112233440000000000000008;
+            productType = "com.apple.product-type.application";
+        };
+        112233440000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEvent.swift; sourceTree = "<group>"; };
+        112233440000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        112233440000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FirstEvent.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        112233440000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (11223344000000000000000C,); runOnlyForDeploymentPostprocessing = 0; };
+        11223344000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (11223344000000000000000D,); runOnlyForDeploymentPostprocessing = 0; };
+        11223344000000000000000B = {isa = XCSwiftPackageProductDependency; package = 112233440000000000000004; productName = CaliperSDK; };
+        11223344000000000000000C = {isa = PBXBuildFile; fileRef = 112233440000000000000006; };
+        11223344000000000000000D = {isa = PBXBuildFile; productRef = 11223344000000000000000B; };
+        112233440000000000000010 = {isa = XCConfigurationList; buildConfigurations = (112233440000000000000012, 112233440000000000000013,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        112233440000000000000011 = {isa = XCConfigurationList; buildConfigurations = (112233440000000000000014, 112233440000000000000015,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        112233440000000000000012 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+                SDKROOT = iphoneos;
+                SWIFT_VERSION = 5.0;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            };
+            name = Debug;
+        };
+        112233440000000000000013 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; };
+            name = Release;
+        };
+        112233440000000000000014 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                INFOPLIST_FILE = Info.plist;
+                PRODUCT_BUNDLE_IDENTIFIER = dev.caliper.first;
+                PRODUCT_NAME = FirstEvent;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Debug;
+        };
+        112233440000000000000015 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                INFOPLIST_FILE = Info.plist;
+                PRODUCT_BUNDLE_IDENTIFIER = dev.caliper.first;
+                PRODUCT_NAME = FirstEvent;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Release;
+        };
+    };
+    rootObject = 112233440000000000000001;
+}

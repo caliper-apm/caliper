@@ -67,12 +67,10 @@ class DartParsedStackTrace {
 
 /// Zero-dependency parser for Dart VM & Flutter AOT stack traces.
 abstract final class DartStackTraceParser {
-  static final RegExp _buildIdRe =
-      RegExp(r"build_id:\s*'([a-fA-F0-9-]+)'");
+  static final RegExp _buildIdRe = RegExp(r"build_id:\s*'([a-fA-F0-9-]+)'");
   static final RegExp _osArchRe =
       RegExp(r'\bos:\s*([a-zA-Z0-9_]+)\s+arch:\s*([a-zA-Z0-9_]+)');
-  static final RegExp _threadNameRe =
-      RegExp(r'\bname\s+([^\s,]+)');
+  static final RegExp _threadNameRe = RegExp(r'\bname\s+([^\s,]+)');
 
   // Release AOT non-symbolic line:
   //   #00 abs 0000007a1213c4f8 virt 00000000000fc4f8 _kDartIsolateSnapshotInstructions+0xf14f8
@@ -103,7 +101,8 @@ abstract final class DartStackTraceParser {
     List<String> extraFrameworkPackages = const <String>[],
   }) {
     if (rawStack.trim().isEmpty) {
-      return const DartParsedStackTrace(frames: <DartStackFrame>[], obfuscated: false);
+      return const DartParsedStackTrace(
+          frames: <DartStackFrame>[], obfuscated: false);
     }
 
     String? buildId;
@@ -282,7 +281,8 @@ abstract final class DartStackTraceParser {
 
   static String _sanitizeToken(String raw, {required int maxLen}) {
     final cleaned = raw.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]+'), '_');
-    final collapsed = cleaned.replaceAll(RegExp(r'_+'), '_').replaceAll(RegExp(r'^_|_$'), '');
+    final collapsed =
+        cleaned.replaceAll(RegExp(r'_+'), '_').replaceAll(RegExp(r'^_|_$'), '');
     final safe = collapsed.isEmpty ? 'unknown' : collapsed;
     return _truncate(safe, maxLen);
   }

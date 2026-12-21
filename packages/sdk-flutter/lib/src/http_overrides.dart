@@ -274,7 +274,8 @@ class CaliperHttpConfig {
     if (col == null) return false;
     final colPort = col.hasPort ? col.port : (col.scheme == 'https' ? 443 : 80);
     final reqPort = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
-    if (uri.host.toLowerCase() != col.host.toLowerCase() || reqPort != colPort) {
+    if (uri.host.toLowerCase() != col.host.toLowerCase() ||
+        reqPort != colPort) {
       return false;
     }
     return uri.path.startsWith('/v1/ingest') ||
@@ -456,8 +457,10 @@ class _CaliperHttpClient implements HttpClient {
   }
 
   @override
-  Future<HttpClientRequest> open(String method, String host, int port, String path) =>
-      _wrapRequest(_delegate.open(method, host, port, path), method, _buildUri(host, port, path));
+  Future<HttpClientRequest> open(
+          String method, String host, int port, String path) =>
+      _wrapRequest(_delegate.open(method, host, port, path), method,
+          _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) =>
@@ -465,7 +468,8 @@ class _CaliperHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> get(String host, int port, String path) =>
-      _wrapRequest(_delegate.get(host, port, path), 'GET', _buildUri(host, port, path));
+      _wrapRequest(
+          _delegate.get(host, port, path), 'GET', _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) =>
@@ -473,7 +477,8 @@ class _CaliperHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> post(String host, int port, String path) =>
-      _wrapRequest(_delegate.post(host, port, path), 'POST', _buildUri(host, port, path));
+      _wrapRequest(_delegate.post(host, port, path), 'POST',
+          _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> postUrl(Uri url) =>
@@ -481,7 +486,8 @@ class _CaliperHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> put(String host, int port, String path) =>
-      _wrapRequest(_delegate.put(host, port, path), 'PUT', _buildUri(host, port, path));
+      _wrapRequest(
+          _delegate.put(host, port, path), 'PUT', _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> putUrl(Uri url) =>
@@ -489,7 +495,8 @@ class _CaliperHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> delete(String host, int port, String path) =>
-      _wrapRequest(_delegate.delete(host, port, path), 'DELETE', _buildUri(host, port, path));
+      _wrapRequest(_delegate.delete(host, port, path), 'DELETE',
+          _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> deleteUrl(Uri url) =>
@@ -497,7 +504,8 @@ class _CaliperHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> patch(String host, int port, String path) =>
-      _wrapRequest(_delegate.patch(host, port, path), 'PATCH', _buildUri(host, port, path));
+      _wrapRequest(_delegate.patch(host, port, path), 'PATCH',
+          _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> patchUrl(Uri url) =>
@@ -505,7 +513,8 @@ class _CaliperHttpClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> head(String host, int port, String path) =>
-      _wrapRequest(_delegate.head(host, port, path), 'HEAD', _buildUri(host, port, path));
+      _wrapRequest(_delegate.head(host, port, path), 'HEAD',
+          _buildUri(host, port, path));
 
   @override
   Future<HttpClientRequest> headUrl(Uri url) =>
@@ -529,7 +538,8 @@ class _CaliperHttpClient implements HttpClient {
   @override
   int? get maxConnectionsPerHost => _delegate.maxConnectionsPerHost;
   @override
-  set maxConnectionsPerHost(int? value) => _delegate.maxConnectionsPerHost = value;
+  set maxConnectionsPerHost(int? value) =>
+      _delegate.maxConnectionsPerHost = value;
 
   @override
   String? get userAgent => _delegate.userAgent;
@@ -537,28 +547,38 @@ class _CaliperHttpClient implements HttpClient {
   set userAgent(String? value) => _delegate.userAgent = value;
 
   @override
-  void addCredentials(Uri url, String realm, HttpClientCredentials credentials) =>
+  void addCredentials(
+          Uri url, String realm, HttpClientCredentials credentials) =>
       _delegate.addCredentials(url, realm, credentials);
 
   @override
-  void addProxyCredentials(String host, int port, String realm, HttpClientCredentials credentials) =>
+  void addProxyCredentials(String host, int port, String realm,
+          HttpClientCredentials credentials) =>
       _delegate.addProxyCredentials(host, port, realm, credentials);
 
   @override
-  set authenticate(Future<bool> Function(Uri url, String scheme, String? realm)? f) =>
+  set authenticate(
+          Future<bool> Function(Uri url, String scheme, String? realm)? f) =>
       _delegate.authenticate = f;
 
   @override
-  set authenticateProxy(Future<bool> Function(String host, int port, String scheme, String? realm)? f) =>
+  set authenticateProxy(
+          Future<bool> Function(
+                  String host, int port, String scheme, String? realm)?
+              f) =>
       _delegate.authenticateProxy = f;
 
   @override
-  set badCertificateCallback(bool Function(X509Certificate cert, String host, int port)? callback) =>
+  set badCertificateCallback(
+          bool Function(X509Certificate cert, String host, int port)?
+              callback) =>
       _delegate.badCertificateCallback = callback;
 
   @override
   set connectionFactory(
-    Future<ConnectionTask<Socket>> Function(Uri url, String? proxyHost, int? proxyPort)? f,
+    Future<ConnectionTask<Socket>> Function(
+            Uri url, String? proxyHost, int? proxyPort)?
+        f,
   ) =>
       _delegate.connectionFactory = f;
 
@@ -651,7 +671,8 @@ class _CaliperHttpClientRequest implements HttpClientRequest {
             final fail = _classifyError(streamError);
             _finalize(
               statusCode: resp.statusCode,
-              transportResult: fail == FailureDomain.timeout ? 'timeout' : 'failed',
+              transportResult:
+                  fail == FailureDomain.timeout ? 'timeout' : 'failed',
               failure: fail,
               ttfbMs: ttfbMs,
               bodyMs: bodyMs,
@@ -725,7 +746,8 @@ class _CaliperHttpClientRequest implements HttpClientRequest {
   @override
   bool get persistentConnection => _delegate.persistentConnection;
   @override
-  set persistentConnection(bool value) => _delegate.persistentConnection = value;
+  set persistentConnection(bool value) =>
+      _delegate.persistentConnection = value;
 
   @override
   HttpConnectionInfo? get connectionInfo => _delegate.connectionInfo;

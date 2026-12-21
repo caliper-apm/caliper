@@ -108,7 +108,9 @@ void main() {
     await CaliperFlutter.dispose();
   });
 
-  test('CaliperFlutter lifecycle, journeys, crash capture, and navigator observer', () async {
+  test(
+      'CaliperFlutter lifecycle, journeys, crash capture, and navigator observer',
+      () async {
     var now = 10000;
     final bridge = _FakeBridge();
 
@@ -155,7 +157,8 @@ void main() {
     journey.finish(status: 'success');
     await Future<void>.delayed(Duration.zero);
 
-    final journeyEv = bridge.events.firstWhere((e) => e['kind'] == 'custom_scene');
+    final journeyEv =
+        bridge.events.firstWhere((e) => e['kind'] == 'custom_scene');
     final jPayload = journeyEv['payload'] as Map<String, dynamic>;
     expect(jPayload['journey_name'], 'checkout_submit');
     expect(jPayload['duration_ms'], 220.0);
@@ -185,11 +188,14 @@ void main() {
     final cPayload = crashEv['payload'] as Map<String, dynamic>;
     expect(cPayload['fingerprint'], 'flutter-StateError-0xfc4f8');
     final frames = cPayload['frames'] as List<dynamic>;
-    expect((frames.first as Map<String, dynamic>)['build_id'], '8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d');
+    expect((frames.first as Map<String, dynamic>)['build_id'],
+        '8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d');
     expect(bridge.flushCount, greaterThanOrEqualTo(1));
   });
 
-  test('attachToExistingNative skips native re-initialization for Add-to-App hosts', () async {
+  test(
+      'attachToExistingNative skips native re-initialization for Add-to-App hosts',
+      () async {
     final bridge = _FakeBridge();
     await CaliperFlutter.init(
       const CaliperFlutterConfig(

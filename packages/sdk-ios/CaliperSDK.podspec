@@ -18,6 +18,7 @@ Pod::Spec.new do |s|
 
   s.subspec 'Core' do |core|
     core.dependency 'CaliperSDK/CrashCore'
+    core.resource_bundles = { 'CaliperSDK_Privacy' => ['Sources/CaliperSDK/PrivacyInfo.xcprivacy'] }
     core.source_files = 'Sources/CaliperSDK/**/*.swift'
   end
 

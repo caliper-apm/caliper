@@ -8,6 +8,9 @@ public struct DeliveryStats: Sendable {
     public internal(set) var denied = 0
     public internal(set) var invalidReceipts = 0
     public internal(set) var refreshFailures = 0
+    /// Locally malformed spool files discarded before any HTTP request.
+    /// A failed upload or invalid server receipt never increments this counter.
+    public internal(set) var corruptBatches = 0
     public internal(set) var evictedBatches = 0
     public internal(set) var expiredLease = 0
 }

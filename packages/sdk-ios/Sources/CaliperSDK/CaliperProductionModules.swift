@@ -16,7 +16,7 @@ public final class CaliperDiskQueue: @unchecked Sendable {
         return evictions
     }
 
-    // Only remove a batch once its receipt is validated.
+    // A valid batch stays on disk until the server returns a matching receipt.
     func pendingFiles() -> [URL] {
         lock.lock()
         defer { lock.unlock() }
@@ -27,6 +27,18 @@ public final class CaliperDiskQueue: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         try? FileManager.default.removeItem(at: file)
+    }
+
+    // Only called for a file we read successfully but cannot parse as a batch.
+    func discardCorruptBatch(_ file: URL) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            try FileManager.default.removeItem(at: file)
+            return true
+        } catch {
+            return false
+        }
     }
 
     public init(directoryURL: URL, maxFiles: Int = 20, maxTotalBytes: Int = 2 * 1024 * 1024) {

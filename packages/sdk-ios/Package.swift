@@ -21,7 +21,8 @@ let package = Package(
         ),
         .target(
             name: "CaliperSDK",
-            dependencies: ["CaliperCrashCore"]
+            dependencies: ["CaliperCrashCore"],
+            resources: [.process("PrivacyInfo.xcprivacy")]
         ),
         .testTarget(
             name: "CaliperSDKTests",

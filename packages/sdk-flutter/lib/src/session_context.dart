@@ -280,7 +280,8 @@ abstract final class CaliperSessionContext {
     int Function()? nowMs,
   }) {
     final fallbackTs = nowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
-    final safeTs = timestampMs > 0 ? timestampMs : (fallbackTs > 0 ? fallbackTs : 1);
+    final safeTs =
+        timestampMs > 0 ? timestampMs : (fallbackTs > 0 ? fallbackTs : 1);
     return CaliperBreadcrumb(
       timestampMs: safeTs,
       category: normalizeBreadcrumbCategory(category),
@@ -362,7 +363,8 @@ abstract final class CaliperSessionContext {
     required bool uiRetained,
   }) {
     if (firstForegroundInProcess) {
-      return const LaunchTypeClassification(launchType: 'cold', coldStart: true);
+      return const LaunchTypeClassification(
+          launchType: 'cold', coldStart: true);
     }
     return LaunchTypeClassification(
       launchType: uiRetained ? 'hot' : 'warm',
@@ -423,9 +425,7 @@ abstract final class CaliperSessionContext {
   }
 
   static bool isValidTraceId(String? value) {
-    return value != null &&
-        _traceIdRe.hasMatch(value) &&
-        value != _zeroTraceId;
+    return value != null && _traceIdRe.hasMatch(value) && value != _zeroTraceId;
   }
 
   static bool isValidSpanId(String? value) {
@@ -510,8 +510,9 @@ abstract final class CaliperSessionContext {
     List<SpanCheckpoint> checkpoints = const <SpanCheckpoint>[],
     math.Random? random,
   }) {
-    final safeTraceId =
-        isValidTraceId(traceId) ? traceId : generateNonZeroHex(16, random: random);
+    final safeTraceId = isValidTraceId(traceId)
+        ? traceId
+        : generateNonZeroHex(16, random: random);
     final validParent = isValidSpanId(parentSpanId) ? parentSpanId : null;
     final safeSpanId = (isValidSpanId(spanId) && spanId != validParent)
         ? spanId
@@ -842,7 +843,8 @@ class CaliperSpan {
     final rawOffset = (offsetMs != null && offsetMs.isFinite)
         ? offsetMs
         : (_monotonicNowMs() - _startMonoMs);
-    _rawCheckpoints.add(SpanCheckpoint(name: normalizedName, offsetMs: rawOffset));
+    _rawCheckpoints
+        .add(SpanCheckpoint(name: normalizedName, offsetMs: rawOffset));
   }
 
   /// Starts a child span inheriting this span's `trace_id` and setting `parent_span_id = spanId`.
@@ -853,7 +855,9 @@ class CaliperSpan {
   }) {
     return CaliperSpan(
       name: name,
-      scene: (scene != null && scene.trim().isNotEmpty) ? scene.trim() : this.scene,
+      scene: (scene != null && scene.trim().isNotEmpty)
+          ? scene.trim()
+          : this.scene,
       parent: this,
       attributes: attributes,
       wallNowMs: _wallNowMs,

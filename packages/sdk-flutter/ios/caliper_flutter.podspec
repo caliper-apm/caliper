@@ -9,6 +9,7 @@ Pod::Spec.new do |s|
   s.source           = { :path => '.' }
 
   s.source_files     = 'caliper_flutter/Sources/caliper_flutter/**/*.swift'
+  s.resource_bundles = { 'caliper_flutter_Privacy' => ['caliper_flutter/Sources/caliper_flutter/PrivacyInfo.xcprivacy'] }
   s.dependency       'Flutter'
   s.dependency       'CaliperSDK', '~> 1.12.1'
 

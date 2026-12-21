@@ -29,10 +29,12 @@ void main() {
         final expectedBucket = v['expected_bucket_ppm'] as int;
 
         expect(CaliperContract.fnv1a32('$seed|$policyId'), expectedHash);
-        expect(CaliperContract.samplingBucketPPM(seed, policyId), expectedBucket);
+        expect(
+            CaliperContract.samplingBucketPPM(seed, policyId), expectedBucket);
 
         for (final entry in v.entries) {
-          if (entry.key.startsWith('admitted_at_') && entry.key.endsWith('_ppm')) {
+          if (entry.key.startsWith('admitted_at_') &&
+              entry.key.endsWith('_ppm')) {
             final rateStr = entry.key
                 .replaceFirst('admitted_at_', '')
                 .replaceFirst('_ppm', '');
@@ -56,7 +58,8 @@ void main() {
       final cases = vectors['histogram_quantile_cases'] as List<dynamic>;
       for (final item in cases) {
         final c = item as Map<String, dynamic>;
-        final counts = (c['counts'] as List<dynamic>).map((e) => e as int).toList();
+        final counts =
+            (c['counts'] as List<dynamic>).map((e) => e as int).toList();
         final p50 = CaliperContract.computeHistogramQuantile(counts, 0.50);
         final p90 = CaliperContract.computeHistogramQuantile(counts, 0.90);
 
@@ -183,7 +186,8 @@ void main() {
         }
         final snap = ring.snapshot();
         expect(snap.length, cap['expected_kept'] as int);
-        expect(snap.first.timestampMs, cap['expected_first_timestamp_ms'] as int);
+        expect(
+            snap.first.timestampMs, cap['expected_first_timestamp_ms'] as int);
         expect(snap.last.timestampMs, appends);
       });
 
@@ -216,7 +220,8 @@ void main() {
             crumbs,
             budgetBytes: budget,
           );
-          expect(sel.breadcrumbs.length, c['expected_kept'] as int, reason: name);
+          expect(sel.breadcrumbs.length, c['expected_kept'] as int,
+              reason: name);
           expect(sel.jsonBytes, c['expected_json_bytes'] as int, reason: name);
           expect(
             CaliperSessionContext.goJsonBreadcrumbArrayBytes(sel.breadcrumbs),
@@ -228,7 +233,8 @@ void main() {
             c['expected_first_timestamp_ms'] as int,
             reason: '$name first timestamp',
           );
-          expect(sel.breadcrumbs.last.timestampMs, baseTs + count, reason: name);
+          expect(sel.breadcrumbs.last.timestampMs, baseTs + count,
+              reason: name);
         }
       });
 
@@ -239,7 +245,8 @@ void main() {
         for (final item in cases) {
           final c = item as Map<String, dynamic>;
           final name = c['name'] as String;
-          final input = Map<String, Object?>.from(c['input'] as Map<String, dynamic>);
+          final input =
+              Map<String, Object?>.from(c['input'] as Map<String, dynamic>);
           final expected = Map<String, String>.from(
             (c['expected'] as Map<String, dynamic>).map(
               (k, v) => MapEntry<String, String>(k, v as String),
@@ -248,7 +255,8 @@ void main() {
           final got = CaliperSessionContext.sanitizeSpanAttributes(input);
           expect(got, expected, reason: name);
           for (final entry in got.entries) {
-            expect(keyRe.hasMatch(entry.key), isTrue, reason: '$name:${entry.key}');
+            expect(keyRe.hasMatch(entry.key), isTrue,
+                reason: '$name:${entry.key}');
             expect(
               CaliperSessionContext.utf8ByteLength(entry.value),
               lessThanOrEqualTo(128),

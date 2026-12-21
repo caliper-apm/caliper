@@ -130,7 +130,8 @@ void main() {
       );
       expect(
         CaliperDiagnosticArtifactBuilder.sha256Hex(
-          utf8.encode('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'),
+          utf8.encode(
+              'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'),
         ),
         '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
       );
@@ -147,7 +148,9 @@ void main() {
       );
     });
 
-    test('sensitive widget masking, PII scrubbing, depth=12 and nodes=128 pruning', () {
+    test(
+        'sensitive widget masking, PII scrubbing, depth=12 and nodes=128 pruning',
+        () {
       for (final sensitive in const <String>[
         'Text',
         'RichText',
@@ -204,7 +207,8 @@ void main() {
         );
       }
       final prunedDeep = CaliperDiagnosticArtifactBuilder.sanitizeTree(deep);
-      expect(_maxTreeDepth(prunedDeep), CaliperDiagnosticArtifactBuilder.maxDepth);
+      expect(
+          _maxTreeDepth(prunedDeep), CaliperDiagnosticArtifactBuilder.maxDepth);
       expect(prunedDeep.id!.length, 64);
 
       // Build a wide tree of 200 children to verify pruning to maxNodes=128.
@@ -222,8 +226,10 @@ void main() {
           ),
         ),
       );
-      final prunedWide = CaliperDiagnosticArtifactBuilder.sanitizeTree(wideRoot);
-      expect(_countNodes(prunedWide), CaliperDiagnosticArtifactBuilder.maxNodes);
+      final prunedWide =
+          CaliperDiagnosticArtifactBuilder.sanitizeTree(wideRoot);
+      expect(
+          _countNodes(prunedWide), CaliperDiagnosticArtifactBuilder.maxNodes);
       expect(prunedWide.masked, isFalse);
       expect(prunedWide.id, 'feed:[REDACTED_EMAIL] Bearer [REDACTED_TOKEN]');
       for (final child in prunedWide.children) {
@@ -233,7 +239,9 @@ void main() {
       }
     });
 
-    test('layout_snapshot schema and masked wireframe PNG pass structural & 2 MiB checks', () {
+    test(
+        'layout_snapshot schema and masked wireframe PNG pass structural & 2 MiB checks',
+        () {
       const tree = CaliperLayoutNode(
         className: 'Scaffold',
         id: 'checkout_root',
@@ -296,7 +304,8 @@ void main() {
       final childrenJson = rootJson['children'] as List<dynamic>;
       expect(childrenJson.length, 3);
       expect((childrenJson[0] as Map<String, dynamic>)['masked'], isTrue);
-      expect((childrenJson[0] as Map<String, dynamic>)['id'], 'owner:[REDACTED_EMAIL]');
+      expect((childrenJson[0] as Map<String, dynamic>)['id'],
+          'owner:[REDACTED_EMAIL]');
       expect((childrenJson[1] as Map<String, dynamic>)['masked'], isTrue);
       expect((childrenJson[2] as Map<String, dynamic>)['masked'], isTrue);
       expect(
@@ -315,7 +324,8 @@ void main() {
         shot.bytes.length,
         lessThanOrEqualTo(CaliperDiagnosticArtifactBuilder.maxArtifactBytes),
       );
-      expect(shot.sha256, CaliperDiagnosticArtifactBuilder.sha256Hex(shot.bytes));
+      expect(
+          shot.sha256, CaliperDiagnosticArtifactBuilder.sha256Hex(shot.bytes));
 
       final png = shot.bytes;
       expect(
@@ -362,7 +372,8 @@ void main() {
       }
     });
 
-    test('CaliperFlutter captures crash artifacts only when opted-in AND fatal', () async {
+    test('CaliperFlutter captures crash artifacts only when opted-in AND fatal',
+        () async {
       final bridge = _ArtifactFakeBridge();
       await CaliperFlutter.init(
         const CaliperFlutterConfig(

@@ -231,7 +231,8 @@ abstract final class CaliperDiagnosticArtifactBuilder {
           'root': treeRoot.toJson(),
         };
 
-    var encoded = Uint8List.fromList(utf8.encode(jsonEncode(buildDoc(sanitizedRoot))));
+    var encoded =
+        Uint8List.fromList(utf8.encode(jsonEncode(buildDoc(sanitizedRoot))));
     if (encoded.length <= maxArtifactBytes) {
       return encoded;
     }
@@ -251,7 +252,8 @@ abstract final class CaliperDiagnosticArtifactBuilder {
   /// [CaliperLayoutNode] bounds: neutral containers, solid opaque mask blocks
   /// over sensitive widgets, and a red fault bar at the bottom. Never reads any
   /// raw text or image pixels.
-  static ({Uint8List bytes, int widthPx, int heightPx}) renderMaskedWireframePng({
+  static ({Uint8List bytes, int widthPx, int heightPx})
+      renderMaskedWireframePng({
     required int viewportWidth,
     required int viewportHeight,
     required CaliperLayoutNode root,
@@ -261,15 +263,14 @@ abstract final class CaliperDiagnosticArtifactBuilder {
     final vpH = _clampViewportDim(viewportHeight, fallback: 2400);
     final sanitizedRoot = sanitizeTree(root);
 
-    final clampedTargetW = targetWidth <= 0
-        ? 240
-        : targetWidth.clamp(16, 1024);
+    final clampedTargetW = targetWidth <= 0 ? 240 : targetWidth.clamp(16, 1024);
 
     ({Uint8List bytes, int widthPx, int heightPx}) renderAtWidth(int width) {
       final height = ((vpH * width) / vpW).round().clamp(16, 2048);
       final rgba = Uint8List(width * height * 4);
 
-      void fillRect(int x0, int y0, int x1, int y1, int r, int g, int b, int a) {
+      void fillRect(
+          int x0, int y0, int x1, int y1, int r, int g, int b, int a) {
         final left = x0.clamp(0, width);
         final top = y0.clamp(0, height);
         final right = x1.clamp(0, width);
@@ -287,7 +288,8 @@ abstract final class CaliperDiagnosticArtifactBuilder {
         }
       }
 
-      void strokeRect(int x0, int y0, int x1, int y1, int r, int g, int b, int a) {
+      void strokeRect(
+          int x0, int y0, int x1, int y1, int r, int g, int b, int a) {
         if (x1 <= x0 || y1 <= y0) return;
         fillRect(x0, y0, x1, y0 + 1, r, g, b, a);
         fillRect(x0, y1 - 1, x1, y1, r, g, b, a);

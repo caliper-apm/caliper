@@ -145,6 +145,10 @@ for req in pubspec.yaml README.md CHANGELOG.md LICENSE lib/caliper_flutter.dart 
   test -s "$ROOT_DIR/packages/sdk-flutter/$req" || { echo "  [FAIL] Missing packages/sdk-flutter/$req"; exit 1; }
 done
 grep -q "^version: ${VERSION}$" "$ROOT_DIR/packages/sdk-flutter/pubspec.yaml"
+grep -Fq "sdkVersion: String = \"${VERSION}\"" "$ROOT_DIR/packages/sdk-ios/Sources/CaliperSDK/CaliperModels.swift" || {
+  echo "iOS ResourceIdentity.sdkVersion must match $VERSION" >&2
+  exit 1
+}
 echo "  [OK] Required pub.dev files & version ${VERSION} verified"
 if command -v dart >/dev/null 2>&1; then
   (cd "$ROOT_DIR/packages/sdk-flutter" && dart pub publish --dry-run)

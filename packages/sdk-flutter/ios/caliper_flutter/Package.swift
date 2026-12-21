@@ -21,7 +21,8 @@ let package = Package(
             dependencies: [
                 .product(name: "CaliperSDK", package: "caliper"),
             ],
-            path: "Sources/caliper_flutter"
+            path: "Sources/caliper_flutter",
+            resources: [.process("PrivacyInfo.xcprivacy")]
         ),
     ]
 )

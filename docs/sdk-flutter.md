@@ -25,29 +25,11 @@ In your Flutter app install the published package.
 flutter pub add caliper_flutter:1.12.1
 ```
 
-Run this debug example in `lib/main.dart`. Keep it open for a full flush interval (30 seconds). Use [the first-event checklist](first-event.md) to verify delivery. Replace the example app ID, version, build, environment and local endpoint before deploying.
-
-```dart
-import 'package:caliper_flutter/caliper_flutter.dart';
-import 'package:flutter/material.dart';
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await CaliperFlutter.init(
-    const CaliperFlutterConfig(
-      endpointUrl: 'http://127.0.0.1:8088',
-      appId: 'dev.caliper.first',
-      env: 'dev',
-      appVersion: '1.0',
-      buildNumber: '1',
-    ),
-  );
-  runApp(MaterialApp(
-    navigatorObservers: [CaliperNavigatorObserver()],
-    home: const Scaffold(body: Center(child: Text('Caliper · First screen'))),
-  ));
-}
-```
+Copy [the tested debug example](../packages/sdk-flutter/example/main.dart) to
+`lib/main.dart` and run `flutter run`. The adapter marks the first content frame.
+Keep the app foregrounded for 30 seconds, then check **Events received** using
+the [first-event checklist](first-event.md). The screen itself confirms only
+that Flutter rendered. The sample skips SDK initialization outside debug builds.
 
 ---
 

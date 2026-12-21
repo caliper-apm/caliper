@@ -108,7 +108,9 @@ void main() {
     await CaliperFlutter.dispose();
   });
 
-  test('addBreadcrumb normalizes before forwarding and captureException attaches bounded breadcrumbs', () async {
+  test(
+      'addBreadcrumb normalizes before forwarding and captureException attaches bounded breadcrumbs',
+      () async {
     var wall = 1763540000000;
     final bridge = _SessionFakeBridge();
     await CaliperFlutter.init(
@@ -133,7 +135,9 @@ void main() {
 
     expect(bridge.breadcrumbs[0]['category'], 'custom');
     expect(bridge.breadcrumbs[1]['category'], '日本語カテゴリー名前');
-    expect(CaliperSessionContext.utf8ByteLength(bridge.breadcrumbs[1]['message']!), 256);
+    expect(
+        CaliperSessionContext.utf8ByteLength(bridge.breadcrumbs[1]['message']!),
+        256);
 
     for (var i = 0; i < 200; i += 1) {
       wall += 1;
@@ -141,7 +145,8 @@ void main() {
     }
     expect(CaliperFlutter.breadcrumbsSnapshot().length, 200);
 
-    CaliperFlutter.captureException(StateError('boom'), StackTrace.empty, fatal: true);
+    CaliperFlutter.captureException(StateError('boom'), StackTrace.empty,
+        fatal: true);
     await Future<void>.delayed(Duration.zero);
 
     final crash = bridge.events.firstWhere((e) => e['kind'] == 'crash');
@@ -151,7 +156,9 @@ void main() {
     expect(payload.containsKey('session_id'), isFalse);
   });
 
-  test('CaliperNavigatorObserver tracks screen_load TTID, optional TTFD, abort, and timeout', () async {
+  test(
+      'CaliperNavigatorObserver tracks screen_load TTID, optional TTFD, abort, and timeout',
+      () async {
     var wall = 1763540000000;
     var mono = 1000.0;
     final bridge = _SessionFakeBridge();
@@ -175,7 +182,8 @@ void main() {
 
     final observer = CaliperNavigatorObserver(
       waitForFullDisplayPredicate: (name) => name == 'checkout',
-      onScreenLoadStart: (name, {required waitForFullDisplay, required timeoutMs}) {
+      onScreenLoadStart: (name,
+          {required waitForFullDisplay, required timeoutMs}) {
         return CaliperFlutter.startScreenLoad(
           name,
           scene: name,
@@ -201,8 +209,9 @@ void main() {
     postFrameQueue.removeAt(0)();
     await Future<void>.delayed(Duration.zero);
 
-    final homeEv = bridge.events
-        .firstWhere((e) => e['kind'] == 'screen_load' && (e['payload'] as Map)['screen_name'] == 'home');
+    final homeEv = bridge.events.firstWhere((e) =>
+        e['kind'] == 'screen_load' &&
+        (e['payload'] as Map)['screen_name'] == 'home');
     final homePayload = homeEv['payload'] as Map<String, dynamic>;
     expect(homePayload['result'], 'success');
     expect(homePayload['ttid_ms'], 48.0);
@@ -221,7 +230,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     final checkoutEv = bridge.events.firstWhere(
-      (e) => e['kind'] == 'screen_load' && (e['payload'] as Map)['screen_name'] == 'checkout',
+      (e) =>
+          e['kind'] == 'screen_load' &&
+          (e['payload'] as Map)['screen_name'] == 'checkout',
     );
     final checkoutPayload = checkoutEv['payload'] as Map<String, dynamic>;
     expect(checkoutPayload['result'], 'success');
@@ -239,7 +250,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     final abortedEv = bridge.events.firstWhere(
-      (e) => e['kind'] == 'screen_load' && (e['payload'] as Map)['screen_name'] == 'details',
+      (e) =>
+          e['kind'] == 'screen_load' &&
+          (e['payload'] as Map)['screen_name'] == 'details',
     );
     final abortedPayload = abortedEv['payload'] as Map<String, dynamic>;
     expect(abortedPayload['result'], 'aborted');
@@ -256,7 +269,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     final timeoutEv = bridge.events.firstWhere(
-      (e) => e['kind'] == 'screen_load' && (e['payload'] as Map)['screen_name'] == 'profile',
+      (e) =>
+          e['kind'] == 'screen_load' &&
+          (e['payload'] as Map)['screen_name'] == 'profile',
     );
     final timeoutPayload = timeoutEv['payload'] as Map<String, dynamic>;
     expect(timeoutPayload['result'], 'timeout');
@@ -264,7 +279,9 @@ void main() {
     expect(timeoutPayload.containsKey('ttfd_ms'), isFalse);
   });
 
-  test('CaliperFlutter.startSpan supports parent/child spans, sanitization, and clamped checkpoints', () async {
+  test(
+      'CaliperFlutter.startSpan supports parent/child spans, sanitization, and clamped checkpoints',
+      () async {
     var wall = 1763540000100;
     var mono = 2000.0;
     final bridge = _SessionFakeBridge();
@@ -296,7 +313,8 @@ void main() {
     root.addCheckpoint('validate');
     root.addCheckpoint('future', offsetMs: 999999.0);
 
-    final child = CaliperFlutter.startSpan('payment_rpc', parent: root, random: _ZeroRandom());
+    final child = CaliperFlutter.startSpan('payment_rpc',
+        parent: root, random: _ZeroRandom());
     expect(child.traceId, root.traceId);
     expect(child.parentSpanId, root.spanId);
     expect(child.spanId, isNot(root.spanId));

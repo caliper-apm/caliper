@@ -1,6 +1,27 @@
-# `caliper_flutter`
+# Caliper for Flutter
 
-First-class Flutter adapter plugin for [Caliper APM](https://github.com/caliper-apm/caliper) with **zero third-party Dart dependencies** and both **CocoaPods & Flutter SwiftPM** support on iOS.
+Send a startup event from an Android or iOS debug build to a collector on your
+own computer. The plugin reuses the native Caliper client for delivery.
+
+## Try a debug build
+
+1. In a checkout of [Caliper](https://github.com/caliper-apm/caliper), run
+   `./scripts/first-event.sh dev.caliper.first`. Open the printed link for
+   your platform. The hosted demo cannot receive uploads.
+2. In a Flutter app, run `flutter pub add caliper_flutter` and copy
+   [example/main.dart](example/main.dart) into `lib/main.dart`. Use a
+   separate test app. See the [native setup guide](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-flutter.md)
+   for iOS 15+ (SwiftPM, or CocoaPods with a local CaliperSDK pod) and
+   Android API 26+ (Maven Central).
+3. Use an iOS Simulator or run `adb reverse tcp:8088 tcp:8088` for Android.
+   On Android, grant INTERNET and allow loopback HTTP in the debug manifest only.
+   Run `flutter run` and keep the app visible for 20 seconds. Check **Events
+   received** in the local console. The example UI confirms rendering only.
+4. Stop the collector with Ctrl+C. On Android remove the forward with
+   `adb reverse --remove tcp:8088` if you created it.
+
+For your own app, use the same app ID in the script and SDK configuration.
+Keep production builds on HTTPS with separate sampling and credentials.
 
 ## Key Capabilities
 
@@ -9,39 +30,6 @@ First-class Flutter adapter plugin for [Caliper APM](https://github.com/caliper-
 - **Global `dart:io` HTTP Monitoring**: `CaliperHttpOverrides` covers `Dio`, `package:http`, and `Image.network` with W3C `traceparent` injection and ~500× bridge traffic reduction.
 - **Zero-Lie Screen Loads, Spans & Session Context**: Automatic route TTID via `CaliperNavigatorObserver`, explicit non-imputed TTFD via `reportFullyDrawn`, parent/child W3C `startSpan()`, 200-item / 32 KiB PII-scrubbed breadcrumbs, and opt-in default-OFF Zero-PII geometric wireframe capture.
 - **Pure Flutter & Add-to-App Hybrid**: Attaches directly to Caliper Native Android & iOS SDKs without duplicating crash cores or disk queues.
-
-## Quickstart
-
-Android requires minSdk 26 and `io.github.caliper-apm:caliper-android:1.12.1` via Maven Central or an included native project. On iOS 15 and later, use SwiftPM. CocoaPods users must also provide a local `CaliperSDK` pod from the native SDK checkout.
-
-```yaml
-dependencies:
-  caliper_flutter: ^1.12.1
-```
-
-```dart
-import 'package:caliper_flutter/caliper_flutter.dart';
-import 'package:flutter/material.dart';
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await CaliperFlutter.init(
-    CaliperFlutterConfig(
-      endpointUrl: 'https://apm.example.com',
-      apiKey: const String.fromEnvironment('CALIPER_API_KEY'),
-      appId: 'com.example.app',
-      appVersion: '1.1.0',
-      buildNumber: '110',
-    ),
-  );
-  runApp(
-    MaterialApp(
-      navigatorObservers: [CaliperNavigatorObserver()],
-      home: const SizedBox.shrink(),
-    ),
-  );
-}
-```
 
 ## Documentation
 

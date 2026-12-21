@@ -3,11 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('CaliperFluencyTracker', () {
-    test('uses max(build, raster) to avoid pipelined totalSpan false-positive jank', () {
+    test(
+        'uses max(build, raster) to avoid pipelined totalSpan false-positive jank',
+        () {
       var now = 1000;
       final tracker = CaliperFluencyTracker(
         nowMs: () => now,
-        refreshRateHzProvider: () => 120.0, // budget = 8.33ms, jank > 12.5ms, severe > 25ms
+        refreshRateHzProvider: () =>
+            120.0, // budget = 8.33ms, jank > 12.5ms, severe > 25ms
       );
 
       // Healthy pipelined 120Hz frame: UI=6ms, Raster=7ms, totalSpan=16ms -> NOT jank!

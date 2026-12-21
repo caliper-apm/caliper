@@ -706,13 +706,20 @@ public final class CaliperClient: @unchecked Sendable {
         // 2. Drain any previously spooled offline batches first.
         if let spool = diskSpool {
             for file in spool.pendingFiles() {
-                do {
-                    let body = try Data(contentsOf: file)
-                    let envelope = try JSONSerialization.jsonObject(with: body) as? [String: Any]
-                    guard let records = envelope?["events"] as? [Any], (1...200).contains(records.count) else {
-                        throw URLError(.cannotParseResponse)
+                // A protected or concurrently evicted file can fail to read.
+                // Leave it alone. Only discard bytes proven to be malformed.
+                guard let body = try? Data(contentsOf: file) else { continue }
+                guard let envelope = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                      let records = envelope["events"] as? [[String: Any]],
+                      (1...200).contains(records.count) else {
+                    if spool.discardCorruptBatch(file) {
+                        worker.sync { stats.corruptBatches += 1 }
                     }
+                    continue
+                }
+                do {
                     sentCount += try await postJSONBody(body, expected: records.count)
+                    worker.sync { consecutiveFailures = 0 }
                     spool.acknowledge(file)
                 } catch {
                     if let cur = currentBody, !spool.enqueue(cur) {

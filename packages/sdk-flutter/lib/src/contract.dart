@@ -120,9 +120,11 @@ abstract final class CaliperContract {
     return samplingBucketPPM(installSeed, policyId) < ratePPM;
   }
 
-  static int durationBucketIndex(double ms) => _bucketIndex(durationBoundsMs, ms);
+  static int durationBucketIndex(double ms) =>
+      _bucketIndex(durationBoundsMs, ms);
 
-  static int memoryBucketIndex(double mib) => _bucketIndex(memoryBoundsMiB, mib);
+  static int memoryBucketIndex(double mib) =>
+      _bucketIndex(memoryBoundsMiB, mib);
 
   static int _bucketIndex(List<double> bounds, double value) {
     if (!value.isFinite || value < 0) return bounds.length;
@@ -225,7 +227,8 @@ class FluencyWindowAccumulator {
   int get frameCount => _frameCount;
   int get jankFrameCount => _jankFrameCount;
   int get severeJankFrameCount => _severeJankFrameCount;
-  List<int> get frameDurationBuckets => List<int>.unmodifiable(_frameDurationBuckets);
+  List<int> get frameDurationBuckets =>
+      List<int>.unmodifiable(_frameDurationBuckets);
 
   void recordFrame(double durationMs, double targetMs) {
     if (!durationMs.isFinite ||

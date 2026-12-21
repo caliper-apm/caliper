@@ -8,12 +8,14 @@ void main() {
   group('CaliperHttpOverrides & W3C traceparent', () {
     test('normalizes dynamic URL IDs and UUIDs cleanly', () {
       expect(
-        normalizeUrlOperation(Uri.parse('https://api.example.com/v1/orders/94821/items')),
+        normalizeUrlOperation(
+            Uri.parse('https://api.example.com/v1/orders/94821/items')),
         '/v1/orders/:id/items',
       );
       expect(
         normalizeUrlOperation(
-          Uri.parse('https://api.example.com/v1/users/550e8400-e29b-41d4-a716-446655440000/profile'),
+          Uri.parse(
+              'https://api.example.com/v1/users/550e8400-e29b-41d4-a716-446655440000/profile'),
         ),
         '/v1/users/:id/profile',
       );
@@ -26,7 +28,9 @@ void main() {
       expect(ctx.traceparent, '00-${ctx.traceId}-${ctx.spanId}-01');
     });
 
-    test('intercepts dart:io HTTP, injects traceparent, aggregates summary, and skips collector', () async {
+    test(
+        'intercepts dart:io HTTP, injects traceparent, aggregates summary, and skips collector',
+        () async {
       String? receivedTraceparent;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -51,7 +55,8 @@ void main() {
 
       final aggregator = CaliperNetworkAggregator();
       final transports = <NetworkTransportSample>[];
-      final collectorUri = Uri.parse('http://127.0.0.1:${server.port}/v1/ingest');
+      final collectorUri =
+          Uri.parse('http://127.0.0.1:${server.port}/v1/ingest');
 
       final overrides = CaliperHttpOverrides(
         config: CaliperHttpConfig(
@@ -91,7 +96,8 @@ void main() {
 
       expect(receivedTraceparent, isNotNull);
       expect(
-        RegExp(r'^00-[a-f0-9]{32}-[a-f0-9]{16}-01$').hasMatch(receivedTraceparent!),
+        RegExp(r'^00-[a-f0-9]{32}-[a-f0-9]{16}-01$')
+            .hasMatch(receivedTraceparent!),
         isTrue,
       );
 

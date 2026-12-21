@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Check the demo's local policy and wait for a *new* startup on one platform."""
+import argparse
+import http.client
+import json
+import sys
+import time
+
+APP = "dev.caliper.first"
+
+
+def read(route, platform):
+    query = f"app_id={APP}&platform={platform}&env=dev"
+    connection = http.client.HTTPConnection("127.0.0.1", 8088, timeout=3)
+    try:
+        connection.request("GET", f"/v1/{route}?{query}")
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"{route} returned HTTP {response.status}")
+        return json.load(response)
+    finally:
+        connection.close()
+
+
+def count(platform):
+    value = read("analytics/overview", platform)["startup"]["success_count"]
+    if type(value) is not int or value < 0:
+        raise ValueError("missing startup count")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("android", "ios"))
+    parser.add_argument("--since", type=int)
+    args = parser.parse_args()
+    if args.since is not None and args.since < 0:
+        parser.error("baseline must be non-negative")
+    platform = args.platform
+    policy = read("policy", platform)
+    if (policy["policy_id"] != "first-event-dev" or policy["env"] != "dev"
+            or policy["platform"] != platform or policy["app_id"] != APP
+            or policy["rate_ppm"] != 1_000_000 or "startup" not in policy["enabled_collectors"]):
+        sys.exit("Wrong local policy. Run ./scripts/first-event.sh for dev.caliper.first on port 8088.")
+    if args.since is None:
+        print(count(platform))
+        return
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        current = count(platform)
+        if current > args.since:
+            print(f"✓ {platform} · {APP} · dev · startup {args.since} → {current}")
+            print(f"http://127.0.0.1:8088/?setup={APP}&env=dev&platform={platform}")
+            return
+        time.sleep(1)
+    sys.exit(f"No new {platform} startup after 60s. Check the receipt on the device and collector logs.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, TypeError, ValueError, OSError, http.client.HTTPException) as error:
+        sys.exit(f"Cannot verify the collector ({error}). Start ./scripts/first-event.sh on port 8088.")

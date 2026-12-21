@@ -95,7 +95,8 @@ class CaliperJourneyStage {
 
   Map<String, Object?> toJson() => <String, Object?>{
         'name': name.length <= 48 ? name : name.substring(0, 48),
-        'duration_ms': durationMs.isFinite && durationMs >= 0 ? durationMs : 0.0,
+        'duration_ms':
+            durationMs.isFinite && durationMs >= 0 ? durationMs : 0.0,
       };
 }
 
@@ -139,7 +140,8 @@ class CaliperJourneyHandle {
   void markStage(String name, {double? durationMs}) {
     if (_finished || _stages.length >= 16) return;
     final now = _nowMs();
-    final elapsed = durationMs ?? (now - _lastStageMs).clamp(0, 600000).toDouble();
+    final elapsed =
+        durationMs ?? (now - _lastStageMs).clamp(0, 600000).toDouble();
     _lastStageMs = now;
     _stages.add(CaliperJourneyStage(name: name, durationMs: elapsed));
   }
@@ -152,7 +154,8 @@ class CaliperJourneyHandle {
   }) {
     if (_finished) return;
     _finished = true;
-    final totalMs = durationMs ?? (_nowMs() - _startedMs).clamp(0, 600000).toDouble();
+    final totalMs =
+        durationMs ?? (_nowMs() - _startedMs).clamp(0, 600000).toDouble();
     _onFinish(
       journeyName: journeyName,
       status: status,
@@ -417,7 +420,8 @@ class CaliperFlutter {
   }
 
   /// Starts a multi-stage custom business journey timer (e.g. `checkout_submit`).
-  static CaliperJourneyHandle startJourney(String journeyName, {String? scene}) {
+  static CaliperJourneyHandle startJourney(String journeyName,
+      {String? scene}) {
     return CaliperJourneyHandle._(
       journeyName: journeyName,
       scene: scene ?? _currentScene,
@@ -455,10 +459,16 @@ class CaliperFlutter {
     final safeName = journeyName.trim();
     if (safeName.isEmpty) return;
 
-    const validStatuses = <String>{'success', 'failure', 'cancelled', 'timeout'};
+    const validStatuses = <String>{
+      'success',
+      'failure',
+      'cancelled',
+      'timeout'
+    };
     final safeStatus = validStatuses.contains(status) ? status : 'success';
     final payload = <String, Object?>{
-      'journey_name': safeName.length <= 64 ? safeName : safeName.substring(0, 64),
+      'journey_name':
+          safeName.length <= 64 ? safeName : safeName.substring(0, 64),
       'status': safeStatus,
     };
     if (durationMs != null && durationMs.isFinite && durationMs >= 0) {
@@ -500,7 +510,8 @@ class CaliperFlutter {
         fallbackMessage: rawMessage,
       );
       final titleRaw = rawMessage.isEmpty ? excType : '$excType: $rawMessage';
-      final title = titleRaw.length <= 256 ? titleRaw : titleRaw.substring(0, 256);
+      final title =
+          titleRaw.length <= 256 ? titleRaw : titleRaw.substring(0, 256);
 
       final framesJson = parsed.frames.isNotEmpty
           ? parsed.frames.map((f) => f.toJson()).toList()
@@ -519,7 +530,8 @@ class CaliperFlutter {
         'fingerprint': fingerprint,
         'title': title,
         'fatal': fatal,
-        'exception_type': excType.length <= 128 ? excType : excType.substring(0, 128),
+        'exception_type':
+            excType.length <= 128 ? excType : excType.substring(0, 128),
         'thread_name': threadName ?? parsed.threadName ?? '1.ui',
         'frames': framesJson,
         if (attachedBreadcrumbs.breadcrumbs.isNotEmpty)
@@ -816,8 +828,10 @@ class CaliperFlutter {
         final logicalW = (view.physicalSize.width / dpr).round();
         final logicalH = (view.physicalSize.height / dpr).round();
         if (logicalW > 0 && logicalH > 0) {
-          vpW = logicalW.clamp(1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
-          vpH = logicalH.clamp(1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
+          vpW = logicalW.clamp(
+              1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
+          vpH = logicalH.clamp(
+              1, CaliperDiagnosticArtifactBuilder.maxDimensionPx);
         }
       }
     } catch (_) {
@@ -893,8 +907,8 @@ class CaliperFlutter {
             className: className,
             id: nodeId,
             bounds: bounds,
-            masked:
-                CaliperDiagnosticArtifactBuilder.isSensitiveWidgetClass(className),
+            masked: CaliperDiagnosticArtifactBuilder.isSensitiveWidgetClass(
+                className),
             children: children,
           );
         }
