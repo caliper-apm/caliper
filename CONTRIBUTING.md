@@ -9,6 +9,20 @@ Thank you for contributing to **Caliper APM**! Before opening a PR, please revie
 3. **Golden Contract Parity**: Any change to sampling (FNV-1a), 19-bucket histograms, zero-frame fluency classification, or sliding 24h quotas MUST update `packages/sdk-core/fixtures/contract-vectors.json` and pass across Go, Kotlin, Swift, and TypeScript.
 4. **Zero-Lie Analytics & Real-Data Console**: Never zero-fill missing observations, never average daily P90 quantiles, and never add mock-only placeholder pages to `console/`.
 
+## Check onboarding documentation
+
+From the repository root, run the same checks as the README job in CI with [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv run scripts/check-readme-links.py --self-test
+uv run scripts/check-readme-links.py
+uv run scripts/check-readme-facts.py --self-test
+```
+
+The link checker scans local Markdown, anchors and images. Add `--external` to list URLs for separate review. The facts check reads the English, Chinese, Japanese, Korean, Spanish and German READMEs and the Flutter guide. It checks the first example, SDK sources, iOS warnings, release status, replay and historical measurements. Its self-test also checks broken copies in memory.
+
+When a verified release or translation changes these facts, update the affected pages and the corresponding expectations in [the checker](scripts/check-readme-facts.py) together. Verify public downloads before recommending a new version. The checks do not contact registries or assess translation quality.
+
 ## Local Verification Checklist
 
 ```bash

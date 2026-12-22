@@ -14,6 +14,27 @@ jobs:
       - name: Run Clean-Room & Secret Guard
         run: ./scripts/cleanroom-guard.sh
 
+  readme:
+    name: README links and six-language onboarding facts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.7"
+          enable-cache: false
+      - name: Check Markdown links, anchors and images
+        run: |
+          uv run scripts/check-readme-links.py --self-test
+          uv run scripts/check-readme-links.py
+      - name: Check six READMEs and the Flutter install warning, including negative cases
+        run: uv run scripts/check-readme-facts.py --self-test
+
   server-and-cli-go:
     runs-on: ubuntu-latest
     steps:
