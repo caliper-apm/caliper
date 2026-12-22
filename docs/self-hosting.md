@@ -101,16 +101,29 @@ With `--postgres-migrate=true` the server applies the [PostgreSQL schema](../ser
 
 ## 3. Tier 3 — Kubernetes Helm Chart
 
-The default image tag `1.8.0` in [the chart](../deploy/helm/caliper-apm/values.yaml) returned `manifest unknown` on 2026-12-22. Override it explicitly. Preview the deployment with `helm template` and check credentials, external services, networking, pod health and access controls in a test cluster before installing. The local image test covers a single embedded instance.
+The [chart](../deploy/helm/caliper-apm/values.yaml) uses `ghcr.io/caliper-apm/caliper:v1.12.1` by default. Keep the `v` prefix when selecting a release tag. To update a deployment that pinned `1.8.0`, remove the stale override or set `--set-string image.tag=v1.12.1`. Check the [image digest](#run-a-published-image-with-a-dedicated-volume) before deploying.
+
+Preview the default Deployment from the repository root.
+
+```bash
+helm lint ./deploy/helm/caliper-apm
+helm template caliper ./deploy/helm/caliper-apm --namespace observability
+```
+
+The chart creates only a Deployment. Provide ClickHouse and PostgreSQL before installation. The default local object store is per Pod. Use shared storage for symbols and remote logs across replicas.
+
+- Configure `storage.clickhouseEndpoint`. If the server requires authentication, use a deployment overlay to supply `--clickhouse-user` and `--clickhouse-password` from Secret-backed environment variables. The chart does not provision database users.
+- Inject `CALIPER_POSTGRES_DSN` from a Secret and leave `metaStore.postgresDsn` empty. Setting the latter puts the DSN in the rendered command arguments.
+- On a fresh database, install with `--set replicaCount=1` and wait for readiness. Concurrent PostgreSQL migrations can race when recreating constraints. After verifying the schema, upgrade with the same settings plus `--set replicaCount=2 --set metaStore.migrate=false`. Plan schema migrations explicitly on subsequent upgrades.
+
+The following example previews external services. Supply private settings separately and check pod health, authentication, TLS, storage and backup recovery in a test cluster before exposing the service.
 
 ```bash
 helm template caliper ./deploy/helm/caliper-apm \
-  --namespace observability --set-string image.tag=v1.12.1 \
-  --set replicaCount=3 \
+  --namespace observability --set replicaCount=3 \
   --set storage.driver=clickhouse \
   --set storage.clickhouseEndpoint=http://clickhouse.observability:8123 \
   --set metaStore.driver=postgres \
-  --set-string metaStore.postgresDsn="REPLACE_IN_PRIVATE_TEST_VALUES" \
   --set objectStore.driver=s3 \
   --set objectStore.s3Endpoint=http://minio.observability:9000 \
   --set objectStore.s3Bucket=caliper-blobs
