@@ -10,6 +10,8 @@ The [power and thermal integration guide](power.md#android) covers the opt-in so
 
 ## 1. Quickstart (`Application.onCreate`)
 
+Use one distribution per build. The [original ZIP](https://github.com/caliper-apm/caliper/releases/tag/v1.12.1) uses the old Maven group. With Central, keep `io.caliper.apm` as the Kotlin import prefix and use `io.github.caliper-apm` for dependencies and plugins. For Gradle plugins include `mavenCentral()` in `pluginManagement.repositories`.
+
 For Maven Central, add `mavenCentral()` to the repositories in your settings and use the following coordinate in your Android module (minSdk 26).
 
 ```kotlin
@@ -18,7 +20,7 @@ dependencies {
 }
 ```
 
-To try the [standalone app](../examples/first-event/android), start `./scripts/first-event.sh` and run `./scripts/try-android.sh` in a second terminal. [First event](first-event.md#android) covers prerequisites and the startup count check. The following setup is for **debug builds only**. In the repo root start `./scripts/first-event.sh com.example.shop` with your actual debug package name. Run `adb reverse tcp:8088 tcp:8088`.
+To try the [standalone app](../examples/first-event/android), start `./scripts/first-event.sh` and run `./scripts/try-android.sh` in a second terminal. [First event](first-event.md#android) covers prerequisites and the startup count check. For your own **debug build**, stop the sample collector with Ctrl+C before switching to a different app ID. In the repo root start `./scripts/first-event.sh com.example.shop` with your actual debug package name. Check `adb reverse --list` first. If device port 8088 is free, run `adb reverse --no-rebind tcp:8088 tcp:8088`. Remove only the mapping you created after the test.
 
 Give the app `android.permission.INTERNET`. Register your application class and reference a loopback-only network policy in the [debug manifest](../examples/first-event/android/src/debug/AndroidManifest.xml). Copy [caliper_debug.xml](../examples/first-event/android/src/debug/res/xml/caliper_debug.xml) into `src/debug/res/xml`. For an existing Application, merge the example into its startup code and keep the local configuration in the debug source set.
 
@@ -107,9 +109,9 @@ CaliperAndroidAgent.addBreadcrumb("checkout", "clicked pay button")
 
 // 2. Track screen load with optional Time to Full Display (TTFD):
 val trace = CaliperAndroidAgent.startScreenLoad("ArticleDetail", expectFullDisplay = true)
-// First frame is captured automatically for Activities (or manually via trace?.markFirstFrame()).
-// Once async content renders:
-CaliperAndroidAgent.reportFullyDrawn("ArticleDetail")
+// For a manually started route, signal both milestones on the same handle.
+fun onArticleFirstFrame() { trace?.markFirstFrame() }
+fun onArticleContentReady() { trace?.reportFullyDrawn() }
 // If the user leaves before first frame, call trace?.abort() (emits result="aborted").
 // No first frame within 30 s emits result="timeout".
 
@@ -120,8 +122,8 @@ root?.addCheckpoint("cart_validated")
 
 val child = CaliperAndroidAgent.startSpan("tokenize_card", parent = root)
 // ... work ...
-child?.end(SpanStatus.OK)
-root?.end(SpanStatus.OK)
+child?.end("ok")
+root?.end("ok")
 ```
 
 ### Cost and fidelity of frame and message collection
@@ -139,7 +141,7 @@ The Looper tracker retains up to 20 dispatch start lines by default. Each line i
 
 ## 4. Zero-Boilerplate ASM Auto-Instrumentation & R8/NDK Symbol Upload
 
-For Maven Central, include `mavenCentral()` in `pluginManagement.repositories`. For a composite build from [`packages/gradle-plugin`](../packages/gradle-plugin), omit the plugin versions.
+Run Gradle on JDK 21 for the two 1.12.1 plugins below. The basic SDK sample also works with JDK 17. For Maven Central, include `mavenCentral()` in `pluginManagement.repositories`. For a composite build from [`packages/gradle-plugin`](../packages/gradle-plugin), omit the plugin versions.
 
 ```kotlin
 plugins {
@@ -159,8 +161,14 @@ caliperSymbols {
     apiKey.set(providers.environmentVariable("CALIPER_API_KEY"))
     appId.set("com.example.app")
     env.set("prod")
+    appVersion.set("1.1.0")
+    buildNumber.set("110")
+    r8MappingFile.set(layout.buildDirectory.file("outputs/mapping/release/mapping.txt"))
+    dryRun.set(true)
 }
 ```
+
+With R8 enabled, run `./gradlew :app:assembleRelease && ./gradlew :app:caliperUploadSymbols`. Use separate Gradle invocations so that the mapping file exists before the upload task starts. Adjust the task and file path for your variant. Set the actual app ID, version and build. A dry run validates local inputs and prints a simulated HTTP 200 without sending the file. Set `dryRun` to `false` only after verifying the server and credentials for an authorized upload.
 
 Annotate critical business methods with `@CaliperTrace("checkout_flow", scene = "checkout")` for zero-boilerplate `custom_scene` telemetry, and attach `CaliperWebViewBridge.attach(webView, client)` + `CaliperThermalMonitor.captureAndRecord(ctx, client)` as needed (`CaliperDiskMonitor.scheduleDailyAuditAsync` is already wired inside `CaliperAndroidAgent.install`).
 

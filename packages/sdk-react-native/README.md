@@ -6,6 +6,8 @@ Layers React Native logical API denominator aggregation (`42 ns/call`, **550×**
 
 ## Install
 
+Metro consumes the TypeScript source in this package. For version 1.12.1 follow the [corrected host setup](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md) and check the [archive notice](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-publishing.md#distribution-record-for-1121). The historical archive's no-argument bridge lookup returns null.
+
 ```bash
 npm install https://github.com/caliper-apm/caliper/releases/download/v1.12.1/caliper-apm-react-native-1.12.1.tgz
 ```
@@ -34,6 +36,8 @@ globalThis.fetch = wrapFetchForDenominator(globalThis.fetch, caliperRN, {
 caliperRN.setRouteScene('checkout');
 ```
 
+To verify the bridge, [send a screen event](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md#verify-an-event-from-javascript) and check that the `rn_smoke` count increases.
+
 ## Documentation
 
 - Full React Native SDK guide: https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md
@@ -41,4 +45,4 @@ caliperRN.setRouteScene('checkout');
 
 ## License
 
-Apache License 2.0 — see `LICENSE`.
+Check the included `LICENSE` and the [1.12.1 archive comparison](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-publishing.md#distribution-record-for-1121) before redistribution.

@@ -5,18 +5,21 @@ own computer. The plugin reuses the native Caliper client for delivery.
 
 ## Try a debug build
 
+Check the [1.12.1 archive notice](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-publishing.md#distribution-record-for-1121) and compare the startup count before and after launch with `python3 scripts/first-startup.py android --adapter flutter` in the Caliper checkout. On Simulator replace `android` with `ios`.
+
 1. In a checkout of [Caliper](https://github.com/caliper-apm/caliper), run
    `./scripts/first-event.sh dev.caliper.first`. Open the printed link for
    your platform. The hosted demo cannot receive uploads.
-2. In a Flutter app, run `flutter pub add caliper_flutter` and copy
+2. In a Flutter app, run `flutter pub add caliper_flutter:1.12.1` and copy
    [example/main.dart](example/main.dart) into `lib/main.dart`. Use a
    separate test app. See the [native setup guide](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-flutter.md)
    for iOS 15+ (SwiftPM, or CocoaPods with a local CaliperSDK pod) and
    Android API 26+ (Maven Central).
-3. Use an iOS Simulator or run `adb reverse tcp:8088 tcp:8088` for Android.
+3. Use an iOS Simulator or run `adb reverse --no-rebind tcp:8088 tcp:8088` for Android.
    On Android, grant INTERNET and allow loopback HTTP in the debug manifest only.
-   Run `flutter run` and keep the app visible for 20 seconds. Check **Events
-   received** in the local console. The example UI confirms rendering only.
+   Run `flutter run` and keep the app visible for 30 seconds. Check **Events
+   received** in the local console and verify an increase for the Flutter adapter.
+   The example UI confirms rendering only.
 4. Stop the collector with Ctrl+C. On Android remove the forward with
    `adb reverse --remove tcp:8088` if you created it.
 

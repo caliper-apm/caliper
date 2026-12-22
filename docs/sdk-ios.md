@@ -13,25 +13,27 @@ The [power and thermal integration guide](power.md#ios) covers the opt-in source
 ## 1. Installation (Swift Package Manager)
 
 In Xcode, choose **File → Add Package Dependencies**, enter
-`https://github.com/caliper-apm/caliper.git`, choose version **1.12.1** or later, and add **CaliperSDK** to the app target.
+`https://github.com/caliper-apm/caliper.git`, choose **Exact Version** and enter **1.12.1**, and add **CaliperSDK** to the app target.
 In a Swift package, use these dependency declarations.
 
 ```swift
 // Package.dependencies
-.package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.1")
+.package(url: "https://github.com/caliper-apm/caliper.git", exact: "1.12.1")
 
 // Target.dependencies
 .product(name: "CaliperSDK", package: "caliper")
 ```
 
-For a local checkout, use `.package(path: "../caliper-apm/packages/sdk-ios")` with
+If the host package and the `caliper` checkout are siblings, use `.package(path: "../caliper/packages/sdk-ios")` with
 `.product(name: "CaliperSDK", package: "sdk-ios")` instead. Choose one source to avoid duplicate targets.
 
 ---
 
 ## 2. Verify a debug build
 
-For an SDK receipt without building an iOS app, run the [Swift command-line sample](first-event.md). To use an **iOS simulator** instead, run `./scripts/first-event.sh com.example.shop` with your debug bundle ID. Call `installCaliperForDebug()` once from your debug app's launch callback. Set the product version and build in the app target.
+Record the revision in Xcode's resolved package list. The [Simulator example](../examples/first-event/ios) builds the local checkout. The [macOS sender](../examples/first-event/swift/Package.swift) resolves the published version and should print `accepted 1`. Neither test measures physical iPhone overhead.
+
+For an SDK receipt without building an iOS app, run the [Swift command-line sample](first-event.md). To use an **iOS simulator** with your own host, stop the sample collector with Ctrl+C. Then run `./scripts/first-event.sh com.example.shop` with your debug bundle ID. Call `installCaliperForDebug()` once from your debug app's launch callback. Set the product version and build in the app target.
 
 ```swift
 import CaliperSDK

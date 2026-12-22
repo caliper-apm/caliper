@@ -17,7 +17,9 @@ Caliper APM treats Flutter as a **first-class optional adapter plugin (`caliper_
 
 ## 2. Verify a pure Flutter debug app
 
-Run `./scripts/first-event.sh` in the Caliper repository and open the printed link for your platform. For Android use API 26+, Maven Central, `adb reverse tcp:8088 tcp:8088` and the [debug-only loopback HTTP policy](sdk-android.md). For iOS 15+ use a simulator and SwiftPM. CocoaPods also needs a local CaliperSDK pod. See [native requirements](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
+Read the [1.12.1 archive notice](sdk-publishing.md#distribution-record-for-1121) before adopting the published build. Use a separate app with no dependency override to test pub.dev. Check that `pubspec.lock` resolves `caliper_flutter` from the hosted registry. Record a local plugin build separately.
+
+Run `./scripts/first-event.sh` in the Caliper repository and open the printed link for your platform. For Android use API 26+, Maven Central, `adb reverse --no-rebind tcp:8088 tcp:8088` and the [debug-only loopback HTTP policy](sdk-android.md). For iOS 15+ use a simulator and SwiftPM. CocoaPods also needs a local CaliperSDK pod. See [native requirements](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
 
 In your Flutter app install the published package.
 
@@ -33,11 +35,12 @@ dependencies:
     path: ../caliper/packages/sdk-flutter
 ```
 
-Copy [the tested debug example](../packages/sdk-flutter/example/main.dart) to
-`lib/main.dart` and run `flutter run`. The adapter marks the first content frame.
-Keep the app foregrounded for 30 seconds, then check **Events received** using
-the [first-event checklist](first-event.md). Run `python3 scripts/first-startup.py android --adapter flutter`
-in the Caliper checkout before and after the launch. Expect an increase of one. Use `ios` on Simulator.
+Use a disposable host. Copy [the debug example from this checkout](../packages/sdk-flutter/example/main.dart) to the host’s `lib/main.dart`. The example bundled in the historical archive may differ. Keep the collector running.
+
+1. In the Caliper checkout, run `before="$(python3 scripts/first-startup.py android --adapter flutter)"`.
+2. In another terminal, run `flutter run` from the host. Keep the app in the foreground for 30 seconds. The sample marks the first content frame.
+3. In the first terminal, run `python3 scripts/first-startup.py android --adapter flutter --since "$before"`. Expect a new Flutter startup. Use `ios` in both commands for Simulator. Follow the [first-event checklist](first-event.md) if delivery fails. On Android remove the mapping with `adb reverse --remove tcp:8088` only if you created it.
+
 If Gradle cannot find `jlink`, use a full JDK 17 or 21 for the app’s Gradle build.
 The screen itself confirms only
 that Flutter rendered. The sample skips SDK initialization outside debug builds.
@@ -178,4 +181,5 @@ caliper-symbols upload \
 ## 7. Verification Status (`AGENTS.md` §4)
 
 - **Pure-Dart Contract, Session Context & Masked Artifacts (`lib/src/session_context.dart`, `lib/src/diagnostic_artifact.dart`, `lib/src/contract.dart`)**: **Implemented + Contract-Verified** — passes `dart analyze` with zero issues and standalone pure-Dart verification harnesses asserting every `session_context` golden vector in `packages/sdk-core/fixtures/contract-vectors.json` plus FIPS 180-4 SHA-256 vectors, `caliper.layout_snapshot.v1` pruning/masking, and RFC 2083 masked wireframe PNG encoding (independently decoded via Python `zlib` + `sips`).
-- **Flutter Widget / Observer / Plugin Integration (`test/golden_contract_test.dart`, `test/session_context_test.dart`, `test/diagnostic_artifact_test.dart`, `CaliperFlutterPlugin.swift`, `CaliperFlutterPlugin.kt`)**: **Implemented** — `flutter test` execution is pending the Flutter SDK CI job (`sdk-flutter`); physical-device Release OFF-vs-ON benchmarks (**Benchmark-Verified**) are pending physical devices.
+- **Flutter Widget / Observer / Plugin Integration (`test/golden_contract_test.dart`, `test/session_context_test.dart`, `test/diagnostic_artifact_test.dart`, `CaliperFlutterPlugin.swift`, `CaliperFlutterPlugin.kt`)**: **Implemented**. Run `flutter test` in the [plugin directory](../packages/sdk-flutter) for the current checkout.
+- **Host verification** · A separate Android debug host using the 1.12.1 pub.dev package produced a new Flutter startup on an emulator. Repeat the receipt check for each host. Apple host verification and physical Release OFF-vs-ON measurements remain open.

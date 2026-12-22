@@ -30,6 +30,16 @@ cd caliper
 
 ## 2. 发送事件
 
+| 选择发送端 | 验证对象 | 成功信号 |
+| --- | --- | --- |
+| [Android](#android) | Maven Central 上的 AAR | 原生启动数增加 |
+| [iOS 模拟器](#ios) | 本地 Swift 源码 | 新增 iOS 启动样本 |
+| [macOS Swift](#swift-上报示例) | 已发布的 SwiftPM 包 | 发送端打印 `accepted 1` |
+| [Flutter](sdk-flutter.md#2-verify-a-pure-flutter-debug-app) | 独立宿主中的 pub.dev 插件 | 使用 `--adapter flutter` 过滤后启动数增加 |
+| [React Native](sdk-react-native.md#verify-an-event-from-javascript) | 发布附件与宿主注册的桥接模块 | JS 发出的 `rn_smoke` 页面加载成功数增加 |
+
+接入页会统计所有事件。启动前先记录基线，再核对上表对应的新增记录，特别是宿主已经上报原生事件时。`scripts/first-startup.py` 只检查本机 8088 端口、应用 `dev.caliper.first` 和环境 `dev`。换用其他应用 ID 后，打开采集器打印的链接，同步修改接口查询中的应用 ID。8080 的本地回放包含模拟流量。各平台分开验证，并核对[历史发布包差异](sdk-publishing.md#distribution-record-for-1121)。
+
 <a id="android"></a>
 ### Android 调试应用
 
@@ -42,7 +52,7 @@ cd caliper
 命令会检查本机策略、JDK 和设备，通过仓库自带的 Gradle 8.11.1 构建[示例](../examples/first-event/android)，安装后冷启动。看到 `android · dev.caliper.first · dev · startup 0 → 1` 即验证成功。重跑时左侧数字可以大于 0。脚本检查计数增加，旧数据不会触发成功。
 
 - 多台设备时用 `adb devices` 查序列号，再运行 `ANDROID_SERIAL=emulator-5554 ./scripts/try-android.sh`，按需替换序列号。
-- 脚本只清理自己创建的端口转发。想持续调试时先执行 `adb reverse tcp:8088 tcp:8088`，再从 Android Studio 打开示例并运行 Debug。
+- 脚本只清理自己创建的端口转发。想持续调试时先执行 `adb reverse --no-rebind tcp:8088 tcp:8088`，再从 Android Studio 打开示例并运行 Debug。
 - 只有 Debug 包依赖 Maven Central 的 `caliper-android:1.12.1`、声明联网权限和允许回环 HTTP。接入自己的应用见 [Android 指南](sdk-android.md)。
 
 <a id="ios"></a>

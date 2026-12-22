@@ -14,6 +14,8 @@ Caliper APM treats React Native as a **first-class adapter layer** attached dire
 
 ## 2. TypeScript Setup
 
+**1.12.1 archive correction.** The public npm package was unavailable when checked on 2026-12-22. Use the archive below and the example on this page. The archive's README shows an old Android group and calls `resolveNativeBridge()` without the React Native runtime, which returns `null`. Use `io.github.caliper-apm:caliper-android:1.12.1` or the SwiftPM product `CaliperSDK`. Review the [archive license notice](sdk-publishing.md#distribution-record-for-1121). The adapter ships TypeScript source for Metro and needs a registered host module.
+
 First confirm [a native event](first-event.md) from the host with the same application ID and `dev` environment. Then install the [v1.12.1 release archive](https://github.com/caliper-apm/caliper/releases/tag/v1.12.1) in the React Native project.
 
 ```bash
@@ -123,7 +125,21 @@ root.end('ok');
 
 ## 4. Native Bridge Registration
 
-Drop the provided lightweight bridges directly into your host app (zero extra third-party pods/Gradle deps):
+Register `CaliperReactNativeBridge` in your test host and rebuild both the native app and the Metro bundle. Android needs an exported NativeModule or TurboModule forwarding to the delegate. On iOS include both the Swift bridge and [Objective-C exports](../packages/sdk-react-native/ios/CaliperReactNativeBridge.m) in the same app target.
+
+The [bridge contract](../packages/sdk-react-native/src/bridge.ts) requires `setScene`, `addBreadcrumb`, `notifyFirstFrameReady` and `enqueueEvent`. `flush` is optional. The archive alone does not register these functions in your app.
+
+### Verify an event from JavaScript
+
+In the [empty collector](first-event.md), confirm that `screen_load` is enabled. Run the request below before opening the test route, then again after the upload. This example uses `dev.caliper.first` in `dev`. For another app, start the collector with the same app ID as the host and replace `app_id` below. On iOS substitute `platform=ios`.
+
+```bash
+curl -fsS 'http://127.0.0.1:8088/v1/analytics/screen-loads?app_id=dev.caliper.first&platform=android&env=dev'
+```
+
+Start one handle with `const screen = caliperRN.startScreenLoad('rn_smoke')` when the route opens. Call `screen.markInitialDisplay()` on the same handle when the view first renders. Look for an increase in `success_count` for `rn_smoke`. A native startup receipt alone does not test the JS bridge. If the screen is missing, check the runtime argument, bridge registration, current policy and native upload queue.
+
+Use these delegates with the native client installed by your host.
 - **Android Kotlin**: [`packages/sdk-react-native/android/src/main/kotlin/io/caliper/apm/rn/CaliperReactNativeBridge.kt`](../packages/sdk-react-native/android/src/main/kotlin/io/caliper/apm/rn/CaliperReactNativeBridge.kt)
 - **iOS Swift**: [`packages/sdk-react-native/ios/CaliperReactNativeBridge.swift`](../packages/sdk-react-native/ios/CaliperReactNativeBridge.swift) — decodes `js_longtask_window`, `network_summary`, `crash`/`anr`/`abnormal_exit`, `custom_scene`, `screen_load`, and `span` onto `CaliperClient`.
 
@@ -147,4 +163,4 @@ caliper-symbols upload \
 
 - **TypeScript Adapter & Session Context Contract**: **Implemented + Contract-Verified** — all `node --test` unit tests and `packages/sdk-core/fixtures/contract-vectors.json` vectors (including all 8 `session_context.breadcrumb_attach_cases`, normalization, capacity, span attribute sanitization, and `launch_type`) pass via `npm test`.
 - **Android / iOS Native Bridge Stubs**: **Implemented** — Swift bridge decodes `ScreenLoadPayload` and `SpanPayload` into `EventPayload.screenLoad` / `EventPayload.span`; Android bridge forwards raw JSON payloads to `CaliperClient.enqueue`.
-- **E2E & Device Overhead**: Pending React Native host app E2E verification (**E2E-Verified**) and physical Release OFF-vs-ON overhead measurement (**Benchmark-Verified**).
+- **Host verification** · With the corrected bridge setup, an Android debug host using React Native 0.76.9, Hermes and a NativeModule sent a new `rn_smoke` screen event from the 1.12.1 archive. Repeat that check on your host. The Apple host, New Architecture and physical Release OFF-vs-ON measurements remain open.

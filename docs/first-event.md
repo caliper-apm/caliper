@@ -30,6 +30,16 @@ Open [Android setup](http://127.0.0.1:8088/?setup=dev.caliper.first&env=dev&plat
 
 ## 2. Send an event
 
+| Choose a sender | Code being tested | Receipt |
+| --- | --- | --- |
+| [Android](#android) | Published AAR from Maven Central | Native startup count increases |
+| [iOS Simulator](#ios) | Local Swift package | New startup for the iOS sample |
+| [Swift on macOS](#swift-sender) | Tagged SwiftPM package | `accepted 1` |
+| [Flutter](sdk-flutter.md#2-verify-a-pure-flutter-debug-app) | pub.dev plugin in a separate host | New startup with `--adapter flutter` |
+| [React Native](sdk-react-native.md#verify-an-event-from-javascript) | Release archive and registered host module | New `rn_smoke` screen event from JS |
+
+The receipt counts all events. Record a baseline before launching the app and check the specific increase in the table, especially if the host already sends native events. `scripts/first-startup.py` checks `dev.caliper.first` on loopback port 8088 in `dev`. For a different app ID, use the link printed by the collector and match that ID in API requests. The replay on 8080 contains simulated data. Verify each SDK separately and review [historical package differences](sdk-publishing.md#distribution-record-for-1121).
+
 <a id="android"></a>
 ### Android debug app
 
@@ -42,7 +52,7 @@ Start an API 26+ emulator or authorize a USB device. Install JDK 17 or 21, Andro
 The script checks the local policy, JDK and device, builds the [sample](../examples/first-event/android) with the included Gradle 8.11.1 wrapper, installs the APK and cold starts the app. Expect `android · dev.caliper.first · dev · startup 0 → 1`. The check compares the current startup count with a baseline so old events cannot pass a second run.
 
 - With multiple devices, use `adb devices` and select one with `ANDROID_SERIAL=emulator-5554 ./scripts/try-android.sh`. Substitute your serial.
-- The script removes only the port forward it created. For ongoing Android Studio debugging, set `adb reverse tcp:8088 tcp:8088` yourself first and run the Debug variant.
+- The script removes only the port forward it created. For ongoing Android Studio debugging, set `adb reverse --no-rebind tcp:8088 tcp:8088` yourself first and run the Debug variant.
 - Only the Debug variant depends on `caliper-android:1.12.1` from Maven Central, requests internet access and allows loopback HTTP. See the [Android guide](sdk-android.md) for your app.
 
 <a id="ios"></a>
