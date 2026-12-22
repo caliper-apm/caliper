@@ -2,9 +2,10 @@
 
 # Caliper APM
 
-**Quelloffene, selbst gehostete APM-Plattform für Android, iOS, React Native und Flutter. Finde Engpässe und miss, wie sich die App für Nutzer verbessert.**
+**Quelloffene, selbst gehostete APM-Plattform für Android, iOS, React Native und Flutter. Finde Engpässe und prüfe, ob deine Änderungen die App beschleunigen.**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
+**[Ruckeln beim Scrollen untersuchen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll)** · [Erstes SDK-Ereignis senden (EN)](docs/first-event.md) · [Caliper selbst hosten (EN)](docs/self-hosting.md)
+
 [![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
@@ -14,21 +15,156 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch**
 
-**[Zur Online-Demo](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · **[Erstes SDK-Ereignis senden](docs/first-event.md)** · [Android](docs/sdk-android.md) · [iOS](docs/sdk-ios.md) · [Flutter](docs/sdk-flutter.md) · [React Native](docs/sdk-react-native.md)
+</div>
+
+## Warum ruckelt der Startbildschirm?
+
+Vergleiche dieselbe Aktion in drei Versionen anhand von 14 Tagen simulierter Daten. Auf Android sank der Anteil verspäteter Frames in `home_feed` mit `android_frame_metrics_deadline` von **3,73 %** in Version 1.1.0 auf **1,55 %** in Version 1.2.0. Ein Stacktrace während des Hängers verweist auf `FeedImageDecoder.kt:92`. Prüfe, ob der Hauptthread beim Befüllen der Liste Bilder dekodiert.
+
+Die schreibgeschützte Demo zeigt eine Momentaufnahme der über `/v1/ingest` eingegangenen und anschließend aggregierten Ereignisse. Die Versionsnummern der Demo beziehen sich auf die Beispiel-App.
+
+[Schreibgeschützte Demo](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) · [iOS](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll&platform=ios) · [Eigene App untersuchen](#local-demo)
+
+## SDK installieren
+
+| SDK (EN) | 1.12.1 · Einrichtung und Test |
+| --- | --- |
+| [Android](docs/sdk-android.md) | [Maven Central](https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/1.12.1/) · API 26+ · Starts im Debug-Build prüfen |
+| [iOS](docs/sdk-ios.md) | SwiftPM · iOS 15+ · Im Host den ersten Frame melden |
+| [Flutter](docs/sdk-flutter.md) | [pub.dev](https://pub.dev/packages/caliper_flutter/versions/1.12.1) · Native Abhängigkeiten einrichten |
+| [React Native](docs/sdk-react-native.md) | [Release-Anhang (EN)](docs/sdk-react-native.md#2-typescript-setup) · Veröffentlichung auf npm steht aus · Bridge registrieren und neu bauen |
+
+- **Android** · `implementation("io.github.caliper-apm:caliper-android:1.12.1")`
+- **iOS** · `https://github.com/caliper-apm/caliper.git` · `exact: "1.12.1"` · `CaliperSDK`
+- **Flutter** · `flutter pub add caliper_flutter:1.12.1`
+
+> **Hinweise für iOS mit 1.12.1.** Wenn React Native (RN) die Bridge über `init` in Objective-C erzeugt, kann die App abstürzen. Bei Flutter fehlt die Abhängigkeit `FlutterFramework` im SwiftPM-Manifest. Für CocoaPods brauchst du `CaliperSDK` auch lokal. [Die Korrekturen für beide Adapter in 1.12.2 (EN)](docs/adapter-candidate-1.12.2.md) sind noch nicht veröffentlicht.
+
+Verwende bei RN unter Android `resolveNativeBridge(ReactNative)` und prüfe, ob das JS-Ereignis `rn_smoke` ankommt. Filtere bei Flutter die App-Starts mit `--adapter flutter`. [Hinweise zu den Paketen (EN)](docs/sdk-publishing.md#distribution-record-for-1121)
+
+Version 1.12.1 erfasst den thermischen Zustand. Für das Videobeispiel mit `beginAction` und `CaliperDownload` sowie die neuen Energiemessungen musst du SDK und Server aus dem Quellcode desselben Commits bauen. Aktiviere für Aktionen `custom_scene` und vergib Bezeichnungen in der App. Aktiviere für die Energiemessung `power_window`.
+
+[Video (EN)](docs/impact.md#english) · [Power (EN)](docs/power.md#english) · [SDK (EN)](docs/sdk-capabilities.md)
+
+<a id="local-demo"></a>
+
+## Schnellstart
+
+Git · Bash · curl · Go 1.23+ · Node.js 22.13+ · npm · Python 3.9+
+
+```bash
+git clone https://github.com/caliper-apm/caliper.git
+cd caliper
+```
+
+### Erstes SDK-Ereignis senden
+
+1. Starte `./scripts/first-event.sh` im Stammverzeichnis des Repositorys und lass den Prozess laufen. Der lokale Collector startet ohne Daten.
+2. Öffne die Einrichtungsseite ([Android](http://127.0.0.1:8088/?setup=dev.caliper.first&env=dev&platform=android&lang=de) · [iOS](http://127.0.0.1:8088/?setup=dev.caliper.first&env=dev&platform=ios&lang=de)). Prüfe die App-ID `dev.caliper.first`, die Umgebung `dev` und die Stichprobenrate von `100%`.
+3. Öffne ein zweites Terminal im selben Verzeichnis. Führe für den [Android-Emulator (EN)](docs/first-event.md#android) `./scripts/try-android.sh` oder für den [iOS-Simulator (EN)](docs/first-event.md#ios) `./scripts/try-ios.sh` aus.
+
+Sobald „Ereignisse empfangen“ erscheint, wähle „Startdaten anzeigen“. Prüfe, ob die Anzahl der Starts gestiegen ist. Bei einem einzelnen Messwert bleibt P90 leer. [Teile deine Erfahrungen](https://github.com/caliper-apm/caliper/discussions/1) ohne Zugangsdaten oder Protokolle.
+
+Beispiele · [Android](examples/first-event/android) · [iOS](examples/first-event/ios) · [Swift](examples/first-event/swift) · [macOS (EN)](docs/first-event.md#swift-sender)
+
+<a id="lokaler-start-ohne-docker-go-123--node-22"></a>
+
+### Simulierte Daten abspielen
+
+Stoppe den Collector mit `Ctrl+C`. Lade die Demodaten in ein neues temporäres Verzeichnis.
+
+```bash
+CALIPER_DATA_DIR="$(mktemp -d)" CALIPER_CLEAN_DATA=0 ./scripts/dev-quickstart.sh
+```
+
+Untersuche den [Bildcache](http://127.0.0.1:8080/?lang=de&tour=memory) in der [lokalen Konsole](http://127.0.0.1:8080/?lang=de).
+
+Im Vergleich zur nativen Android-Version 1.0.0 ergibt die Prüfung mehrerer Messwerte **BLOCK** für 1.1.0 und **PASS** für 1.2.0.
+
+Führe den Befehl in einem zweiten Terminal im Stammverzeichnis des Repositorys aus.
+
+```bash
+server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo \
+  --platform android --env prod --adapter native --baseline 1.0.0 --candidate 1.1.0
+```
+
+`BLOCK` liefert Exit-Code 2. Ändere das Argument auf `--candidate 1.2.0`, um `PASS` (0) zu erhalten. Ohne `--adapter native` vermischt der Vergleich verschiedene Messverfahren für Frames und ergibt für die korrigierte Version `GATED` (3).
+
+> **[Release-Gate (中文)](docs/release-safety.md)** · Standardmäßig prüft `caliper-gate` **14 Metriken**. Sind die Stabilitätsdaten vergleichbar und tritt ein neuer fataler Absturz mit demselben Fingerabdruck bei **mindestens 3 verschiedenen Installationen** auf, blockiert das Gate den Rollout auch ohne signifikanten Anstieg der gesamten Absturzrate.
+
+<a id="docker-compose-empfohlen"></a>
+
+### Caliper selbst hosten
+
+Prüfe vor dem Start der Demo mit `docker compose up --build` die [Ports und Speicherorte (EN)](docs/self-hosting.md#demo-isolation). Starte das [veröffentlichte Image v1.12.1 (EN)](docs/self-hosting.md#run-a-published-image-with-a-dedicated-volume) mit einem eigenen Volume. Dieses Image unterstützt `--first-app` nicht.
+
+[Einzelknoten und Cluster (EN)](docs/self-hosting.md)
+
+## Warum Caliper APM?
+
+Die SDKs für Android und iOS lassen sich unabhängig einsetzen. Die Flutter- und RN-Adapter nutzen die native Sitzung mit.
+
+- **Ruckeln.** Filtere nach Ansicht und Gerät. Prüfe im selben Zeitfenster den Stack des Hauptthreads, lange JS-Aufgaben in RN und die Zeiten für UI und Raster in Flutter.
+- **Wartezeit.** Vergleiche die Zeiten bis zur ersten Anzeige (TTID) und zur vollständigen Anzeige (TTFD). Untersuche DNS, TCP, TLS und die Zeit bis zum ersten Byte.
+- **Ressourcen.** Vergleiche CPU- und Speicherverbrauch je Ansicht. Verfolge in der [Heap-Zusammenfassung eines vorhandenen Messinstruments (EN)](docs/first-event.md#heap-probe), welche Referenzen Objekte im Speicher halten.
+- **Wirkung der Korrektur.** Vergleiche dieselbe Ansicht mit demselben Messverfahren. Prüfe die Zahl unterschiedlicher Installationen und die Stichprobenregeln.
+
+Zeitfenster ohne Frames bleiben bei der Auswertung außen vor. Caliper führt DDSketch-Histogramme (±2 %) für die Perzentile zusammen. Fehlende Werte bleiben leer.
+
+<a id="sdk-status"></a>
+
+### Umfang der Tests
+
+Die [CI](.github/workflows/ci.yml) führt [Tests zur Symbolauflösung](server/internal/symbolicator) aus. Prüfe die passenden Symbole für jeden Build in deiner App. Automatische CPU-Stichproben für Dart VM und Hermes JS sowie das Kürzen von HPROF-Dateien auf dem Gerät sind [für v2.0 geplant (EN)](README.md#sdk-status).
+
+<a id="mobile-sdk-funktionsmatrix-android--ios--flutter--react-native"></a>
+
+<details>
+<summary>Mobile-SDK-Funktionsmatrix (Android · iOS · Flutter · React Native)</summary>
+
+| Bereich | Android (Kotlin + NDK) | iOS (Swift + C/Mach) | Flutter (`caliper_flutter`) | React Native (TypeScript) |
+|---|---|---|---|---|
+| **Starts, Screens & Fluency** | 3-Phasen-`cold`-Start + `warm`/`hot`-Isolation, `screen_load` (TTID/TTFD), `FrameMetrics` (`DEADLINE` vs. `heuristic`), `Looper`, `CaliperWatchdog` | 3-Phasen-`cold`-Start + `warm`/`hot`-Isolation, `screen_load` (TTID/TTFD), `CADisplayLink` (120Hz ProMotion), Mach-Watchdog | Pure Flutter & Add-to-App, `flutter_frame_timings` (**UI- vs. Raster-Split**), automatischer `CaliperNavigatorObserver`-TTID | JS-Event-Loop-`LongTask`, `screen_load` (TTID/TTFD) & Native/Flutter/RN-Slicing |
+| **Diagnose-Kontext & W3C-Spans (`v1.12`)** | UUIDv4-`session_id`, 200 Breadcrumbs / 32 KiB, `startSpan()` + Checkpoints, Opt-in-Wireframe-PNG & Layout-Tree (Standard AUS) | UUIDv4-`session_id`, 200 Breadcrumbs / 32 KiB, `startSpan()` + Checkpoints, Opt-in-Wireframe-PNG & Layout-Tree (Standard AUS) | Teilt native `session_id`, 200 Breadcrumbs, `startSpan()`, Opt-in-Wireframe-PNG & Layout-Tree | Teilt native `session_id`, 200 Breadcrumbs, `startSpan()` + Checkpoints |
+| **Crash · ANR · FOOM** | NDK `libcaliper_native.so` (ohne `libc++_shared.so`, `SIGQUIT`-ANR-Forwarding) + `ApplicationExitInfo` | Pure-C Mach-Exception + `sigaltstack` + **9-Zweig-FOOM-Detektor** + `MetricKit`-Parser | `FlutterError` / `PlatformDispatcher` + native NDK/Mach/ANR/FOOM-Diagnose + **Dart AOT DWARF** | Unbehandelte JS/Hermes-Fehler via `SourceMap v3` auf TS/TSX-Zeilen |
+| **Netzwerk · CPU · Build** | 5-Phasen-`OkHttp`-Wasserfall + W3C `traceparent` + Gradle-ASM9/R8-Plugins, `CaliperCpuProfiler` | Transparenter `CaliperAutoURLSessionDelegate`, `CaliperIOSCPUProfiler` (Mach-PC-Sampling), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA | `dart:io` `CaliperHttpOverrides` (5 Domänen · W3C `traceparent` · **≈500× Kompression**), `CaliperNavigatorObserver`, `--split-debug-info`-Batch-Upload | `wrapFetchForDenominator` (5 Fehlerdomänen · **`42 ns` / 550× Bridge-Reduktion**) |
+| **Schutz & Koexistenz** | `CaliperExternalProbeBridge` bindet Matrix/KOOM/eigene Probes an, FNV-1a-Lease + begrenzte Disk-Queue | `CaliperExternalProbeBridge`, PII-bereinigtes Ring-Log & auditierter Remote-Log-Abruf | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client |
+
+</details>
+
+## Gemessene Hardware-Benchmarks (Release OFF vs. ON)
+
+Die Gerätemessungen stammen aus `v1.8.1`. Bei 18 iOS-Kaltstarts entspricht das 95. Perzentil nach der Nearest-Rank-Methode dem Maximum. Es stieg von 210,08 auf 227,92 ms. Der Anstieg um **17,84 ms (+8,49 %)** überschritt beide Grenzwerte von 15 ms und 1,5 %. Für Flutter und die neuen Messfunktionen stehen Release-Messungen auf echten Geräten noch aus.
+
+| Test | Ergebnis |
+| --- | --- |
+| Android · vivo V2343A (Android 14, AOT) · 20 Kaltstarts, 15 schnelle Wischgesten | P50 `+6,0 ms` · P95 `-1 ms` · Jank `+0,00 %` · PSS `+2,67 MiB` · APK `+28,0 KiB` · SDK-bedingte Abstürze `0 / 26` |
+| iOS · iPhone 13 Pro Max (120 Hz, `-O`) · 18 Kaltstarts, 3 × 3 s Scrollen | P50 `+3,98 ms` · P95 `+17,84 ms` · Jank `+0,00 %` · `phys_footprint` beim Scrollen `+0,34 MiB` · CPU `+0,10 %` · Mach-O `+247,5 KiB` · SDK-bedingte Abstürze `0 / 20` |
+| RN · `sdk-react-native` · 100.000 API-Aufrufe, 10.000 Long Tasks | `42 ns` pro Aufruf · 550× weniger Bridge-Aufrufe |
+| Go · HTTP + gzip + WAL · Wiedergabe von 99.996 Ereignissen | 33.566 Ereignisse/s (im Prozess ca. 958.000/s) · Versionsvergleich in 0,34–0,90 ms |
+
+Der [frühere Projektbericht (EN)](README.md#physical-device-measurements-for-v181) nennt rund 3,8 s für 12 E2E-Prüfungen im Chaos Lab.
+
+[`v1.8.1` (EN)](benchmarks/REPORT.md) · [Android Emulator (EN)](benchmarks/android-emulator.md) · [Release OFF / ON (EN)](benchmarks/README.md) · [Flutter (EN)](demo-app/flutter-sample/README.md) · [M4b-Bench (EN)](docs/roadmap-v1.12.md)
+
+## KI-Coding-Agent-Anbindung (Cursor / Claude Code / Codex / Antigravity)
+
+MCP bietet 24 protokollierte Werkzeuge mit Lesezugriff. Rufe `caliper_evaluate_gate` über `POST /v1/mcp` oder per stdio mit `caliper-mcp` auf. Setze `adapter` auf `native`. Übergib bei aktivierter Authentifizierung einen Schlüssel mit Leserechten über die Umgebungsvariable `CALIPER_API_KEY`. [Verbindung und Beispielanfragen (EN)](docs/mcp.md)
+
+## Screenshots
+
+<details>
+<summary>Weitere Beispiele und Screenshots</summary>
+
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
 
 [Speicherbelegung](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory) · [CPU-Last](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) · [Fachliche Fehler](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) · [Akkuverbrauch im Hintergrund](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) · [Analyse mit MCP](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=mcp)
 
 [Wann ist die Startseite bereit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) · [Warum ruckelt das Scrollen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) · [Was bremst die Aktualisierung?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh)
 
-Vergleiche dieselbe Aktion in drei Versionen anhand von 14 Tagen simulierter Daten.
+[Absturzverlauf](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=crash) · [Flutter-Frames](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=flutter) · [Release-Prüfung](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=release) · [Videos vorab laden (EN)](README.md#can-better-prefetching-improve-playback-and-reduce-traffic)
 
 <a href="https://caliper-apm.github.io/caliper/?lang=de&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Klicken für Interaktive Live-Demo" width="100%" /></a>
-
-</div>
-
----
-
-## Screenshots
 
 | **Bildschirm-Ladezeit (Zero-Lie TTID / TTFD · v1.12)** | **Generischer W3C-Span-Wasserfall & OTLP (v1.12)** |
 | :---: | :---: |
@@ -38,37 +174,7 @@ Vergleiche dieselbe Aktion in drei Versionen anhand von 14 Tagen simulierter Dat
 | **Tiefendiagnose (CPU-Flamegraph & Heap-Leckvergleich)** | **Abstürze, ANR & Auto-Symbolisierung (Light Mode)** |
 | <img src="docs/assets/console-diagnostics-dark.png" alt="CPU-Flamegraph und Heap-Dominator-Vergleich zwischen Releases" width="100%" /> | <img src="docs/assets/console-stability-light.png" alt="Täglicher Crash-/ANR-Trend und Issue-Explorer im Light Mode" width="100%" /> |
 
----
-
-## Warum Caliper APM?
-
-Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritische Kernpfade (Feeds, Startzeit, Netzwerk, Medien)** und **Flutter oder React Native für schnell iterierende Produkt-Screens** ein. Caliper APM schließt diese Lücke mit fünf Kernprinzipien:
-
-1. **Native-First-Kern + Erstklassige Flutter- & RN-Adapter**: `sdk-android` (Kotlin + NDK) und `sdk-ios` (Swift SPM + C/Mach) haben **null Flutter- oder React-Native-Abhängigkeiten**. Hybride und Cross-Platform-Apps binden `sdk-flutter` (`caliper_flutter`) und `sdk-react-native` nahtlos in denselben nativen Lebenszyklus, W3C-`traceparent` und dieselbe Symbolisierung ein.
-2. **Zero-Lie-Statistik-Engine**: Abhängigkeitsfreies Pure-Go **DDSketch ($\alpha = 2\%$)** für zusammenführbare `P50 / P90 / P95 / P99`-Quantile, **`DDSketchKSTest`**, fenstergeclusterte Z-Tests für Fluency sowie **Benjamini-Hochberg-FDR**-Korrektur. Keine Null-Auffüllung fehlender Tage, strikte Zero-Frame- & Algorithmus-Isolation (inkl. `flutter_frame_timings`) und explizite Stichprobengrenzen (`n >= 100`).
-3. **Integrierte Zero-CGO-Auto-Symbolisierung (6 Formate)**: Löst **R8/ProGuard**, **Source Map v3 (JS/Hermes)**, **Mach-O `.dSYM` / ELF `.so` DWARF (inkl. Inline-Expansion, Swift 5+ & Itanium-C++-Demangler)**, **Flutter Dart AOT DWARF (`--split-debug-info`, Multi-ABI Build-ID & `PC-1`)** und **Breakpad `.sym`** direkt im Go-Prozess auf — ohne externe Symbolicator-Dienste.
-4. **CI/CD-Release-Gate & Auditierter 24-Tool-MCP-Server**: `caliper-gate` CLI / GitHub Action blockiert statistisch signifikante Regressionen automatisch (`PASS` / `BLOCK` / `GATED` + artefaktreiner Binary-Size-Vergleich), und der Pure-Go-MCP-Server mit **24 Nur-Lese-Tools** (`POST /v1/mcp` + `caliper-mcp`) verbindet Cursor, Claude Code, Codex und Antigravity mit RBAC-Mandantentrennung, unveränderlichem Audit-Log und **ohne serverseitige LLM-Keys** — ergänzt um isolierte Cold/Warm/Hot-Startanalysen und Span-Latenzmetriken (`GET /v1/analytics/spans`).
-5. **Single-Binary in 60s → Horizontaler Cluster**: Lokal in Sekunden mit einer Go-Binary (Embedded WAL mit automatischer Kompaktierung) starten und in Produktion ohne SDK-Änderung auf **ClickHouse + PostgreSQL HA + S3/MinIO + Kubernetes Helm** skalieren.
-
-> **[Release-Gate](docs/release-safety.md)** · Standardmäßig prüft `caliper-gate` **14 Metriken**. Sind die Stabilitätsdaten vergleichbar und tritt ein neuer fataler Absturz mit demselben Fingerabdruck bei **mindestens 3 verschiedenen Installationen** auf, blockiert das Gate den Rollout auch ohne signifikanten Anstieg der gesamten Absturzrate.
-
----
-
-## Mobile-SDK-Funktionsmatrix (Android · iOS · Flutter · React Native)
-
-| Bereich | Android SDK (Kotlin + C++ NDK · **0 RN/Flutter-Deps**) | iOS SDK (Swift SPM + `8.4 KiB` C/Mach · **0 RN/Flutter-Deps**) | Flutter-Adapter (`caliper_flutter` · **0 Dritt-Dart-Deps**) | React Native Adapter (Optional TS) |
-|---|---|---|---|---|
-| **Starts, Screens & Fluency** | 3-Phasen-`cold`-Start + `warm`/`hot`-Isolation, `screen_load` (TTID/TTFD), `FrameMetrics` (`DEADLINE` vs. `heuristic`), `Looper`, `CaliperWatchdog` | 3-Phasen-`cold`-Start + `warm`/`hot`-Isolation, `screen_load` (TTID/TTFD), `CADisplayLink` (120Hz ProMotion), Mach-Watchdog | Pure Flutter & Add-to-App, `flutter_frame_timings` (**UI- vs. Raster-Split**), automatischer `CaliperNavigatorObserver`-TTID | JS-Event-Loop-`LongTask`, `screen_load` (TTID/TTFD) & Native/Flutter/RN-Slicing |
-| **Diagnose-Kontext & W3C-Spans (`v1.12`)** | UUIDv4-`session_id`, 200 Breadcrumbs / 32 KiB, `startSpan()` + Checkpoints, Opt-in-Wireframe-PNG & Layout-Tree (Standard AUS) | UUIDv4-`session_id`, 200 Breadcrumbs / 32 KiB, `startSpan()` + Checkpoints, Opt-in-Wireframe-PNG & Layout-Tree (Standard AUS) | Teilt native `session_id`, 200 Breadcrumbs, `startSpan()`, Opt-in-Wireframe-PNG & Layout-Tree | Teilt native `session_id`, 200 Breadcrumbs, `startSpan()` + Checkpoints |
-| **Crash · ANR · FOOM** | NDK `libcaliper_native.so` (ohne `libc++_shared.so`, `SIGQUIT`-ANR-Forwarding) + `ApplicationExitInfo` | Pure-C Mach-Exception + `sigaltstack` + **9-Zweig-FOOM-Detektor** + `MetricKit`-Parser | `FlutterError` / `PlatformDispatcher` + 100 % Native-NDK/Mach/ANR/FOOM-Wiederverwendung + **Dart AOT DWARF** | Unbehandelte JS/Hermes-Fehler via `SourceMap v3` auf TS/TSX-Zeilen |
-| **Netzwerk · CPU · Build** | 5-Phasen-`OkHttp`-Wasserfall + W3C `traceparent` + Gradle-ASM9/R8-Plugins, `CaliperCpuProfiler` | Transparenter `CaliperAutoURLSessionDelegate`, `CaliperIOSCPUProfiler` (Mach-PC-Sampling), SwiftUI `.caliperScene()`, Fastlane `.dSYM`/IPA | `dart:io` `CaliperHttpOverrides` (5 Domänen · W3C `traceparent` · **~500× Kompression**), `CaliperNavigatorObserver`, `--split-debug-info`-Batch-Upload | `wrapFetchForDenominator` (5 Fehlerdomänen · **`42 ns` / 550× Bridge-Reduktion**) |
-| **Schutz & Koexistenz** | Keine fragilen Global-Hooks; `CaliperExternalProbeBridge` bindet Matrix/KOOM/eigene Probes an; FNV-1a-Lease + begrenzte Disk-Queue | Identisch: `CaliperExternalProbeBridge`, PII-bereinigtes Ring-Log & auditierter Remote-Log-Abruf | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client | Teilt Offline-Queue, FNV-1a-Lease und `traceparent` mit dem Native-Client |
-
-### Erstes SDK-Ereignis senden
-
-[`./scripts/first-event.sh`](docs/first-event.md) · [Android](examples/first-event/android) · [Swift](examples/first-event/swift)
-
----
+</details>
 
 ## Systemarchitektur
 
@@ -80,54 +186,13 @@ Viele mittlere und große mobile Apps setzen **nativen Code für leistungskritis
   </picture>
 </p>
 
-- **Datenebene vs. Kontrollschleife**: Mobile SDKs senden gzip-komprimierte Telemetrie (`POST /v1/ingest`, W3C `traceparent`) und beziehen im Rückkanal deterministische FNV-1a-Sampling-Leases (`GET /v1/policy`) sowie auditierte Remote-Log-Aufträge; die CI-Pipeline lädt Symbole und `binary_size_bytes` hoch.
-- **Zero-CGO Pure-Go-Kernplattform**: `server/cmd/caliper` (`CGO_ENABLED=0`) bündelt Fail-Closed-Mandanten-RBAC, Zero-Lie-Statistik (`DDSketch ±2%`, geclusterter Z-Test, KS, FDR) sowie In-Process-Symbolisierung für alle 6 Formate (R8, SourceMap v3, Mach-O `.dSYM`/ELF `.so` DWARF, Flutter Dart AOT DWARF, Swift 5+ / C++, Breakpad) ohne externe Sidecars.
-- **Austauschbare Dual-Mode-Persistenz**: Starte in < 60 s mit Embedded WAL (~50–100 MiB RAM) oder skaliere ohne SDK-Änderung horizontal auf **ClickHouse + PostgreSQL + S3/MinIO** — als einheitliche Basis für Console 2.4, `caliper-gate`, MCP (`2025-06-18`), Webhooks und OTLP/HTTP-Push.
+Die SDKs senden komprimierte Ereignisse über `POST /v1/ingest`. Verwende die zum Build passenden R8-, Source-Map-, dSYM- oder DWARF-Dateien, um Stackframes den Quellzeilen zuzuordnen. Die Go-Binärdatei enthält ein WAL. Richte für mehrere Replikate ClickHouse, PostgreSQL und Objektspeicher ein. Prüfe TLS, RBAC und die Wiederherstellung aus Sicherungen.
 
----
+Die nativen SDKs kommen ohne RN und Flutter aus. Vorhandene Messinstrumente lassen sich über `CaliperExternalProbeBridge` anbinden. Stichproben pro Installation, ein 24-Stunden-Limit je Gerät und eine Offline-Warteschlange mit fester Kapazität begrenzen das Datenvolumen.
 
-## Schnellstart
+Verwende pseudonyme IDs und prüfe Protokolle und Aktionsverläufe auf sensible Daten. Die Erfassung maskierter Wireframes ist standardmäßig deaktiviert. Prüfe vor der Aktivierung die Zugriffsrechte und Aufbewahrungsfristen.
 
-### Docker Compose (Empfohlen)
-```bash
-git clone https://github.com/caliper-apm/caliper.git
-cd caliper
-docker compose up --build
-# http://127.0.0.1:8080/?lang=de
-```
-
-### Lokaler Start ohne Docker (Go 1.23+ & Node 22+)
-```bash
-./scripts/dev-quickstart.sh
-```
-
-### KI-Coding-Agent-Anbindung (Cursor / Claude Code / Codex / Antigravity)
-```json
-{
-  "mcpServers": {
-    "caliper-apm": {
-      "command": "caliper-mcp",
-      "args": ["--server", "http://127.0.0.1:8080"],
-      "env": { "CALIPER_API_KEY": "${CALIPER_VIEWER_KEY}" }
-    }
-  }
-}
-```
-
----
-
-## Gemessene Hardware-Benchmarks (Release OFF vs. ON)
-
-Vollständige Methodik und Rohdaten in [`benchmarks/REPORT.md`](benchmarks/REPORT.md). Die Messwerte auf physischen Geräten stammen aus `v1.8.1`. Siehe auch den [Vergleich im Android-Emulator](benchmarks/android-emulator.md).
-
-| Plattform / Komponente | Testszenario (Release OFF vs. ON) | Gemessenes Ergebnis |
-|---|---|---|
-| **Android-Gerät (`vivo V2343A`, API 34, AOT)** | 20 Kaltstarts + 15 Scrolls + PSS + APK | Kaltstart **`+6.0 ms` P50** · Jank **`+0.00%`** · PSS **`+2.67 MiB`** · APK **`+28.0 KiB`** · Crashes **`0`** |
-| **iOS-Gerät (`iPhone 13 Pro Max`, `-O`)** | 18 Kaltstarts + ProMotion + `phys_footprint` | Kaltstart `+3.98 ms` P50 · **`+17.84 ms` P95 (über dem Zielwert)** · Jank **`+0.00%`** · Speicher **`+0.34 MiB`** · CPU **`+0.10%`** · Binary **`+247.5 KiB`** |
-| **Go-Server (Single-Binary + WAL)** | 30.002 Events Gzip-Replay + Vergleich | **40.489 Events/s** · Vergleich **1,55–2,47 ms** · RSS **15,2 → 69,0 MiB** |
-| **RN-Adapter (`sdk-react-native`)** | 100k API-Aufrufe + 10k LongTasks | **42 ns / API** · **550× weniger Bridge-Traffic** |
-
----
+[SDK (EN)](docs/sdk-capabilities.md) · [Gradle / CI (EN)](README.md#investigate-your-own-app) · [Architecture (EN)](docs/architecture.md) · [Docs (EN)](README.md#documentation-hub)
 
 ## Lizenz
 
