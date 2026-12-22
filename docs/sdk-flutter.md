@@ -17,19 +17,17 @@ Caliper APM treats Flutter as a **first-class optional adapter plugin (`caliper_
 
 ## 2. Verify a pure Flutter debug app
 
-Read the [1.12.1 archive notice](sdk-publishing.md#distribution-record-for-1121) before adopting the published build. Use a separate app with no dependency override to test pub.dev. Check that `pubspec.lock` resolves `caliper_flutter` from the hosted registry. Record a local plugin build separately.
+> **iOS warning for 1.12.1.** The published plugin's SwiftPM manifest omits `FlutterFramework`, so a Flutter host may fail to build. CocoaPods requires a local `CaliperSDK` pod. The [1.12.2 candidate](adapter-candidate-1.12.2.md) declares the Flutter-supplied dependency but is unreleased. End-to-end delivery in a Flutter iOS host still needs verification.
 
-Run `./scripts/first-event.sh` in the Caliper repository and open the printed link for your platform. For Android use API 26+, Maven Central, `adb reverse --no-rebind tcp:8088 tcp:8088` and the [debug-only loopback HTTP policy](sdk-android.md). For iOS 15+ use a simulator and SwiftPM. CocoaPods also needs a local CaliperSDK pod. See [native requirements](https://pub.dev/packages/caliper_flutter/versions/1.12.1).
+Run `./scripts/first-event.sh` in the Caliper repository and open the printed link for your platform. Choose one of the following paths in a disposable host.
 
-In your Flutter app install the published package.
+**Published package on Android.** Use API 26+, Maven Central, `adb reverse --no-rebind tcp:8088 tcp:8088` and the [debug-only loopback HTTP policy](sdk-android.md). Read the [archive notice](sdk-publishing.md#distribution-record-for-1121) and [native requirements](https://pub.dev/packages/caliper_flutter/versions/1.12.1). Install without a path override and check that `pubspec.lock` lists `caliper_flutter` 1.12.1 from pub.dev.
 
 ```bash
 flutter pub add caliper_flutter:1.12.1
 ```
 
-For the [local 1.12.2 review](adapter-candidate-1.12.2.md), use the package README and a fresh path dependency. The new SwiftPM manifest includes the Flutter-supplied `FlutterFramework` dependency missing in 1.12.1. Test it in a Flutter-generated iOS host.
-
-The published `1.12.1` plugin can trigger a Kotlin Gradle Plugin warning on recent Flutter versions. To test the built-in Kotlin fix before the next release, use the local plugin in your test app. Set the path relative to that app's `pubspec.yaml` and run `flutter pub get`.
+**Local candidate on iOS or Android.** Use a fresh app and follow the [package README](../packages/sdk-flutter/README.md). For iOS 15+, build a Flutter-generated Simulator host with SwiftPM and check the resolved native SDK version. On Android this path also tests the fix for the Kotlin Gradle Plugin warning. Set the path relative to the host's `pubspec.yaml` and run `flutter pub get`.
 
 ```yaml
 dependencies:

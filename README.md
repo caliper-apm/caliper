@@ -32,6 +32,10 @@ The online demo is a read-only snapshot aggregated from events sent through `/v1
 | [Flutter](docs/sdk-flutter.md) | `flutter pub add caliper_flutter:1.12.1` | Configure native dependencies, filter by Flutter |
 | [React Native](docs/sdk-react-native.md) | [Release archive](docs/sdk-react-native.md#2-typescript-setup) · npm pending | Register the native bridge, rebuild and send a JS screen event |
 
+> **iOS warning for 1.12.1.** The app can crash when React Native (RN) creates the bridge with Objective-C `init`. Flutter's SwiftPM manifest omits `FlutterFramework`. CocoaPods requires a local `CaliperSDK` pod. The [1.12.2 fixes](docs/adapter-candidate-1.12.2.md) are unreleased. Both adapters still need verification in full iOS host apps.
+
+For Android, use `resolveNativeBridge(ReactNative)` and confirm a new `rn_smoke` event in RN. For Flutter, check the startup count with `--adapter flutter`.
+
 Review the [Flutter and RN archive notice](docs/sdk-publishing.md#distribution-record-for-1121). The [prefetch example](docs/impact.md#english) and new [power collectors](docs/power.md#english) need source builds. [Check the evidence](#sdk-status).
 
 [Android emulator quickstart](docs/first-event.md#android) · [iOS Simulator quickstart](docs/first-event.md#ios) · [Flutter example](packages/sdk-flutter/example/main.dart)

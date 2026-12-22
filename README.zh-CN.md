@@ -34,6 +34,10 @@
 | [Flutter](docs/sdk-flutter.md) | `flutter pub add caliper_flutter:1.12.1` | 配置原生依赖，筛选 Flutter 启动 |
 | [React Native](docs/sdk-react-native.md) | [发布附件](docs/sdk-react-native.md#2-typescript-setup)，npm 待发布 | 注册原生桥、重建宿主并发送 JS 页面事件 |
 
+> **iOS 混合应用接入提醒（1.12.1）**　React Native（RN）通过 Objective-C 的 `init` 创建桥接对象时，应用可能崩溃。Flutter 的 SwiftPM 清单缺少 `FlutterFramework`，使用 CocoaPods 还需本地 `CaliperSDK` Pod。[1.12.2 修复候选](docs/adapter-candidate-1.12.2.md)尚未发布，两种适配器都还需要在完整的 iOS 宿主应用中验证。
+
+在 Android 上，RN 使用 `resolveNativeBridge(ReactNative)` 获取桥接对象，检查 `rn_smoke` 事件是否新增。Flutter 使用 `--adapter flutter` 核对启动计数增量。
+
 请查看 [Flutter 和 RN 历史包勘误](docs/sdk-publishing.md#distribution-record-for-1121)。[预取示例](docs/impact.md)与[新功耗采集器](docs/power.md)需要源码构建。[查看验证范围](#sdk-status)。
 
 [Android 模拟器接入](docs/first-event.zh-CN.md#android) · [iOS 模拟器接入](docs/first-event.zh-CN.md#ios) · [Flutter 示例](packages/sdk-flutter/example/main.dart) · [iOS 离线队列故障复现](docs/ios-delivery.zh-CN.md)
