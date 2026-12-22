@@ -237,7 +237,7 @@ class CaliperFlutterPlugin : FlutterPlugin, MethodCallHandler {
 
     companion object {
         const val CHANNEL_NAME = "dev.caliper.apm/flutter"
-        const val SDK_VERSION = "1.12.1"
+        const val SDK_VERSION = "1.12.2"
         private const val MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
     }
 }

@@ -1,0 +1,456 @@
+{
+  "schema_version": 1,
+  "description": "Shared language-neutral golden contract test vectors for Android (Kotlin), iOS (Swift), React Native (TypeScript), and Server (Go).",
+  "deterministic_sampling_fnv1a32": [
+    {
+      "install_seed": "00000000-0000-4000-8000-000000000001",
+      "policy_id": "fluency_v1",
+      "expected_hash_u32": 245132696,
+      "expected_bucket_ppm": 132696,
+      "admitted_at_100000_ppm": false,
+      "admitted_at_132696_ppm": false,
+      "admitted_at_132697_ppm": true
+    },
+    {
+      "install_seed": "11111111-1111-4111-8111-111111111111",
+      "policy_id": "fluency_v1",
+      "expected_hash_u32": 3931717151,
+      "expected_bucket_ppm": 717151,
+      "admitted_at_500000_ppm": false,
+      "admitted_at_717152_ppm": true
+    },
+    {
+      "install_seed": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      "policy_id": "resource_v1",
+      "expected_hash_u32": 1330532230,
+      "expected_bucket_ppm": 532230,
+      "admitted_at_30000_ppm": false,
+      "admitted_at_600000_ppm": true
+    },
+    {
+      "install_seed": "9f8e7d6c-5b4a-4321-8765-0123456789ab",
+      "policy_id": "network_v1",
+      "expected_hash_u32": 3967436213,
+      "expected_bucket_ppm": 436213,
+      "admitted_at_436213_ppm": false,
+      "admitted_at_436214_ppm": true
+    }
+  ],
+  "duration_histogram_bounds_ms": [
+    16, 33, 50, 100, 250, 500, 750, 1000, 1500, 2000,
+    3000, 5000, 8000, 10000, 15000, 30000, 60000, 120000
+  ],
+  "histogram_quantile_cases": [
+    {
+      "name": "valid_p50_and_p90",
+      "counts": [0, 0, 0, 10, 20, 30, 20, 10, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "expected_sample_size": 100,
+      "expected_p50_interval_ms": [250, 500],
+      "expected_p90_interval_ms": [750, 1000],
+      "expected_missing_reason": null
+    },
+    {
+      "name": "p90_lands_in_overflow_bucket_must_be_unknown",
+      "counts": [0, 0, 0, 0, 0, 50, 30, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15],
+      "expected_sample_size": 100,
+      "expected_p50_interval_ms": [250, 500],
+      "expected_p90_interval_ms": null,
+      "expected_p90_missing_reason": "histogram_overflow"
+    },
+    {
+      "name": "empty_histogram_never_zero",
+      "counts": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "expected_sample_size": 0,
+      "expected_p50_interval_ms": null,
+      "expected_p90_interval_ms": null,
+      "expected_missing_reason": "no_observations"
+    }
+  ],
+  "fluency_window_cases": [
+    {
+      "name": "zero_frames_must_be_unknown_never_smooth",
+      "frame_count": 0,
+      "jank_frame_count": 0,
+      "expected_jank_ratio": null,
+      "expected_severity": "unknown"
+    },
+    {
+      "name": "valid_zero_jank_with_observed_frames",
+      "frame_count": 600,
+      "jank_frame_count": 0,
+      "expected_jank_ratio": 0.0,
+      "expected_severity": "healthy"
+    }
+  ],
+  "sliding_quota_24h_cases": [
+    {
+      "name": "allows_up_to_cap_then_drops",
+      "window_ms": 86400000,
+      "cap": 2,
+      "timestamps_ms": [1000, 2000, 3000, 86401000],
+      "expected_admitted": [true, true, false, true]
+    }
+  ],
+  "session_context": {
+    "description": "v1.12 M2 session context contract: lowercase UUIDv4 session_id rotation, launch_type classification, bounded breadcrumb normalization/attachment (exact Go encoding/json byte budget), and span attribute sanitization. Generated and cross-checked against Go encoding/json.",
+    "breadcrumb_attach_budget_bytes": 32768,
+    "breadcrumb_attach_cases": [
+      {
+        "name": "small_trail_fits_entirely",
+        "count": 10,
+        "category": "nav",
+        "message_repeat_unit": "a",
+        "message_repeat_count": 20,
+        "expected_kept": 10,
+        "expected_json_bytes": 811,
+        "expected_first_timestamp_ms": 1763540000001
+      },
+      {
+        "name": "200_plain_256_byte_messages_trimmed_to_budget",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "a",
+        "message_repeat_count": 256,
+        "expected_kept": 103,
+        "expected_json_bytes": 32652,
+        "expected_first_timestamp_ms": 1763540000098
+      },
+      {
+        "name": "html_chars_escape_to_six_bytes_in_go_json",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "<",
+        "message_repeat_count": 256,
+        "expected_kept": 20,
+        "expected_json_bytes": 31941,
+        "expected_first_timestamp_ms": 1763540000181
+      },
+      {
+        "name": "quotes_and_backslashes_escape_to_two_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\"\\",
+        "message_repeat_count": 128,
+        "expected_kept": 57,
+        "expected_json_bytes": 32662,
+        "expected_first_timestamp_ms": 1763540000144
+      },
+      {
+        "name": "newlines_escape_to_two_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\n",
+        "message_repeat_count": 256,
+        "expected_kept": 57,
+        "expected_json_bytes": 32662,
+        "expected_first_timestamp_ms": 1763540000144
+      },
+      {
+        "name": "control_chars_escape_to_six_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\u0001",
+        "message_repeat_count": 256,
+        "expected_kept": 20,
+        "expected_json_bytes": 31941,
+        "expected_first_timestamp_ms": 1763540000181
+      },
+      {
+        "name": "backspace_formfeed_escape_to_two_bytes",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "\b\f",
+        "message_repeat_count": 128,
+        "expected_kept": 57,
+        "expected_json_bytes": 32662,
+        "expected_first_timestamp_ms": 1763540000144
+      },
+      {
+        "name": "multibyte_runes_not_escaped",
+        "count": 200,
+        "category": "log",
+        "message_repeat_unit": "日",
+        "message_repeat_count": 85,
+        "expected_kept": 103,
+        "expected_json_bytes": 32549,
+        "expected_first_timestamp_ms": 1763540000098
+      }
+    ],
+    "breadcrumb_capacity": {
+      "appends": 205,
+      "capacity": 200,
+      "expected_first_timestamp_ms": 6,
+      "expected_kept": 200,
+      "note": "timestamps 1..205; oldest dropped first"
+    },
+    "breadcrumb_normalization_cases": [
+      {
+        "expected": {
+          "timestamp_ms": 1000,
+          "category": "navigation",
+          "message": "home -> cart"
+        },
+        "expected_category_len": 10,
+        "expected_message_len": 12,
+        "input": {
+          "timestamp_ms": 1000,
+          "category": "navigation",
+          "message": "home -> cart"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1001,
+          "category": "custom",
+          "message": "empty category falls back to custom"
+        },
+        "expected_category_len": 6,
+        "expected_message_len": 35,
+        "input": {
+          "timestamp_ms": 1001,
+          "category": "",
+          "message": "empty category falls back to custom"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1002,
+          "category": "cccccccccccccccccccccccccccccccc",
+          "message": "category truncated to 32 bytes"
+        },
+        "expected_category_len": 32,
+        "expected_message_len": 30,
+        "input": {
+          "timestamp_ms": 1002,
+          "category": "cccccccccccccccccccccccccccccccccccccccc",
+          "message": "category truncated to 32 bytes"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1003,
+          "category": "log",
+          "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        },
+        "expected_category_len": 3,
+        "expected_message_len": 256,
+        "input": {
+          "timestamp_ms": 1003,
+          "category": "log",
+          "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1004,
+          "category": "log",
+          "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        },
+        "expected_category_len": 3,
+        "expected_message_len": 256,
+        "input": {
+          "timestamp_ms": 1004,
+          "category": "log",
+          "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      },
+      {
+        "expected": {
+          "timestamp_ms": 1005,
+          "category": "日本語カテゴリー名前",
+          "message": "multi-byte category truncation"
+        },
+        "expected_category_len": 30,
+        "expected_message_len": 30,
+        "input": {
+          "timestamp_ms": 1005,
+          "category": "日本語カテゴリー名前が長すぎる",
+          "message": "multi-byte category truncation"
+        }
+      }
+    ],
+    "launch_type_cases": [
+      {
+        "expected": "cold",
+        "expected_cold_start": true,
+        "first_foreground_in_process": true,
+        "ui_retained": false
+      },
+      {
+        "expected": "cold",
+        "expected_cold_start": true,
+        "first_foreground_in_process": true,
+        "ui_retained": true
+      },
+      {
+        "expected": "warm",
+        "expected_cold_start": false,
+        "first_foreground_in_process": false,
+        "ui_retained": false
+      },
+      {
+        "expected": "hot",
+        "expected_cold_start": false,
+        "first_foreground_in_process": false,
+        "ui_retained": true
+      }
+    ],
+    "session_inactivity_timeout_ms": 1800000,
+    "session_rotation_cases": [
+      {
+        "expected_session_index": [
+          0
+        ],
+        "name": "process_start_creates_session",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0,
+          0
+        ],
+        "name": "short_background_keeps_session",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "background",
+            "t_ms": 10000
+          },
+          {
+            "event": "foreground",
+            "t_ms": 1809999
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0,
+          1
+        ],
+        "name": "background_at_timeout_rotates",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "background",
+            "t_ms": 10000
+          },
+          {
+            "event": "foreground",
+            "t_ms": 1810000
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0
+        ],
+        "name": "foreground_without_background_keeps_session",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "foreground",
+            "t_ms": 99999999
+          }
+        ]
+      },
+      {
+        "expected_session_index": [
+          0,
+          0,
+          1
+        ],
+        "name": "new_process_always_rotates",
+        "steps": [
+          {
+            "event": "process_start",
+            "t_ms": 0
+          },
+          {
+            "event": "background",
+            "t_ms": 1000
+          },
+          {
+            "event": "process_start",
+            "t_ms": 2000
+          }
+        ]
+      }
+    ],
+    "span_attribute_sanitize_cases": [
+      {
+        "expected": {
+          "cache.hit": "true",
+          "http.status_code": "200",
+          "k00": "v",
+          "k01": "v",
+          "k02": "v",
+          "k03": "v",
+          "k04": "v",
+          "k05": "v",
+          "k06": "v",
+          "k07": "v",
+          "k08": "v",
+          "k09": "v",
+          "k10": "v",
+          "k11": "v",
+          "k12": "v",
+          "k13": "v"
+        },
+        "input": {
+          "": "dropped",
+          "Bad Key": "dropped",
+          "cache.hit": "true",
+          "http.status_code": "200",
+          "k00": "v",
+          "k01": "v",
+          "k02": "v",
+          "k03": "v",
+          "k04": "v",
+          "k05": "v",
+          "k06": "v",
+          "k07": "v",
+          "k08": "v",
+          "k09": "v",
+          "k10": "v",
+          "k11": "v",
+          "k12": "v",
+          "k13": "v",
+          "k14": "v",
+          "long": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "x-y": "dropped"
+        },
+        "name": "drop_invalid_keys_truncate_values_keep_first_16_sorted"
+      },
+      {
+        "expected": {
+          "emoji": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "note": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "ok": "short"
+        },
+        "input": {
+          "emoji": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "note": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "ok": "short"
+        },
+        "name": "truncate_values_to_128_bytes_on_utf8_boundary"
+      }
+    ]
+  }
+}

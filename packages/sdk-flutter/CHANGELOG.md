@@ -1,3 +1,10 @@
+## 1.12.2 (candidate)
+
+- Keep the native dependency baseline at 1.12.1 and identify Flutter events as 1.12.2 on both platforms.
+- Declare the Flutter-supplied `FlutterFramework` dependency for SwiftPM and retain the privacy manifest.
+- Include shared test vectors for standalone contract tests and check them against sdk-core in the repository.
+- Use the local example for host verification. Exclude local SwiftPM build products and lockfiles.
+
 ## 1.12.1
 
 - Resolve the Android SDK from `io.github.caliper-apm` and align the minimum Android API level with the native library (26).

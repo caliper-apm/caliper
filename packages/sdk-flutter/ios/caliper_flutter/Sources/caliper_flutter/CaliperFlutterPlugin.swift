@@ -12,7 +12,7 @@ import CaliperSDK
 /// Watchdog, MetricKit, `phys_footprint`/CPU sampling, and offline disk spooling.
 public final class CaliperFlutterPlugin: NSObject, FlutterPlugin {
     public static let channelName = "dev.caliper.apm/flutter"
-    public static let sdkVersion = "1.12.1"
+    public static let sdkVersion = "1.12.2"
     private static let maxArtifactBytes = 2 * 1024 * 1024
 
     public static func register(with registrar: FlutterPluginRegistrar) {

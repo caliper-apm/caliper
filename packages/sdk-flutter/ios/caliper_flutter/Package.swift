@@ -13,12 +13,14 @@ let package = Package(
         ),
     ],
     dependencies: [
+        .package(name: "FlutterFramework", path: "../FlutterFramework"),
         .package(url: "https://github.com/caliper-apm/caliper.git", from: "1.12.1"),
     ],
     targets: [
         .target(
             name: "caliper_flutter",
             dependencies: [
+                .product(name: "FlutterFramework", package: "FlutterFramework"),
                 .product(name: "CaliperSDK", package: "caliper"),
             ],
             path: "Sources/caliper_flutter",

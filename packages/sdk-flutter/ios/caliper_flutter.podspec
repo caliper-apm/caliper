@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'caliper_flutter'
-  s.version          = '1.12.1'
+  s.version          = '1.12.2'
   s.summary          = 'Caliper APM First-Class Flutter Adapter Plugin for iOS.'
   s.description      = 'Attaches Flutter frame timings, Dart AOT crash traces, dart:io network telemetry, and route scenes onto CaliperSDK without duplicating native queues or crash cores.'
   s.homepage         = 'https://github.com/caliper-apm/caliper'

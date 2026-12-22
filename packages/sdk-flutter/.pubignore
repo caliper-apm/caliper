@@ -9,4 +9,8 @@ build/
 local.properties
 Pods/
 DerivedData/
+.build/
+.swiftpm/
+Package.resolved
+pubspec.lock
 .DS_Store

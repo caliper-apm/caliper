@@ -5,15 +5,16 @@ import 'package:caliper_flutter/caliper_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final candidatePaths = <String>[
-    '../sdk-core/fixtures/contract-vectors.json',
-    'packages/sdk-core/fixtures/contract-vectors.json',
-  ];
-  final fixtureFile = candidatePaths.map(File.new).firstWhere(
-        (f) => f.existsSync(),
-        orElse: () => File(candidatePaths.first),
-      );
-  final rawJson = fixtureFile.readAsStringSync();
+  // The pub archive needs its own copy. In a checkout, pin it to sdk-core.
+  final rawJson =
+      File('test/fixtures/contract-vectors.json').readAsStringSync();
+  final shared = File('../sdk-core/fixtures/contract-vectors.json');
+  if (shared.existsSync()) {
+    test('packaged contract vectors match sdk-core', () {
+      expect(rawJson, shared.readAsStringSync(),
+          reason: 'Refresh test/fixtures/contract-vectors.json from sdk-core');
+    });
+  }
   final vectors = jsonDecode(rawJson) as Map<String, dynamic>;
 
   group('Golden Contract Parity (contract-vectors.json)', () {

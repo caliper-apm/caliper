@@ -2,7 +2,7 @@ name: caliper_flutter
 description: >-
   Send Flutter frame timings, startup events, route changes and crash reports
   to a self-hosted Caliper APM collector on Android and iOS.
-version: 1.12.1
+version: 1.12.2
 homepage: https://github.com/caliper-apm/caliper
 repository: https://github.com/caliper-apm/caliper/tree/main/packages/sdk-flutter
 issue_tracker: https://github.com/caliper-apm/caliper/issues
