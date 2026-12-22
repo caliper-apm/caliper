@@ -5,7 +5,7 @@
 **APM de código abierto para analizar el rendimiento y medir mejoras en la experiencia de uso en Android, iOS, React Native y Flutter. Puedes alojarlo en tu infraestructura.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=es&theme=dark)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
@@ -131,4 +131,4 @@ Metodología completa y distribuciones reales en [`benchmarks/REPORT.md`](benchm
 
 ## Licencia
 
-Distribuido bajo licencia [Apache License 2.0](LICENSE).
+Antes de redistribuir, consulta la [licencia del repositorio](LICENSE) y las [diferencias en los paquetes de la versión 1.12.1](docs/sdk-publishing.md#distribution-record-for-1121).

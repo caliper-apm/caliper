@@ -5,7 +5,7 @@
 **Android, iOS, React Native, Flutter 앱의 성능을 분석하고 사용자 경험이 얼마나 개선됐는지 측정하는 자체 호스팅 오픈 소스 APM입니다.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
@@ -131,4 +131,4 @@ docker compose up --build
 
 ## 라이선스
 
-[Apache License 2.0](LICENSE)으로 공개되어 있습니다.
+재배포하기 전에 [저장소의 라이선스](LICENSE)와 [1.12.1 배포 패키지의 라이선스 차이](docs/sdk-publishing.md#distribution-record-for-1121)를 확인하세요.

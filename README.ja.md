@@ -5,7 +5,7 @@
 **Android、iOS、React Native、Flutter の性能を分析し、ユーザー体験の改善効果を測定できる、セルフホスト型のオープンソース APM です。**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
@@ -131,4 +131,4 @@ docker compose up --build
 
 ## ライセンス
 
-[Apache License 2.0](LICENSE) の下でオープンソース公開されています。
+再配布の前に、[リポジトリのライセンス](LICENSE)と [1.12.1 の配布物に含まれるライセンスの相違点](docs/sdk-publishing.md#distribution-record-for-1121)をご確認ください。

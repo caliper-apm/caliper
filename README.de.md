@@ -5,7 +5,7 @@
 **Quelloffene, selbst gehostete APM-Plattform für Android, iOS, React Native und Flutter. Finde Engpässe und miss, wie sich die App für Nutzer verbessert.**
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
@@ -131,4 +131,4 @@ Vollständige Methodik und Rohdaten in [`benchmarks/REPORT.md`](benchmarks/REPOR
 
 ## Lizenz
 
-Veröffentlicht unter der [Apache License 2.0](LICENSE).
+Prüfen Sie vor der Weitergabe die [Lizenzdatei](LICENSE) und die [Abweichungen in den Paketen der Version 1.12.1](docs/sdk-publishing.md#distribution-record-for-1121).
