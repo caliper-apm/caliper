@@ -55,6 +55,10 @@ jobs:
       - name: Run TS golden contract tests
         working-directory: packages/sdk-react-native
         run: node --test tests/*.test.ts
+      - name: Check native and adapter versions and the npm archive
+        run: |
+          archive="$(cd packages/sdk-react-native && npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")"
+          python3 scripts/check-adapter-packages.py --rn-tarball "$RUNNER_TEMP/$archive"
 
   sdk-flutter:
     runs-on: ubuntu-latest

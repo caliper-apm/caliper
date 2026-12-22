@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline preflight check for public SDK registry publishing (P2-8a):
+# Local SDK preflight. Dependencies may be downloaded. No uploads.
 #   1. SwiftPM (repo root Package.swift + packages/sdk-ios standalone consumer)
 #   2. Maven Central (caliper-core + gradle-plugin staged POM/sources/javadoc;
 #      caliper-android release AAR when ANDROID_HOME is available)
@@ -9,9 +9,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${CALIPER_VERSION:-1.12.1}"
+export CALIPER_VERSION="${CALIPER_VERSION:-1.12.1}"
+VERSION="$CALIPER_VERSION"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+python3 "$ROOT_DIR/scripts/check-adapter-packages.py"
 
 echo "=== [1/5] SwiftPM root manifest & consumer check ==="
 for p in packages/sdk-ios/Sources/CaliperCrashCore/include packages/sdk-ios/Sources/CaliperSDK packages/sdk-ios/Tests/CaliperSDKTests; do
@@ -121,15 +124,9 @@ if command -v npm >/dev/null 2>&1; then
   (
     cd "$ROOT_DIR/packages/sdk-react-native"
     node --test tests/*.test.ts
-    TARBALL="$(npm pack --silent --pack-destination "$TMP_DIR")"
+    TARBALL="$(npm pack --ignore-scripts --silent --pack-destination "$TMP_DIR")"
     echo "  [OK] Packed $TARBALL"
-    tar -tzf "$TMP_DIR/$TARBALL" | grep -q 'package/README.md'
-    tar -tzf "$TMP_DIR/$TARBALL" | grep -q 'package/LICENSE'
-    tar -tzf "$TMP_DIR/$TARBALL" | grep -q 'package/src/index.ts'
-    if tar -tzf "$TMP_DIR/$TARBALL" | grep -q 'package/tests/'; then
-      echo "  [FAIL] tests/ leaked into npm tarball"
-      exit 1
-    fi
+    python3 "$ROOT_DIR/scripts/check-adapter-packages.py" --rn-tarball "$TMP_DIR/$TARBALL"
   )
   if [[ -x "$ROOT_DIR/console/node_modules/.bin/tsc" ]]; then
     bash "$ROOT_DIR/scripts/check-rn-consumer.sh"
@@ -141,15 +138,12 @@ else
 fi
 
 echo "=== [4/5] pub.dev (caliper_flutter) package completeness check ==="
-for req in pubspec.yaml README.md CHANGELOG.md LICENSE lib/caliper_flutter.dart ios/caliper_flutter.podspec android/build.gradle; do
+for req in pubspec.yaml README.md CHANGELOG.md LICENSE lib/caliper_flutter.dart example/main.dart test/fixtures/contract-vectors.json \
+    ios/caliper_flutter.podspec ios/caliper_flutter/Package.swift \
+    ios/caliper_flutter/Sources/caliper_flutter/PrivacyInfo.xcprivacy android/build.gradle; do
   test -s "$ROOT_DIR/packages/sdk-flutter/$req" || { echo "  [FAIL] Missing packages/sdk-flutter/$req"; exit 1; }
 done
-grep -q "^version: ${VERSION}$" "$ROOT_DIR/packages/sdk-flutter/pubspec.yaml"
-grep -Fq "sdkVersion: String = \"${VERSION}\"" "$ROOT_DIR/packages/sdk-ios/Sources/CaliperSDK/CaliperModels.swift" || {
-  echo "iOS ResourceIdentity.sdkVersion must match $VERSION" >&2
-  exit 1
-}
-echo "  [OK] Required pub.dev files & version ${VERSION} verified"
+echo "  [OK] Required Flutter package files verified"
 if command -v dart >/dev/null 2>&1; then
   (cd "$ROOT_DIR/packages/sdk-flutter" && dart pub publish --dry-run)
 else
@@ -159,4 +153,4 @@ fi
 echo "=== [5/5] Clean-Room & Secret Leak Guard ==="
 bash "$ROOT_DIR/scripts/cleanroom-guard.sh"
 
-echo "=== All SDK publish readiness checks passed for v${VERSION} ==="
+echo "=== Local SDK checks finished. Review skips, license contents and host receipts before release. ==="
