@@ -16,7 +16,9 @@ Caliper APM treats React Native as a **first-class adapter layer** attached dire
 
 **1.12.1 archive correction.** The public npm package was unavailable when checked on 2026-12-22. Use the archive below and the example on this page. The archive's README shows an old Android group and calls `resolveNativeBridge()` without the React Native runtime, which returns `null`. Use `io.github.caliper-apm:caliper-android:1.12.1` or the SwiftPM product `CaliperSDK`. Review the [archive license notice](sdk-publishing.md#distribution-record-for-1121). The adapter ships TypeScript source for Metro and needs a registered host module.
 
-First confirm [a native event](first-event.md) from the host with the same application ID and `dev` environment. Then install the [v1.12.1 release archive](https://github.com/caliper-apm/caliper/releases/tag/v1.12.1) in the React Native project.
+**iOS host warning.** The 1.12.1 archive's Swift bridge can abort when React Native constructs it with Objective-C `init`. Swift's default argument on `init(client:)` does not implement that selector. For local iOS testing, use the [reviewed candidate](adapter-candidate-1.12.2.md) and its matching Swift and Objective-C files. Verify delivery on an iOS host before deployment.
+
+For Android 1.12.1, first confirm [a native event](first-event.md) from the host with the same application ID and `dev` environment. Then install the [v1.12.1 release archive](https://github.com/caliper-apm/caliper/releases/tag/v1.12.1) in the React Native project.
 
 ```bash
 npm install https://github.com/caliper-apm/caliper/releases/download/v1.12.1/caliper-apm-react-native-1.12.1.tgz

@@ -29,7 +29,9 @@ Use the [updated RN host instructions](sdk-react-native.md#2-typescript-setup) i
 
 ## 1. Local preflight without publishing credentials
 
-Run from the repository root. No registry upload occurs. First-time builds may download dependencies. For full coverage provide the Swift toolchain, Gradle 8 on JDK 21, an Android SDK and NDK, Node.js, npm and a Flutter installation with Dart. Run `npm ci` in `console/` to enable the TypeScript consumer check.
+See the [1.12.2 adapter review](adapter-candidate-1.12.2.md) for the candidate scope and host checks. Local defaults are `CALIPER_VERSION=1.12.1` for native SDKs, `CALIPER_RN_VERSION=1.12.2` and `CALIPER_FLUTTER_VERSION=1.12.2`. The release workflows still enforce their own input and tag checks.
+
+Run from the repository root with Python 3.9 or newer. No registry upload occurs. First-time builds may download dependencies. For full coverage provide the Swift toolchain, Gradle 8 on JDK 21, an Android SDK and NDK, Node.js, npm and a Flutter installation with Dart. Run `npm ci` in `console/` to enable the TypeScript consumer check.
 
 The command below uses the repository’s Gradle 8.11.1 wrapper. The publishing workflow uses 8.12. A system installation of Gradle 9.4.1 failed to compile the plugin due to a Kotlin metadata mismatch. Point `JAVA_HOME` at JDK 21 before starting.
 
@@ -37,11 +39,11 @@ The command below uses the repository’s Gradle 8.11.1 wrapper. The publishing 
 GRADLE_BIN="$PWD/examples/first-event/android/gradlew" ./scripts/verify-sdk-publish-readiness.sh
 ```
 
-Read the per-platform results. The script may print a success banner after skipping an unavailable tool or a SwiftPM consumer build. Record all skips separately. The checks include the following steps.
+Read the per-platform results. Record every unavailable tool or skipped build separately. Local source equality does not establish license approval or host compatibility. The checks include the following steps.
 1. Root `Package.swift` parsing and a clean-room external SwiftPM consumer linking `CaliperSDK`.
 2. Maven Central POM, `-sources.jar`, and `-javadoc.jar` staging for `caliper-core` and `gradle-plugin` (plus `caliper-android` release AAR when `ANDROID_HOME` is configured).
-3. `@caliper-apm/react-native` unit tests, `npm pack` inspection (required `README.md`, `LICENSE`, `src/index.ts` and no `tests/`), and strict consumer typecheck when `console/node_modules/.bin/tsc` is available.
-4. `caliper_flutter` pub.dev required metadata (`pubspec.yaml`, `README.md`, `CHANGELOG.md`, `LICENSE`) and `dart pub publish --dry-run` (when Dart is installed).
+3. `@caliper-apm/react-native` unit tests, `npm pack` inspection (exact package identity, documentation, license, TypeScript sources and both native bridges), and strict consumer typecheck when `console/node_modules/.bin/tsc` is available.
+4. `caliper_flutter` version identifiers, native dependencies, privacy resource, required metadata and fixtures and `dart pub publish --dry-run` (when Dart is installed).
 5. `./scripts/cleanroom-guard.sh`.
 
 ---
