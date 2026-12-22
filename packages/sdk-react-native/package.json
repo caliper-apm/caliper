@@ -1,6 +1,6 @@
 {
   "name": "@caliper-apm/react-native",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "description": "Optional first-class React Native adapter (Fabric / TurboModule / Hermes) for Caliper APM Native SDKs.",
   "type": "module",
   "main": "./src/index.ts",
@@ -17,6 +17,7 @@
     "android",
     "ios",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "license": "Apache-2.0",

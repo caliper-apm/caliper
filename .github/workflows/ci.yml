@@ -112,6 +112,8 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/caliper-ios" CODE_SIGNING_ALLOWED=NO build
       - name: Build a standalone SwiftPM consumer
         run: bash scripts/check-swift-consumer.sh
+      - name: Construct the React Native bridge from Objective-C
+        run: bash scripts/check-rn-objc.sh
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23'

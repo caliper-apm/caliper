@@ -12,7 +12,12 @@ public final class CaliperReactNativeBridge: NSObject {
         false
     }
 
-    public init(client: CaliperClient? = nil) {
+    // React Native constructs the exported module with Objective-C [Class new].
+    public override convenience init() {
+        self.init(client: nil)
+    }
+
+    public init(client: CaliperClient?) {
         self.client = client
         super.init()
     }

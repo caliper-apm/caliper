@@ -4,15 +4,15 @@ Optional first-class React Native adapter (Fabric / TurboModule / Hermes) for [C
 
 Layers React Native logical API denominator aggregation (`42 ns/call`, **550×** bridge traffic compression), JS Event-Loop `LongTask` monitoring, Hermes unhandled errors, `screen_load` TTID/TTFD tracking, W3C `startSpan()` waterfalls, and 200-item / 32 KiB PII-scrubbed breadcrumbs directly onto Caliper's Native Android & iOS SDKs without duplicating queues or crash cores.
 
-## Install
+## Test the local 1.12.2 candidate
 
-Metro consumes the TypeScript source in this package. For version 1.12.1 follow the [corrected host setup](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md) and check the [archive notice](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-publishing.md#distribution-record-for-1121). The historical archive's no-argument bridge lookup returns null.
+Copy the locally packed candidate into a clean React Native host directory. Run the command below there. Metro consumes the TypeScript source. For the historical 1.12.1 archive see the [archive notice](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-publishing.md#distribution-record-for-1121). Its no-argument bridge lookup returns null.
 
 ```bash
-npm install https://github.com/caliper-apm/caliper/releases/download/v1.12.1/caliper-apm-react-native-1.12.1.tgz
+npm install ./caliper-apm-react-native-1.12.2.tgz
 ```
 
-Ensure the native host integrates `io.github.caliper-apm:caliper-android` (Android) and `CaliperSDK` (iOS). Follow the [bridge registration guide](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md#4-native-bridge-registration) and rebuild the host.
+Use `io.github.caliper-apm:caliper-android:1.12.1` on Android or the `CaliperSDK` product from SwiftPM 1.12.1 on iOS. Follow the [bridge registration guide](https://github.com/caliper-apm/caliper/blob/main/docs/sdk-react-native.md#4-native-bridge-registration) and rebuild the host.
 
 ## Debug quickstart
 
