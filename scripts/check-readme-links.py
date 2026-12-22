@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.9"
+# requires-python = ">=3.9,<3.13"
 # dependencies = ["markdown-it-py==3.0.0", "github-slugger==0.0.3"]
 # ///
 """Check local Markdown links, images and heading IDs without making network calls.
 
 Use uv run scripts/check-readme-links.py [--self-test | --external].
-Alternatively install the two dependencies above in a virtual environment and use
+github-slugger 0.0.3 fails to import on Python 3.13 and 3.14. For manual
+setup, install both dependencies in a Python 3.9–3.12 virtual environment and use
 python3 scripts/check-readme-links.py. --external lists URLs for manual review.
 Check links to this repository's GitHub main branch against the proposed tree
 too, so that package README links can be verified before a merge.
