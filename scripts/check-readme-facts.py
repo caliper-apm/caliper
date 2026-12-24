@@ -20,6 +20,10 @@ CANDIDATE = "1.12.2"
 ARCHIVES = "docs/sdk-publishing.md#distribution-record-for-1121"
 REVIEW = f"adapter-candidate-{CANDIDATE}.md"
 DEMO = "https://caliper-apm.github.io/caliper/"
+INSTALL_LINKS = {
+    "en": "#install-an-sdk", "zh": "#安装-sdk", "ja": "#sdk-の導入",
+    "ko": "#sdk-설치", "es": "#instalar-el-sdk", "de": "#sdk-installieren",
+}
 
 
 # Short reviewed phrases protect the meaning of translated status claims.
@@ -55,15 +59,27 @@ class Block(NamedTuple):
     text: str
     links: list
     kind: str
+    subsection: int = 0
 
 
 def blocks(source):
     """Keep link destinations separate from rendered text. Comments and code cannot supply warnings."""
     section = 0
+    subsection = 0
+    details = 0
+    in_cell = False
     quoted = False
     for token in MD.parse(source):
+        if token.type == "html_block":
+            for closing in re.findall(r"<(/?)details\b", token.content, re.I):
+                details += -1 if closing else 1
+        if token.type in ("td_open", "td_close"):
+            in_cell = token.type == "td_open"
         if token.type == "heading_open" and token.tag == "h2":
             section += 1
+            subsection = 0
+        elif token.type == "heading_open" and token.tag == "h3":
+            subsection += 1
         if token.type in ("blockquote_open", "blockquote_close"):
             quoted = token.type == "blockquote_open"
         if token.type in ("code_block", "fence"):
@@ -77,7 +93,9 @@ def blocks(source):
                     parts.append(" ")
                 elif child.type == "link_open":
                     links.append(child.attrGet("href"))
-            yield Block(token.map[0] + 1, section, "".join(parts), links, "quote" if quoted else "text")
+            kind = "quote" if quoted else "cell" if in_cell else "text"
+            yield Block(token.map[0] + 1, section, "".join(parts), links,
+                        "details" if details else kind, subsection)
 
 
 def joined(items):
@@ -107,10 +125,10 @@ def check_page(lang, source):
             fail(area[0].line if area else 1, f"{label} missing {', '.join(missing)}")
 
     first = "docs/first-event.zh-CN.md" if lang == "zh" else "docs/first-event.md"
-    hero = f"{DEMO}?lang={lang}&theme=dark&tour=scroll"
-    if links[:3] != [hero, first, "docs/self-hosting.md"]:
-        fail(1, "expected localized scroll demo, first event and self-hosting links in that order")
-    for url in (hero + "&platform=ios", ARCHIVES, "docs/mcp.md", "benchmarks/REPORT.md",
+    demo = f"{DEMO}?lang={lang}&theme=dark"
+    if links[:4] != [demo, MD.normalizeLink(INSTALL_LINKS[lang]), first, "docs/self-hosting.md"]:
+        fail(1, "expected localized demo, SDK installation, first event and self-hosting links in that order")
+    for url in (demo + "&tour=scroll&platform=ios", ARCHIVES, "docs/mcp.md", "benchmarks/REPORT.md",
                 "https://github.com/caliper-apm/caliper/discussions/1",
                 f"https://pub.dev/packages/caliper_flutter/versions/{STABLE}",
                 f"https://repo.maven.apache.org/maven2/io/github/caliper-apm/caliper-android/{STABLE}/"):
@@ -127,14 +145,29 @@ def check_page(lang, source):
             if localized and parse_qs(urlsplit(url).query).get("lang") != [lang]:
                 fail(b.line, f"expected lang={lang} in {url}")
 
-    case = [b for b in prose if b.section == 1]
-    require(case, "scroll example", "14", "Android", "home_feed", "android_frame_metrics_deadline",
-            "FeedImageDecoder.kt:92")
+    overview = [b for b in prose if b.section == 1 and b.kind != "details"]
+    require(overview, "demo period", "14")
+    tours = ("crash", "scroll", "load", "refresh", "business", "memory", "cpu", "power", "release")
+    expected_tours = {f"{demo}&tour={tour}" for tour in tours}
+    expected_tours.add(demo + "&tab=waste&version=1.1.0&scene=home_feed")
+    scenarios = [url for b in overview if b.kind == "cell" and b.text for url in b.links]
+    for url in sorted(expected_tours):
+        if scenarios.count(url) != 1:
+            fail(overview[0].line if overview else 1, f"expected one link to {url} in the visible overview table")
+
+    cases = [b for b in prose if b.section == 2 and b.kind != "details"]
+    require(cases, "demo app", "Android", "1.0.0")
+    case = [b for b in cases if b.subsection == 1]
+    require(case, "scroll example", "home_feed", "android_frame_metrics_deadline", "FeedImageDecoder.kt:92")
     example = numbers(joined(case))
     if re.findall(r"\d+(?:\.\d+)?%", example) != ["3.73%", "1.55%"] or not re.search(r"1\.1\.0.*1\.2\.0", example):
         fail(case[0].line if case else 1, "expected 1.1.0 → 1.2.0 with 3.73% → 1.55% in the first example")
+    require([b for b in cases if b.subsection == 2], "image cache", "145", "420", "112 MiB", "44 MiB",
+            "FeedImagePipeline")
+    require([b for b in cases if b.subsection == 3], "video prefetch", "open_media", "next_clip",
+            "109.84 MiB", "95.5%", "33.0%", "98.7%", "8.5%", "44.9%", "8.1%")
 
-    install = [b for b in prose if b.section == 2]
+    install = [b for b in prose if b.section == 3]
     targets = [u for b in install for u in b.links]
     for title, sdk in (("Android", "android"), ("iOS", "ios"), ("Flutter", "flutter"), ("React Native", "react-native")):
         target = f"docs/sdk-{sdk}.md"
@@ -203,6 +236,9 @@ def self_test(pages, guide):
             ("FlutterFramework", "framework"),
             (f"flutter pub add caliper_flutter:{STABLE}", f"flutter pub add caliper_flutter:{CANDIDATE}"),
             (f"?lang={lang}&theme=dark&tour=scroll", "?lang=xx&theme=dark&tour=scroll"),
+            ("&tour=crash", "&tour=memory"),
+            ("109,84 MiB" if lang in ("es", "de") else "109.84 MiB", "110 MiB"),
+            ("FeedImagePipeline", "OtherPipeline"),
             ("--adapter native --baseline", "--baseline"),
             ("--adapter native --baseline", "--allow-gated --adapter native --baseline"),
             ("GATED", "PASS"),
@@ -216,7 +252,10 @@ def self_test(pages, guide):
             count += 1
     en = pages["en"]
     warning = next(line for line in en.splitlines() if "FlutterFramework" in line)
-    for changed in (en.replace(warning, "<!-- " + warning + " -->"),
+    start, end = next(t.map for t in MD.parse(en) if t.type == "table_open")
+    table = "".join(en.splitlines(keepends=True)[start:end]).rstrip()
+    for changed in (en.replace(table, "<details>\n\n" + table + "\n\n</details>"),
+                    en.replace(warning, "<!-- " + warning + " -->"),
                     en.replace(warning, "```\n" + warning + "\n```"),
                     en + "\n```sh\nnpm install @caliper-apm/react-native\n```\n",
                     en.replace("exit 2", "exit 20"), en.replace("3.73%", "1.55%")):

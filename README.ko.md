@@ -2,28 +2,88 @@
 
 # Caliper APM
 
-**Android, iOS, React Native, Flutter 앱의 성능을 분석하고 사용자 경험이 얼마나 개선됐는지 측정하는 자체 호스팅 오픈 소스 APM입니다.**
+**Android, iOS, React Native, Flutter를 지원하는 자체 호스팅 오픈 소스 모바일 APM입니다.**
 
-**[스크롤 끊김 분석하기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll)** · [첫 SDK 이벤트 전송 (EN)](docs/first-event.md) · [직접 호스팅하기 (EN)](docs/self-hosting.md)
+크래시 스택과 프레임 지연, 메모리 사용량을 분석하세요. 수정 전후를 비교하면 배포 범위를 넓혀도 될지 판단할 수 있습니다.
+
+**[온라인 데모](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · [SDK 설치](#sdk-설치) · [첫 이벤트 전송 (EN)](docs/first-event.md) · [직접 호스팅하기 (EN)](docs/self-hosting.md)
 
 [![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
-[![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
-[![MCP: 24 Tools](https://img.shields.io/badge/MCP-24%20Audited%20Tools-722ed1)](#ai-코딩-에이전트-연동-cursor--claude-code--codex--antigravity)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md)
 
 </div>
 
-## 홈 피드 스크롤이 왜 끊길까요?
+## Caliper로 어떤 문제를 분석할 수 있나요?
 
-14일간의 모의 데이터로 세 버전에서 같은 동작의 성능을 비교하세요. Android `home_feed`에 `android_frame_metrics_deadline`을 적용하면 끊긴 프레임의 비율은 문제가 있던 1.1.0의 <strong>3.73%</strong>에서 수정 버전 1.2.0의 <strong>1.55%</strong>로 줄었습니다. 수집된 스택의 `FeedImageDecoder.kt:92`를 출발점으로 삼아 목록 항목을 표시할 때 메인 스레드에서 이미지를 디코딩하는지 확인하세요.
+질문을 선택하면 해당 분석 화면이 열립니다. 읽기 전용 데모는 14일간의 모의 데이터를 사용합니다.
 
-온라인 데모는 `/v1/ingest`로 받은 이벤트를 집계한 읽기 전용 스냅샷입니다. 데모 앱 버전은 SDK 배포 버전과 별개입니다.
+| 데모에서 살펴볼 문제 | 확인할 단서 |
+| --- | --- |
+| [크래시 직전에 무슨 일이 있었나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=crash) | 복원한 호출 스택과 세션 타임라인의 이벤트를 대조합니다. |
+| [스크롤이 왜 끊기나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) | 프레임이 지연된 구간의 메인 스레드 스택에서 소스 코드 위치를 찾습니다. |
+| [앱을 켜면 언제 화면이 준비되나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) | 첫 표시와 전체 표시 시간, 전체 표시 보고 비율을 비교합니다. |
+| [새로고침이 어디서 느려지나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh) | 네트워크 요청, JSON 파싱, 이미지 미리 가져오기, 목록 갱신 시간을 봅니다. |
+| [요청은 성공했는데 작업은 왜 실패했나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=business) | 재시도 후 최종 결과를 HTTP, 파싱, 비즈니스 로직 오류로 구분합니다. |
+| [무엇이 메모리를 차지하나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=memory) | 힙 프로브의 참조 경로를 따라가며 버전별 보유 메모리를 비교합니다. |
+| [어떤 함수가 CPU를 많이 쓰나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu) | 프로세스 CPU 추이와 네이티브 플레임 그래프에서 호출 경로를 찾습니다. |
+| [백그라운드에서 배터리가 빨리 닳나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=power) | CPU, 트래픽, 위치 정보 사용, 웨이크 락과 발열을 확인합니다. **소스 빌드 전용** |
+| [미리 받은 동영상 중 얼마나 쓰지 않았나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 시간 내 재생 비율과 사용하지 않은 다운로드 용량을 비교합니다. **소스 빌드 전용** |
+| [배포를 확대해도 될까요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=release) | 기준 버전과 배포 후보의 표본 수와 배포 판정 근거를 확인합니다. |
 
-[읽기 전용 데모](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) · [iOS](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll&platform=ios) · [내 앱 분석하기](#local-demo)
+[Flutter 프레임 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=flutter) · [MCP로 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=mcp) · [네 가지 SDK 비교 (EN)](docs/sdk-capabilities.md)
+
+## 세 버전으로 살펴보는 수정 효과
+
+Android 데모 앱의 기준 버전 `1.0.0`, 문제가 생긴 `1.1.0`, 수정 버전 `1.2.0`을 비교합니다. 데모는 서버가 `/v1/ingest`로 받은 이벤트를 집계한 스냅샷입니다. [내 앱 분석하기](#local-demo)
+
+### 홈 피드 스크롤이 왜 끊길까요?
+
+`home_feed`에 같은 `android_frame_metrics_deadline` 알고리즘을 적용하면 지연 프레임 비율은 1.1.0의 <strong>3.73%</strong>에서 1.2.0의 <strong>1.55%</strong>로 줄었습니다. 수집된 스택의 `FeedImageDecoder.kt:92`에서 목록 항목을 표시할 때 메인 스레드가 이미지를 디코딩하는지 확인하세요. [iOS 스택 보기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll&platform=ios)
+
+[![해당 구간의 메인 스레드 스택과 버전별 지연 프레임 비율](docs/assets/investigations/scroll-ko.png)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll)
+
+### 이미지 캐시가 왜 112 MiB까지 늘어났나요?
+
+인스턴스 수는 145개에서 420개로 늘었고 보유 메모리는 **44 → 112 → 44 MiB** 순으로 변했습니다. 누수로 판단하기 전에 [힙 프로브 (EN)](docs/first-event.md#heap-probe)의 참조 경로를 따라 `FeedImagePipeline`이 언제 캐시를 비우는지 확인하세요.
+
+[![이미지 캐시 참조 경로와 세 버전의 보유 메모리](docs/assets/investigations/memory-ko.png)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=memory)
+
+### 동영상을 더 빨리 재생하면서 트래픽도 줄일 수 있을까요?
+
+**소스 빌드 전용** · `open_media`는 탭한 후 1.5초 안에 첫 프레임이 표시되는지 측정합니다. 문제가 생긴 버전에서 `next_clip`을 미리 받아 놓고 사용하지 않은 용량은 <strong>109.84 MiB</strong>였습니다.
+
+- [시간 내 재생 시작 비율 (EN)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=impact&version=1.1.0&scene=home_feed) · 95.5% → **33.0%** → 98.7%
+- [낭비한 트래픽 비율 (EN)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=waste&version=1.1.0&scene=home_feed) · 8.5% → **44.9%** → 8.1%
+
+[![영어 화면에서 측정한 298.43 MiB 중 낭비한 트래픽은 134.12 MiB](docs/assets/investigations/waste-en.png)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=waste&version=1.1.0&scene=home_feed)
+
+<details>
+<summary>집계 기준과 iOS 예제 보기</summary>
+
+문제가 생긴 버전에서 193회 시작했고 소요 시간과 결과를 기록한 188회 중 62회가 시간 내에 재생됐습니다. 결과가 없는 5회는 별도로 집계합니다. 낭비 비율의 분모는 측정한 응답 본문의 바이트 수입니다. 관측값 차이만으로 인과관계를 확정할 수 없습니다.
+
+[iOS 작업 결과 (EN)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&platform=ios&tab=impact&version=1.1.0&scene=home_feed) · [iOS 다운로드 (EN)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&platform=ios&tab=waste&version=1.1.0&scene=home_feed) · [수집 설정 (EN)](docs/impact.md#english)
+
+</details>
+
+<details>
+<summary>CPU, 비즈니스 오류, 전력, 화면 표시 및 새로고침 측정값 확인하기</summary>
+
+| 지표 | Android 모의 데이터 |
+| --- | --- |
+| [홈 피드 평균 CPU 사용률](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu) | **16.95% → 24.83% → 15.66%**. 문제가 생긴 버전의 네이티브 샘플 100개 중 58개에 이미지 디코딩 함수가 나타납니다. |
+| [비즈니스 오류](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=business) | **26 → 64 → 13건**. 문제가 생긴 버전의 논리 요청 34,434건 중 파싱 오류가 별도로 53건 있었습니다. HTTP 200 응답의 비즈니스 오류는 앱에서 표시해야 합니다. |
+| [백그라운드 CPU 사용률](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=power) | **0.82% → 8.32% → 0.82%**. 배터리 감소량은 기기 전체의 수치여서 한 앱의 영향으로 단정할 수 없습니다. |
+| [전체 표시 P90](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) | 수정 전후 **1,213 → 751 ms**. 수정 전 첫 표시 P90은 503 ms였고 로드에 성공한 300건 중 298건에서 전체 표시를 보고했습니다. |
+| [새로고침 P90](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh) | 수정 전후 **614 → 351 ms**. 수정 전 네트워크 요청의 P90은 94 ms, JSON 파싱의 P90은 265 ms였습니다. |
+
+[전력 및 발열 화면 (EN)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=power) · [수집 범위와 재현 방법 (EN)](docs/power.md#mcp)
+
+</details>
 
 ## SDK 설치
 
@@ -94,11 +154,19 @@ server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo
 
 <a id="docker-compose-권장"></a>
 
-### 직접 호스팅하기
+## 직접 호스팅하기
 
 데모용으로 `docker compose up --build`를 실행하기 전에 [포트와 저장 경로 (EN)](docs/self-hosting.md#demo-isolation)를 확인하세요. [배포된 v1.12.1 이미지 (EN)](docs/self-hosting.md#run-a-published-image-with-a-dedicated-volume)는 전용 볼륨으로 실행하세요. 이 이미지는 `--first-app`을 지원하지 않습니다.
 
 [단일 노드 및 클러스터 (EN)](docs/self-hosting.md)
+
+## AI 코딩 에이전트 연동 (Cursor / Claude Code / Codex / Antigravity)
+
+MCP는 감사 기록을 남기는 읽기 전용 도구 24개를 제공합니다. `POST /v1/mcp` 또는 stdio용 `caliper-mcp`로 `caliper_evaluate_gate`를 호출하고 `adapter`를 `native`로 설정하세요. 인증이 필요하면 환경 변수 `CALIPER_API_KEY`로 조회 전용 키를 전달하세요. [연결 방법과 요청 예시 (EN)](docs/mcp.md)
+
+> Android 세 버전의 백그라운드 CPU와 트래픽을 비교해 주세요. 배터리 표본은 충분한가요? 실기기에서 확인할 사항은 무엇인가요?
+
+[MCP 응답 예제 보기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=mcp)
 
 ## 왜 Caliper APM인가요?
 
@@ -147,22 +215,12 @@ Android와 iOS SDK는 각각 독립적으로 사용할 수 있습니다. Flutter
 
 [`v1.8.1` (EN)](benchmarks/REPORT.md) · [Android Emulator (EN)](benchmarks/android-emulator.md) · [Release OFF / ON (EN)](benchmarks/README.md) · [Flutter (EN)](demo-app/flutter-sample/README.md) · [M4b-Bench (EN)](docs/roadmap-v1.12.md)
 
-## AI 코딩 에이전트 연동 (Cursor / Claude Code / Codex / Antigravity)
-
-MCP는 감사 기록을 남기는 읽기 전용 도구 24개를 제공합니다. `POST /v1/mcp` 또는 stdio용 `caliper-mcp`로 `caliper_evaluate_gate`를 호출하고 `adapter`를 `native`로 설정하세요. 인증이 필요하면 환경 변수 `CALIPER_API_KEY`로 조회 전용 키를 전달하세요. [연결 방법과 요청 예시 (EN)](docs/mcp.md)
-
 ## 스크린샷
 
 <details>
-<summary>다른 분석 예제와 화면</summary>
+<summary>콘솔 화면 보기</summary>
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)
-
-[메모리 점유](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=memory) · [CPU 사용량](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu) · [비즈니스 실패](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=business) · [백그라운드 배터리 사용량](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=power) · [MCP로 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=mcp)
-
-[홈 화면은 언제 준비되나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) · [스크롤이 왜 끊기나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) · [새로고침은 어디서 느려지나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh)
-
-[크래시 타임라인](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=crash) · [Flutter 프레임 단계](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=flutter) · [배포 판정](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=release) · [동영상 미리 가져오기 (EN)](README.md#can-better-prefetching-improve-playback-and-reduce-traffic)
 
 <a href="https://caliper-apm.github.io/caliper/?lang=ko&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — 클릭하여 라이브 데모 열기" width="100%" /></a>
 

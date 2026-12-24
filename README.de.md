@@ -2,28 +2,88 @@
 
 # Caliper APM
 
-**Quelloffene, selbst gehostete APM-Plattform für Android, iOS, React Native und Flutter. Finde Engpässe und prüfe, ob deine Änderungen die App beschleunigen.**
+**Quelloffenes, selbst gehostetes Mobile APM für Android, iOS, React Native und Flutter.**
 
-**[Ruckeln beim Scrollen untersuchen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll)** · [Erstes SDK-Ereignis senden (EN)](docs/first-event.md) · [Caliper selbst hosten (EN)](docs/self-hosting.md)
+Finde die Ursache für Abstürze, Ruckler und Speicherprobleme. Prüfe die Korrektur vor dem Rollout.
+
+**[Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [SDK installieren](#sdk-installieren) · [Erstes Ereignis senden (EN)](docs/first-event.md) · [Selbst hosten (EN)](docs/self-hosting.md)
 
 [![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
 [![CI](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/ci.yml)
 [![Docker E2E](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml/badge.svg)](https://github.com/caliper-apm/caliper/actions/workflows/docker-e2e.yml)
-[![Go: Zero-CGO](https://img.shields.io/badge/Go-1.23%2B%20Zero--CGO-00ADD8.svg)](server/go.mod)
-[![MCP: 24 Tools](https://img.shields.io/badge/MCP-24%20Audited%20Tools-722ed1)](#ki-coding-agent-anbindung-cursor--claude-code--codex--antigravity)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch**
 
 </div>
 
-## Warum ruckelt der Startbildschirm?
+## Was kannst du mit Caliper untersuchen?
 
-Vergleiche dieselbe Aktion in drei Versionen anhand von 14 Tagen simulierter Daten. Auf Android sank der Anteil verspäteter Frames in `home_feed` mit `android_frame_metrics_deadline` von **3,73 %** in Version 1.1.0 auf **1,55 %** in Version 1.2.0. Ein Stacktrace während des Hängers verweist auf `FeedImageDecoder.kt:92`. Prüfe, ob der Hauptthread beim Befüllen der Liste Bilder dekodiert.
+Wähle ein Beispiel aus 14 Tagen simuliertem Datenverkehr. Die Demo ist schreibgeschützt.
 
-Die schreibgeschützte Demo zeigt eine Momentaufnahme der über `/v1/ingest` eingegangenen und anschließend aggregierten Ereignisse. Die Versionsnummern der Demo beziehen sich auf die Beispiel-App.
+| Demo | Was die Konsole zeigt |
+| --- | --- |
+| [Was passierte vor dem Absturz?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=crash) | Stacktrace und Ereignisse vor dem Absturz |
+| [Warum ruckelt die Liste?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) | Codezeile im Stack des Hauptthreads beim Ruckeln |
+| [Wann ist die Seite bereit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) | Zeit bis zur ersten und vollständigen Anzeige, Messabdeckung |
+| [Was bremst das Neuladen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh) | Dauer von Anfrage, JSON-Analyse, Bildabruf und Aufbau der Liste |
+| [Fehler trotz HTTP 200?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) | HTTP-, Parsing- und fachliche Fehler nach dem letzten Versuch |
+| [Was belegt den Speicher?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory) | Referenzpfade im Heap und gebundener Speicher pro Version |
+| [Was kostet CPU-Zeit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) | CPU-Last des Prozesses und häufige Aufrufe im Flamegraph |
+| [Warum sinkt der Akkustand?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) | CPU, Datenverkehr und Wärme im Hintergrund · **Nur im Quellcode** |
+| [Wie viel Video bleibt ungenutzt?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Anteil pünktlicher Starts und ungenutzte Downloads · **Nur im Quellcode** |
+| [Rollout fortsetzen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=release) | Anzahl der Messwerte und Gründe für die Freigabe oder Sperre |
 
-[Schreibgeschützte Demo](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) · [iOS](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll&platform=ios) · [Eigene App untersuchen](#local-demo)
+[Flutter-Frames ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=flutter) · [Mit MCP untersuchen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=mcp) · [Alle vier SDKs vergleichen (EN)](docs/sdk-capabilities.md)
+
+## Drei Beispiele für den Versionsvergleich
+
+Vergleiche die Basisversion (`1.0.0`), die fehlerhafte Version (`1.1.0`) und die Korrektur (`1.2.0`) der Android-Demo. Der Server fasst die über `/v1/ingest` empfangenen Ereignisse zu einer Momentaufnahme zusammen. [Eigene App untersuchen](#local-demo).
+
+### Warum ruckelt der Startbildschirm?
+
+In `home_feed` sank der Anteil verspäteter Frames von **3,73 %** in Version 1.1.0 auf **1,55 %** in Version 1.2.0. Beide Messungen verwenden `android_frame_metrics_deadline`. Der Stacktrace verweist auf `FeedImageDecoder.kt:92`. Prüfe, ob der Hauptthread beim Befüllen der Liste Bilder dekodiert. [iOS-Stacktrace ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll&platform=ios).
+
+[![Stack des Hauptthreads beim Ruckeln und Anteil verspäteter Frames je Version](docs/assets/investigations/scroll-de.png)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll)
+
+### Warum wuchs der Bildcache auf 112 MiB?
+
+Die Zahl der Instanzen stieg von 145 auf 420. Der gebundene Speicher stieg von **44 auf 112 MiB** und fiel wieder auf **44 MiB**. Verfolge die Referenzen aus der [Heap-Analyse (EN)](docs/first-event.md#heap-probe) bis zu `FeedImagePipeline` und prüfe, wann Bilder aus dem Cache entfernt werden. Der Anstieg allein belegt kein Speicherleck.
+
+[![Referenzpfad zum Bildcache und gebundener Speicher je Version](docs/assets/investigations/memory-de.png)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory)
+
+### Können Videos schneller starten und dabei weniger Daten verbrauchen?
+
+**Nur im Quellcode** · Bei `open_media` soll das erste Bild spätestens 1,5 Sekunden nach dem Antippen erscheinen. In der fehlerhaften Version blieben **109,84 MiB** der für `next_clip` vorgeladenen Daten ungenutzt.
+
+- [Rechtzeitiger Wiedergabestart (EN)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=impact&version=1.1.0&scene=home_feed) · 95,5 % → **33,0 %** → 98,7 %
+- [Anteil verschwendeter Daten (EN)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=waste&version=1.1.0&scene=home_feed) · 8,5 % → **44,9 %** → 8,1 %
+
+[![Englische Ansicht. Von 298,43 MiB wurden 134,12 MiB verschwendet](docs/assets/investigations/waste-en.png)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=waste&version=1.1.0&scene=home_feed)
+
+<details>
+<summary>Berechnung und iOS-Beispiele ansehen</summary>
+
+Bei 188 von 193 Versuchen in der fehlerhaften Version lagen Ergebnis und Dauer vor. Bei 62 dieser 188 Versuche begann die Wiedergabe rechtzeitig. Die fünf Versuche ohne Ergebnis werden getrennt gezählt. Der Datenanteil bezieht sich auf die gemessenen Bytes der Antwortinhalte. Beobachtete Unterschiede allein belegen keine Ursache.
+
+[iOS-Ergebnisse (EN)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&platform=ios&tab=impact&version=1.1.0&scene=home_feed) · [iOS-Downloads (EN)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&platform=ios&tab=waste&version=1.1.0&scene=home_feed) · [Anleitung zur Messung (EN)](docs/impact.md#english)
+
+</details>
+
+<details>
+<summary>Messwerte für CPU, fachliche Fehler, Energieverbrauch, Ladezeit und Neuladen prüfen</summary>
+
+| Messwert | Simulierter Datenverkehr unter Android |
+| --- | --- |
+| [Mittlere CPU-Last im Feed](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) | **16,95 % → 24,83 % → 15,66 %**. In der fehlerhaften Version erscheint der Bilddekoder in 58 von 100 nativen Stichproben. |
+| [Fachliche Fehler](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) | **26 → 64 → 13**. In der fehlerhaften Version traten bei 34.434 logischen Anfragen zusätzlich 53 Parsing-Fehler auf. Die App muss fachliche Fehler bei HTTP 200 kennzeichnen. |
+| [CPU-Last im Hintergrund](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) | **0,82 % → 8,32 % → 0,82 %**. Die Akkuentladung betrifft das gesamte Gerät und lässt sich keiner einzelnen App zuschreiben. |
+| [P90 bis zur vollständigen Anzeige](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) | **1.213 → 751 ms** nach der Korrektur. Vorher lag das P90 bis zur ersten Anzeige bei 503 ms. Von 300 erfolgreichen Ladevorgängen meldeten 298 die vollständige Anzeige. |
+| [P90 beim Neuladen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh) | **614 → 351 ms** nach der Korrektur. Zuvor lag das P90 für die Anfrage bei 94 ms und für das Parsen der JSON-Daten bei 265 ms. |
+
+[Energie und Wärme (EN)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=power) · [Messumfang und Abfragen (EN)](docs/power.md#mcp)
+
+</details>
 
 ## SDK installieren
 
@@ -94,11 +154,19 @@ server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo
 
 <a id="docker-compose-empfohlen"></a>
 
-### Caliper selbst hosten
+## Caliper selbst hosten
 
 Prüfe vor dem Start der Demo mit `docker compose up --build` die [Ports und Speicherorte (EN)](docs/self-hosting.md#demo-isolation). Starte das [veröffentlichte Image v1.12.1 (EN)](docs/self-hosting.md#run-a-published-image-with-a-dedicated-volume) mit einem eigenen Volume. Dieses Image unterstützt `--first-app` nicht.
 
 [Einzelknoten und Cluster (EN)](docs/self-hosting.md)
+
+## KI-Coding-Agent-Anbindung (Cursor / Claude Code / Codex / Antigravity)
+
+MCP bietet 24 protokollierte Werkzeuge mit Lesezugriff. Rufe `caliper_evaluate_gate` über `POST /v1/mcp` oder per stdio mit `caliper-mcp` auf. Setze `adapter` auf `native`. Übergib bei aktivierter Authentifizierung einen Schlüssel mit Leserechten über die Umgebungsvariable `CALIPER_API_KEY`. [Verbindung und Beispielanfragen (EN)](docs/mcp.md)
+
+> Vergleiche CPU-Last und Datenverkehr im Hintergrund für alle drei Android-Versionen. Reichen die Daten zur Akkuentladung aus? Was sollten wir auf einem echten Gerät prüfen?
+
+[MCP-Antwort ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=mcp)
 
 ## Warum Caliper APM?
 
@@ -147,22 +215,12 @@ Der [frühere Projektbericht (EN)](README.md#physical-device-measurements-for-v1
 
 [`v1.8.1` (EN)](benchmarks/REPORT.md) · [Android Emulator (EN)](benchmarks/android-emulator.md) · [Release OFF / ON (EN)](benchmarks/README.md) · [Flutter (EN)](demo-app/flutter-sample/README.md) · [M4b-Bench (EN)](docs/roadmap-v1.12.md)
 
-## KI-Coding-Agent-Anbindung (Cursor / Claude Code / Codex / Antigravity)
-
-MCP bietet 24 protokollierte Werkzeuge mit Lesezugriff. Rufe `caliper_evaluate_gate` über `POST /v1/mcp` oder per stdio mit `caliper-mcp` auf. Setze `adapter` auf `native`. Übergib bei aktivierter Authentifizierung einen Schlüssel mit Leserechten über die Umgebungsvariable `CALIPER_API_KEY`. [Verbindung und Beispielanfragen (EN)](docs/mcp.md)
-
 ## Screenshots
 
 <details>
-<summary>Weitere Beispiele und Screenshots</summary>
+<summary>Konsolenansichten anzeigen</summary>
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Console%202.4-00b42a)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)
-
-[Speicherbelegung](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory) · [CPU-Last](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) · [Fachliche Fehler](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) · [Akkuverbrauch im Hintergrund](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) · [Analyse mit MCP](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=mcp)
-
-[Wann ist die Startseite bereit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) · [Warum ruckelt das Scrollen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) · [Was bremst die Aktualisierung?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh)
-
-[Absturzverlauf](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=crash) · [Flutter-Frames](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=flutter) · [Release-Prüfung](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=release) · [Videos vorab laden (EN)](README.md#can-better-prefetching-improve-playback-and-reduce-traffic)
 
 <a href="https://caliper-apm.github.io/caliper/?lang=de&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Caliper APM Console 2.4 — Klicken für Interaktive Live-Demo" width="100%" /></a>
 

@@ -2,11 +2,11 @@
 
 # Caliper APM
 
-**Open-source, self-hosted mobile performance monitoring for Android, iOS, React Native and Flutter.**
+**Open-source, self-hosted mobile APM for Android, iOS, React Native and Flutter.**
 
-Did scrolling get worse after a release? Compare the same screen across versions, inspect a main-thread stack from a stall, and check whether the fix helped.
+Investigate crashes, slow frames and memory spikes. Compare builds before expanding a rollout.
 
-**[Trace a stall](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll)** · [First SDK event](docs/first-event.md) · [Self-host](docs/self-hosting.md)
+**[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · [Install an SDK](#install-an-sdk) · [Send your first event](docs/first-event.md) · [Self-host](docs/self-hosting.md)
 
 [![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
@@ -17,11 +17,81 @@ Did scrolling get worse after a release? Compare the same screen across versions
 
 </div>
 
-## Why did the home feed stutter?
+<a id="mobile-sdk-capabilities-matrix"></a>
+<a id="explore-another-investigation"></a>
 
-In [14 days of simulated Android traffic](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll), the share of janky frames on `home_feed` fell from **3.73% in 1.1.0 to 1.55% in 1.2.0** using `android_frame_metrics_deadline` for both versions. A stall sample points to `FeedImageDecoder.kt:92`. Check whether decoding blocks the main thread during row binding. [Inspect the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios).
+## What can you investigate with Caliper?
 
-The online demo is a read-only snapshot aggregated from events sent through `/v1/ingest`. [Run locally](#local-demo) to analyze your app.
+Pick a question to explore 14 days of simulated traffic in the read-only demo.
+
+| Try a scenario | What to look for |
+| --- | --- |
+| [What led up to a crash?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) | Match the symbolicated stack to events in the session timeline. |
+| [Why does scrolling stutter?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll) | Find the source line in a main-thread stack sampled during a stall. |
+| [When is the screen ready?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | Compare first and full display times and check reporting coverage. |
+| [What slows down a refresh?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=refresh) | Compare request, JSON decoding, image prefetch and list update times. |
+| [Why did the action fail after HTTP 200?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=business) | Separate HTTP, parsing and business errors after retries. |
+| [What keeps images in memory?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory) | Follow the heap probe’s references and compare retained bytes. |
+| [Which functions use CPU?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu) | Check process CPU trends and find hot paths in a native flamegraph. |
+| [What could be draining the battery?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=power) | Check background CPU, traffic and heat. **Source preview** |
+| [How much video data goes unused?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Compare on-time playback with wasted downloads. **Source preview** |
+| [Is it safe to roll out?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) | Check sample sizes and the reasons behind the release gate verdict. |
+
+[Inspect Flutter frames](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter) · [Investigate with MCP](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=mcp) · [Compare all four SDKs](docs/sdk-capabilities.md)
+
+## Three investigations across releases
+
+Compare the Android demo app’s baseline (`1.0.0`), regression (`1.1.0`) and fix (`1.2.0`). The server aggregates events sent through `/v1/ingest` into the demo snapshot. [Run locally](#local-demo) to analyze your own app.
+
+### Why did the home feed stutter?
+
+On `home_feed` the share of janky frames fell from **3.73% in 1.1.0 to 1.55% in 1.2.0** using `android_frame_metrics_deadline` for both builds. A stall sample points to `FeedImageDecoder.kt:92`. Check whether binding a row decodes images on the main thread. [Inspect the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios).
+
+[![Main-thread stack during a stall and the janky frame rate across three builds](docs/assets/investigations/scroll-en.png)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll)
+
+### Why did the image cache grow to 112 MiB?
+
+The number of image cache instances grew from 145 to 420. Retained memory went from **44 to 112 MiB**, then back to **44 MiB**. Follow the reference path to `FeedImagePipeline` and check its eviction policy before concluding there is a leak. [Connect a heap probe](docs/first-event.md#heap-probe).
+
+[![Image cache retainer path and retained memory across three builds](docs/assets/investigations/memory-en.png)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory)
+
+### Can better prefetching improve playback and reduce traffic?
+
+**Source preview** · For `open_media`, playback is on time if the first frame appears within 1.5 seconds of a tap. In the regression, **109.84 MiB** prefetched for `next_clip` went unused.
+
+- [Playback started on time](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=impact&version=1.1.0&scene=home_feed) · 95.5% → **33.0%** → 98.7%
+- [Share of traffic wasted](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed) · 8.5% → **44.9%** → 8.1%
+
+[![The regression wasted 134.12 MiB out of 298.43 MiB measured](docs/assets/investigations/waste-en.png)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed)
+
+<details>
+<summary>Check the denominators, iOS examples and instrumentation requirements</summary>
+
+Of 193 starts in the regression, 188 had a timed outcome and 62 met the budget. Five unmatched starts remain separate. Waste share uses measured response-body bytes. Compare strategies within one build, check weak networks and low-end devices, then inspect the stages of an individual attempt. These differences alone cannot establish causality.
+
+The published 1.12.1 SDKs do not include `beginAction` or `CaliperDownload`. Build from source, enable `custom_scene` and label resource usage in your app.
+
+[Inspect iOS outcomes](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&platform=ios&tab=impact&version=1.1.0&scene=home_feed) · [Inspect iOS downloads](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&platform=ios&tab=waste&version=1.1.0&scene=home_feed) · [Instrument Android and iOS and configure rolling alerts](docs/impact.md#english)
+
+</details>
+
+<a id="start-with-a-user-problem"></a>
+<a id="startup-scrolling-and-user-journeys"></a>
+
+<details>
+<summary>Check the CPU, business error, power, page load and refresh samples</summary>
+
+| Metric | Simulated Android traffic |
+| --- | --- |
+| [Mean home feed CPU](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu) | **16.95% → 24.83% → 15.66%**. The image decoder appears in 58 of 100 native samples in the regression. |
+| [Business failures](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=business) | **26 → 64 → 13**. The regression also had 53 parsing failures across 34,434 logical requests. The app must flag business errors on HTTP 200 responses. |
+| [Background process CPU](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=power) | **0.82% → 8.32% → 0.82%**. Battery drain measures the whole device and cannot be attributed to this app alone. |
+| [Full display P90](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | **1,213 → 751 ms** from regression to fix. In the regression, first display took 503 ms at P90 and 298 of 300 successful loads reported full display. |
+| [Refresh P90](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=refresh) | **614 → 351 ms** from regression to fix. In the regression, network P90 was 94 ms and JSON decoding P90 was 265 ms. |
+
+The new power monitors require an opt-in source build and await physical device tests. The updated server reads 1.12.1 thermal snapshots in their original units. Check traffic, location use and wake locks over the same period. [Explore power and heat](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=power) · [Check platform coverage and run the queries](docs/power.md#mcp)
+
+</details>
 
 ## Install an SDK
 
@@ -56,14 +126,12 @@ cd caliper
 
 **Run the full demo.** Stop the first-event collector. From the repository root, run `CALIPER_DATA_DIR="$(mktemp -d)" CALIPER_CLEAN_DATA=0 ./scripts/dev-quickstart.sh` to seed a fresh temporary directory. Inspect the image cache on the [local dashboard](http://127.0.0.1:8080/?lang=en&tour=memory) or run `node scripts/investigate-power.mjs --platform ios` in another terminal. For `docker compose up --build`, check the [ports and storage](docs/self-hosting.md#demo-isolation) first.
 
-<a id="ai-native-debugging-24-tool-audited-mcp-server"></a>
-
-With Android native data and baseline `1.0.0`, the simulated [release check](docs/release-safety.md) blocks `1.1.0` and passes `1.2.0` across multiple metrics. [Inspect a crash](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) or [repeat the investigation with MCP](docs/mcp.md).
+With Android native data and baseline `1.0.0`, the simulated [release check](docs/release-safety.md) blocks `1.1.0` and passes `1.2.0` across multiple metrics.
 
 <details>
-<summary>More examples and optional command-line release checks</summary>
+<summary>Reproduce the release check from the command line</summary>
 
-[Crash timeline](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) · [Flutter frame stages](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter) · [Release checks](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) · [Local experiment](examples/crash-rollout)
+[Run the local experiment](examples/crash-rollout)
 
 After running the quickstart script, open a second terminal and run the following command.
 
@@ -154,6 +222,18 @@ server/bin/caliper-gate --server http://127.0.0.1:8080 --app-id dev.caliper.demo
 
 Use the [single binary and embedded storage](docs/self-hosting.md) or [run the v1.12.1 container with a dedicated volume](docs/self-hosting.md#run-a-published-image-with-a-dedicated-volume). For multiple replicas use ClickHouse, PostgreSQL and object storage. Review Helm image tags, TLS, RBAC and backup recovery before exposing the service.
 
+<a id="ai-native-debugging-24-tool-audited-mcp-server"></a>
+
+## Investigate with an AI assistant via MCP
+
+[Explore the MCP response](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=mcp) · [Connect your assistant](docs/mcp.md)
+
+Caliper exposes 24 read-only tools over HTTP or through `caliper-mcp`. Try this prompt with a connected assistant.
+
+> Compare background CPU and network traffic across the three Android builds. Do we have enough battery samples? What still needs a device test?
+
+To reproduce the CLI release check, call `caliper_evaluate_gate` with `adapter` set to `native`.
+
 <a id="sdk-status"></a>
 
 ## What has been verified?
@@ -181,60 +261,6 @@ The [historical report](benchmarks/REPORT.md) retains the slowest iOS launch. Wi
 
 > *Honest benchmark note*: The physical Android (`vivo V2343A`) and iOS (`iPhone 13 Pro Max`) numbers above were measured on `v1.8.1` Release builds. Physical-device Release OFF-vs-ON re-benchmarking for `caliper_flutter` ([`demo-app/flutter-sample`](demo-app/flutter-sample/README.md)) and `v1.12` collectors (including opt-in masked wireframe capture p50/p95 latency, tracked under `M4b-Bench` in [`docs/roadmap-v1.12.md`](docs/roadmap-v1.12.md)) is never estimated before hardware execution.
 
-## Explore another investigation
-
-<details>
-<summary>Video prefetching and traffic waste · source preview</summary>
-
-### Can better prefetching improve playback and reduce traffic?
-
-Explore 14 days of simulated Android traffic. In the home feed, `open_media` starts with a tap and succeeds when the first frame appears. The time budget is 1.5 seconds.
-
-| Question | Baseline 1.0.0 | Regression 1.1.0 | Fix 1.2.0 |
-| --- | ---: | ---: | ---: |
-| [How often did playback start on time?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=impact&version=1.1.0&scene=home_feed) | 95.5% | **33.0%** | 98.7% |
-| [How much traffic went to waste?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 8.5% | **44.9%** | 8.1% |
-
-Of 193 starts in the regression, 188 have a recorded outcome and 62 met the budget. Five unmatched starts remain separate. Select `next_clip` to inspect 109.84 MiB of unused prefetch. Compare two strategies within one build, check low-tier devices and weak networks, then inspect the stages of an individual attempt.
-
-[Inspect iOS outcomes](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&platform=ios&tab=impact&version=1.1.0&scene=home_feed) · [Inspect iOS downloads](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&platform=ios&tab=waste&version=1.1.0&scene=home_feed) · [Instrument Android and iOS and configure rolling alerts](docs/impact.md#english)
-
-On-time rate uses timed terminal events. Waste share uses measured response-body bytes. These comparisons are observational. The new `beginAction` APIs are source previews pending device benchmarks and are absent from the published `1.12.1` SDKs. Enable `custom_scene` and supply usage labels in the app.
-
-</details>
-
-<details>
-<summary>Memory, CPU, business errors, power, startup and refresh</summary>
-
-### Start with a user problem
-
-Explore 14 days of simulated traffic. Select a problem, then a version bar to inspect its samples. The Android examples below follow the baseline (`1.0.0`), regression (`1.1.0`) and fix (`1.2.0`).
-
-| Start here | What to investigate | Across three versions |
-| --- | --- | --- |
-| [What holds memory?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory) | The image cache grows from 145 to 420 instances. Inspect the retainer path and check eviction before concluding there is a leak. | Retained memory **44 → 112 → 44 MiB** |
-| [Which code uses CPU?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu) | Open the native flamegraph. See how often the image decoder appears in 100 samples as home feed CPU rises. | Mean process CPU **16.95% → 24.83% → 15.66%** |
-| [Why did the action fail?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=business) | Of 34,434 logical calls in the regression, 64 failed business checks and 53 failed parsing. Count final outcomes after retries. | Business failures **26 → 64 → 13** |
-| [What keeps running in the background?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=power) | Inspect CPU, traffic, location activity and wake locks alongside device discharge and thermal state. | Background CPU **0.82% → 8.32% → 0.82%** |
-
-[Reproduce the investigation with MCP](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=mcp) · [Explore power and heat](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=power) · [Check platform coverage and run the queries](docs/power.md#mcp)
-
-Battery loss describes the entire device. Other apps and hardware also contribute. The new monitors are opt-in source previews pending physical device overhead tests. The updated server reads existing `1.12.1` thermal snapshots in their original units.
-
-### Startup, scrolling and user journeys
-
-| Try an example | What to investigate | Regression → fix |
-| --- | --- | --- |
-| [When is the home feed ready?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | First display takes 503 ms at P90. Check what still needs to load and how many successful loads report full display. | Full display P90 **1,213 → 751 ms** |
-| [Why does scrolling stutter?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll) | The stall sample points to `FeedImageDecoder.kt:92`. Check whether image decoding blocks the main thread during row binding. [Inspect the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios) | Janky frames **3.73% → 1.55%** |
-| [What slows down a refresh?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=refresh) | Network P90 is 94 ms. JSON decoding takes 265 ms at P90. Start there, then measure the entire refresh. | Refresh P90 **614 → 351 ms** |
-
-<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark"><img src="docs/assets/console-overview-dark.png" alt="Image cache retainer path, retained memory across three builds and daily performance trends" width="100%" /></a>
-
-</details>
-
-<a id="mobile-sdk-capabilities-matrix"></a>
-
 [Compare all four SDKs](docs/sdk-capabilities.md) · [Masked snapshots, ANR and FOOM](docs/sdk-ios.md) · [Android crash capture](docs/sdk-android.md) · [OTLP and trace context](docs/architecture.md)
 
 ## Architecture & Mobile Safety Guardrails
@@ -256,6 +282,8 @@ Battery loss describes the entire device. Other apps and hardware also contribut
 
 <details>
 <summary>Console screenshots</summary>
+
+<a href="https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory"><img src="docs/assets/console-overview-dark.png" alt="Image cache retainer path, retained memory across three builds and daily performance trends" width="100%" /></a>
 
 | **Screen Load Performance (Zero-Lie TTID / TTFD)** | **Generic W3C Span Waterfall & OTLP Export** |
 | :---: | :---: |
