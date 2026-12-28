@@ -70,6 +70,29 @@ function chunk(data, compressed = false) {
   return name;
 }
 
+// Keep the original snapshot available to existing clients and offline checks.
+// The Console only needs the selected platform and version, never all timelines
+// and OTLP payloads to display the first chart.
+function consoleIndex(snapshot) {
+  const platforms = {};
+  for (const [name, platform] of Object.entries(snapshot.platforms)) {
+    const {
+      slices, compares, compareFiles, sessionsById, sessionsByInstall, sessionsByUser,
+      traceSpans, otlpTraces, ...base
+    } = platform;
+    const files = records => Object.fromEntries(
+      Object.entries(records).map(([key, value]) => [key, chunk(value, true)]),
+    );
+    platforms[name] = {
+      ...base,
+      reportFiles: files(slices),
+      compareFiles: { ...compareFiles, ...files(compares) },
+      diagnosticsFile: chunk({ sessionsById, sessionsByInstall, sessionsByUser, traceSpans, otlpTraces }, true),
+    };
+  }
+  return { ...snapshot, platforms };
+}
+
 async function seedDemoExtras() {
   // Ensure at least one completed remote diagnostic log task & one alert rule exist so the
   // Diagnostics & Operations pages showcase real interactive records in the static demo.
@@ -582,6 +605,10 @@ async function main() {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const payload = JSON.stringify(snapshot);
   fs.writeFileSync(outFile, payload, 'utf8');
+  const index = JSON.stringify(consoleIndex(snapshot));
+  const indexFile = path.join(path.dirname(outFile), 'demo-index.json');
+  fs.writeFileSync(indexFile, index);
+  console.log(`[demo-index] wrote ${indexFile} (${(Buffer.byteLength(index) / 1024).toFixed(1)} KiB)`);
   console.log(
     `[demo-snapshot] wrote ${outFile} (${(Buffer.byteLength(payload) / 1024).toFixed(1)} KiB, events=${snapshot.meta.total_events})`,
   );

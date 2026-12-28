@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 import { canaryCutoff } from '../onboarding.ts';
+import { rolloutComparison, type Comparison } from '../demoScope.ts';
 import { IS_DEMO_MODE, api } from '../api.ts';
 import { EChart, Sparkline } from '../components/EChart.tsx';
 import { formatDelta, formatPValue, formatQuantile, formatValue, metricLabel, missingLabel, statTestLabel } from '../format.ts';
@@ -14,12 +15,14 @@ import type {
   OverviewReport,
   RegressionScanReport,
   ReleaseGateReport,
-  ReleaseRecord,
 } from '../types.ts';
 
 interface Props {
   filters: GlobalFilters;
-  releases: ReleaseRecord[];
+  versions: string[];
+  tour: boolean;
+  comparison: Comparison;
+  onComparison: (comparison: Comparison) => void;
   refreshTick: number;
   lang: Lang;
   onOpenIssue?: (fingerprint: string) => void;
@@ -28,7 +31,7 @@ interface Props {
 
 type TrendMetricTab = 'startup' | 'fluency' | 'network' | 'resources' | 'stability';
 
-export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue, onDrillScene }: Props) {
+export function OverviewPage({ filters, versions: uniqueVersions, tour, comparison, onComparison, refreshTick, lang, onOpenIssue, onDrillScene }: Props) {
   const [overview, setOverview] = useState<OverviewReport | null>(null);
   const [trends, setTrends] = useState<DailyTrendPoint[]>([]);
   const [dimMode, setDimMode] = useState<'version' | 'device' | 'os'>('version');
@@ -42,33 +45,13 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
   const [trendTab, setTrendTab] = useState<TrendMetricTab>('startup');
   const [error, setError] = useState('');
 
-  const uniqueVersions = useMemo(() => Array.from(new Set(releases.map(r => r.app_version))).sort(), [releases]);
-  const [baseline, setBaseline] = useState('');
-  const [candidate, setCandidate] = useState('');
-  const [early, setEarly] = useState(false);
+  const { baseline, candidate, early: firstDay } = comparison;
   const [compareError, setCompareError] = useState('');
-  const tour = filters.env === 'prod' && filters.rangeDays === 14 && filters.startDayUtc &&
-    releases.length > 0 && releases.every(r => r.app_id === 'dev.caliper.demo') &&
-    ['1.0.0', '1.1.0', '1.2.0'].every(v => uniqueVersions.includes(v)) &&
-    filters.adapter === 'native' && !filters.scene && !filters.appVersion && !filters.deviceModel && !filters.osVersion;
-  const firstDay = tour && early && baseline === '1.0.0' && candidate === '1.1.0';
   const endDayUtc = firstDay ? canaryCutoff(filters.startDayUtc) : filters.endDayUtc;
   // The static release check follows platform, adapter and time window.
   const scope = { ...filters, endDayUtc, scene: IS_DEMO_MODE ? '' : filters.scene };
-  const chooseStage = (stage: 'early' | 'regression' | 'fixed') => {
-    setBaseline('1.0.0');
-    setCandidate(stage === 'fixed' ? '1.2.0' : '1.1.0');
-    setEarly(stage === 'early');
-  };
   const stage = baseline !== '1.0.0' ? null : firstDay ? 'early' :
     candidate === '1.1.0' ? 'regression' : candidate === '1.2.0' ? 'fixed' : null;
-
-  useEffect(() => {
-    if (uniqueVersions.length >= 2) {
-      if (!baseline || !uniqueVersions.includes(baseline)) setBaseline(uniqueVersions[0]);
-      if (!candidate || !uniqueVersions.includes(candidate)) setCandidate(uniqueVersions[1]);
-    }
-  }, [uniqueVersions.join(',')]);
 
   useEffect(() => {
     let active = true;
@@ -348,7 +331,7 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
             <div className="sub-tabs" role="group" aria-label={t(lang, 'rolloutTitle')}>
               {(['early', 'regression', 'fixed'] as const).map((item, i) => (
                 <button key={item} type="button" aria-pressed={stage === item}
-                  className={stage === item ? 'active' : ''} onClick={() => chooseStage(item)}>
+                  className={stage === item ? 'active' : ''} onClick={() => onComparison(rolloutComparison(item))}>
                   {i+1} · {t(lang, item === 'early' ? 'rolloutEarly' : item === 'fixed' ? 'rolloutFixed' : 'rolloutRegression')}
                 </button>
               ))}
@@ -568,13 +551,13 @@ export function OverviewPage({ filters, releases, refreshTick, lang, onOpenIssue
           <div className="filter-group">
             <label className="filter-chip">
               <span>{t(lang, 'baseline')}</span>
-              <select value={baseline} onChange={e => { setEarly(false); setBaseline(e.target.value); }}>
+              <select value={baseline} onChange={e => onComparison({ baseline: e.target.value, candidate, early: false })}>
                 {uniqueVersions.map(v => <option key={v} value={v}>v{v}</option>)}
               </select>
             </label>
             <label className="filter-chip">
               <span>{t(lang, 'candidate')}</span>
-              <select value={candidate} onChange={e => { setEarly(false); setCandidate(e.target.value); }}>
+              <select value={candidate} onChange={e => onComparison({ baseline, candidate: e.target.value, early: false })}>
                 {uniqueVersions.map(v => <option key={v} value={v}>v{v}</option>)}
               </select>
             </label>

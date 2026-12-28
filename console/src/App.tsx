@@ -1,5 +1,8 @@
 import { PowerPage } from './pages/PowerPage.tsx';
-import { demoVersions, exampleTarget, readDemoVersion, readExperience, scenarioTarget, type Experience, type Scenario } from './demoScope.ts';
+import {
+  demoVersions, exampleTarget, readComparison, readDemoVersion, readExperience, resolveComparison,
+  rolloutComparison, scenarioTarget, writeComparison, type Experience, type RolloutStage, type Scenario,
+} from './demoScope.ts';
 import { PerformanceExamples } from './components/PerformanceExamples.tsx';
 import { firstApp } from './onboarding.ts';
 import { FirstEvent } from './components/FirstEvent.tsx';
@@ -42,7 +45,8 @@ function readInitialQuery() {
   const rawRange = target ? 14 : Number(sp.get('range') ?? '14');
   return {
     setup,
-    example: readExperience(sp.get('tour')) ?? readExperience(sp.get('focus')) ?? 'memory',
+    example: readExperience(sp.get('tour')) ?? readExperience(sp.get('focus')) ?? 'scroll',
+    comparison: readComparison(sp),
     exampleVersion: readDemoVersion(sp.get('sample') ?? sp.get('version')),
     focus: readExperience(sp.get('focus')),
     tab: target?.tab ?? (rawTab && VALID_TABS.includes(rawTab) ? rawTab : ('overview' as Tab)),
@@ -94,6 +98,8 @@ export function App() {
   const [osVersion, setOsVersion] = useState(init.osVersion);
   const [rangeDays, setRangeDays] = useState<0 | 7 | 14>(init.rangeDays);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [selection, setSelection] = useState(init.comparison);
   const [latestDay, setLatestDay] = useState<string | undefined>(undefined);
 
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
@@ -103,6 +109,7 @@ export function App() {
   const [focusIssueFP, setFocusIssueFP] = useState<string | null>(init.issue);
   const [focusTraceTarget, setFocusTraceTarget] = useState<{ targetType: 'session_id' | 'user_hash' | 'install_hash'; hash: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [manualLink, setManualLink] = useState('');
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
@@ -169,8 +176,8 @@ export function App() {
     {
       label: t(lang, 'grpOverview'),
       items: [{ id: 'overview', label: t(lang, 'navOverview'), icon: '◈' },
-        { id: 'impact', label: lang === 'zh' ? '业务体验与转化' : 'Action outcomes', icon: '◎' },
-        { id: 'waste', label: lang === 'zh' ? '无效流量分析' : 'Wasted traffic', icon: '⇣' }],
+        { id: 'impact', label: t(lang, 'navImpact'), icon: '◎' },
+        { id: 'waste', label: t(lang, 'navWaste'), icon: '⇣' }],
     },
     {
       label: t(lang, 'grpStability'),
@@ -199,6 +206,7 @@ export function App() {
 
   function resetFilters() {
     setFocus(undefined);
+    setSelection(null);
     setEnv(init.setup ? 'dev' : 'prod');
     setAppVersion('');
     setAdapter('');
@@ -214,6 +222,9 @@ export function App() {
     demoVersions.every(v => versions.includes(v))
   ));
   const showPaths = replay && tab === 'overview' && !hasActiveSubFilters;
+  const rollout = replay && tab === 'overview' && !!filters.startDayUtc && rangeDays === 14 &&
+    adapter === 'native' && !appVersion && !scene && !deviceModel && !osVersion;
+  const comparison = useMemo(() => resolveComparison(selection, versions, rollout), [selection, versions, rollout]);
 
   const activeFocus = replay && focus && tab === exampleTarget(focus).tab && appVersion === exampleVersion && !adapter &&
     scene === exampleTarget(focus).scene && rangeDays === 14 && !deviceModel && !osVersion ? focus : undefined;
@@ -226,6 +237,8 @@ export function App() {
       sp.set('tour', example);
       if (exampleVersion !== '1.1.0') sp.set('sample', exampleVersion);
     }
+    if (rollout) sp.set('tour', 'release');
+    if (tab === 'overview' && (selection || rollout)) writeComparison(sp, comparison);
     if (activeFocus) sp.set('focus', activeFocus);
     if (tab === 'stability' && focusIssueFP) sp.set('issue', focusIssueFP);
     sp.set('platform', platform);
@@ -237,11 +250,14 @@ export function App() {
     if (osVersion) sp.set('os', osVersion);
     if (rangeDays !== 14) sp.set('range', String(rangeDays));
     sp.set('lang', lang);
-    if (theme === 'dark') sp.set('theme', 'dark');
+    sp.set('theme', theme);
     const qs = sp.toString();
     const basePath = window.location.pathname || '/';
     window.history.replaceState(null, '', qs ? `${basePath}?${qs}` : basePath);
-  }, [tab, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, lang, theme, focusIssueFP, showPaths, example, exampleVersion, activeFocus]);
+    setManualLink('');
+    setCopiedLink(false);
+  }, [tab, platform, env, appVersion, adapter, scene, deviceModel, osVersion, rangeDays, lang, theme,
+    focusIssueFP, showPaths, example, exampleVersion, activeFocus, rollout, selection, comparison]);
 
   function inspectExample() {
     setFocus(example);
@@ -252,9 +268,11 @@ export function App() {
     window.scrollTo(0, 0);
   }
 
-  function launchScenario(scenario?: Scenario) {
+  function launchScenario(scenario?: Scenario, stage: RolloutStage = 'regression') {
     const target = scenarioTarget(scenario ?? null, platform);
     resetFilters();
+    if (scenario === 'release') setSelection(rolloutComparison(stage));
+    setNavOpen(false);
     setFiltersOpen(false);
     setTab(target?.tab ?? 'overview');
     setAdapter(target?.adapter ?? '');
@@ -263,11 +281,22 @@ export function App() {
     window.scrollTo(0, 0);
   }
 
-  function copyShareLink() {
-    navigator.clipboard?.writeText(window.location.href).then(() => {
+  function showExample(key: Experience, version: typeof demoVersions[number] = '1.1.0') {
+    if (!showPaths) launchScenario();
+    setExample(key);
+    setExampleVersion(version);
+    window.scrollTo(0, 0);
+  }
+
+  async function copyShareLink() {
+    const link = window.location.href;
+    try {
+      await navigator.clipboard.writeText(link);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 1800);
-    }).catch(() => {});
+    } catch {
+      setManualLink(link);
+    }
   }
 
   async function exportDiagnosticSnapshot() {
@@ -302,9 +331,15 @@ export function App() {
   }
 
   return (
-    <div className="app-frame">
+    <div className={replay ? 'app-frame replay' : 'app-frame'}>
       <header className="global-header">
         <div className="header-left">
+          {replay && <button type="button" className="compact-nav" aria-label={t(lang, 'navigation')}
+            aria-expanded={navOpen} aria-controls="console-nav" onClick={() => setNavOpen(open => !open)}>
+            <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d={navOpen ? 'M5 5L19 19M5 19L19 5' : 'M3 5H21M3 12H21M3 19H21'} />
+            </svg>
+          </button>}
           <div className="brand-lockup">
             <div className="brand-mark">C</div>
             <div>
@@ -319,12 +354,14 @@ export function App() {
           <div className="platform-pills" role="group" aria-label="Platform">
             <button
               className={platform === 'android' ? 'active' : ''}
+              aria-pressed={platform === 'android'}
               onClick={() => { setPlatform('android'); setFocusIssueFP(null); setDeviceModel(''); setOsVersion(''); }}
             >
               Android
             </button>
             <button
               className={platform === 'ios' ? 'active' : ''}
+              aria-pressed={platform === 'ios'}
               onClick={() => { setPlatform('ios'); setFocusIssueFP(null); setDeviceModel(''); setOsVersion(''); }}
             >
               iOS
@@ -362,26 +399,29 @@ export function App() {
         </div>
       </header>
 
-      {IS_DEMO_MODE && (
+      {replay && (
         <div className="demo-banner" role="status">
           <div className="demo-banner-left">
             <span className="demo-banner-badge">{t(lang, 'demoBannerBadge')}</span>
-            {showPaths ? <span>{t(lang, 'demoBannerText')}</span> :
+            {showPaths ? <span className="banner-copy">{t(lang, 'demoBannerText')}</span> :
               <button className="demo-back" onClick={() => launchScenario()}>← {t(lang, 'allExamples')}</button>}
           </div>
-          <a
-            className="demo-banner-cta"
-            href={`https://github.com/caliper-apm/caliper/blob/main/docs/first-event${lang === 'zh' ? '.zh-CN' : ''}.md`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t(lang, 'demoBannerCta')}
-          </a>
+          <div className="demo-links">
+            <a href="https://github.com/caliper-apm/caliper" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+            <a
+              className="demo-banner-cta"
+              href={`https://github.com/caliper-apm/caliper/blob/main/docs/first-event${lang === 'zh' ? '.zh-CN' : ''}.md`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t(lang, 'demoBannerCta')}
+            </a>
+          </div>
         </div>
       )}
 
       <div className="workspace-body">
-        <aside className="sidebar">
+        <aside id="console-nav" className={navOpen ? 'sidebar nav-open' : 'sidebar'}>
           {navGroups.map(group => (
             <div key={group.label}>
               <div className="nav-group-label">{group.label}</div>
@@ -390,7 +430,14 @@ export function App() {
                   <button
                     key={item.id}
                     className={`nav-item ${tab === item.id ? 'active' : ''}`}
-                    onClick={() => { setFocusIssueFP(null); setFocus(undefined); setTab(item.id); }}
+                    aria-current={tab === item.id ? 'page' : undefined}
+                    onClick={() => {
+                      setFocusIssueFP(null);
+                      setFocus(undefined);
+                      setNavOpen(false);
+                      setTab(item.id);
+                      if (replay) window.scrollTo(0, 0);
+                    }}
                   >
                     <span className="nav-icon" aria-hidden="true">{item.icon}</span>
                     <span>{item.label}</span>
@@ -410,12 +457,17 @@ export function App() {
         </aside>
 
         <div className="main-col">
-          <button className="compact-filters" type="button" aria-expanded={filtersOpen}
-            aria-controls="global-filters" onClick={() => setFiltersOpen(open => !open)}>
-            <span>{t(lang, 'filters')} {hasActiveSubFilters && '•'}</span>
-            <span>{env} · {t(lang, rangeDays === 7 ? 'range7d' : rangeDays === 14 ? 'range14d' : 'rangeAll')} {filtersOpen ? '▴' : '▾'}</span>
-          </button>
-          <div className="filter-bar" id="global-filters">
+          <div className="compact-tools">
+            <button className="compact-filters" type="button" aria-expanded={filtersOpen}
+              aria-controls="global-filters" onClick={() => setFiltersOpen(open => !open)}>
+              <span>{t(lang, 'filters')} {hasActiveSubFilters && '•'}</span>
+              <span>{env} · {t(lang, rangeDays === 7 ? 'range7d' : rangeDays === 14 ? 'range14d' : 'rangeAll')} {filtersOpen ? '▴' : '▾'}</span>
+            </button>
+            {replay && <button type="button" className="compact-share" onClick={copyShareLink}>
+              {copiedLink ? t(lang, 'copiedLink') : t(lang, 'shareView')}
+            </button>}
+          </div>
+          <div className="filter-bar" id="global-filters" data-expanded={filtersOpen}>
             <div className="filter-group">
               <div className="segmented" role="group" aria-label={t(lang, 'filterRange')}>
                 <button className={rangeDays === 7 ? 'active' : ''} onClick={() => setRangeDays(7)}>{t(lang, 'range7d')}</button>
@@ -479,7 +531,7 @@ export function App() {
               {hasActiveSubFilters && (
                 <button className="btn ghost" onClick={resetFilters}>{t(lang, 'reset')}</button>
               )}
-              <button className="btn" onClick={copyShareLink}>
+              <button className="btn share-link" onClick={copyShareLink}>
                 {copiedLink ? t(lang, 'copiedLink') : t(lang, 'shareView')}
               </button>
               <button className="btn" disabled={exporting} onClick={exportDiagnosticSnapshot}>
@@ -489,21 +541,24 @@ export function App() {
             </div>
           </div>
 
+          {manualLink && <input className="manual-link" aria-label={t(lang, 'shareView')} readOnly value={manualLink}
+            autoFocus onFocus={e => e.currentTarget.select()} />}
           <main className="content">
-            {showPaths && <div className="impact-invite">
-              <strong>{lang === 'zh' ? '视频预取拖慢了首帧吗？' : 'Does prefetch delay playback?'}</strong>
-              {(['impact', 'waste'] as const).map(k => <button type="button" key={k} onClick={() => {
-                setFocus(undefined); setAppVersion('1.1.0'); setTab(k);
-              }}>{k === 'impact' ? (lang === 'zh' ? '比较按时播放率' : 'Compare on-time playback') : (lang === 'zh' ? '查找未播放的下载' : 'Find unused downloads')} ↗</button>)}
-            </div>}
             {showPaths && <PerformanceExamples key={platform + example} filters={filters} lang={lang} refreshTick={refreshTick}
               example={example} version={exampleVersion} onVersion={setExampleVersion}
-              onExample={key => {
-                if (key !== example) setExampleVersion('1.1.0');
-                setExample(key);
+              onExample={showExample}
+              onImpact={target => {
+                setFocus(undefined);
+                setScene('home_feed');
+                setAppVersion('1.1.0');
+                setTab(target);
+                window.scrollTo(0, 0);
               }}
               onInspect={inspectExample} onScenario={launchScenario} />}
-            {replay && !showPaths && !IS_DEMO_MODE && <button className="demo-back" onClick={() => launchScenario()}>← {t(lang, 'allExamples')}</button>}
+            {showPaths && <div className="replay-scope">
+              <h2>{t(lang, 'navOverview')}</h2>
+              <span>{t(lang, 'allVersions')} · {t(lang, 'allScenes')} · {t(lang, 'range14d')}</span>
+            </div>}
             {init.setup && <FirstEvent key={'receipt-' + platform + env} app={init.setup} platform={platform} lang={lang}
               dev={env === 'dev'} onDev={resetFilters} onReceipt={refreshAfterReceipt} refresh={refreshTick}
               onPolicy={() => {
@@ -517,7 +572,10 @@ export function App() {
             {tab === 'overview' && (
               <OverviewPage key={platform + env}
                 filters={filters}
-                releases={releases}
+                versions={versions}
+                comparison={comparison}
+                onComparison={setSelection}
+                tour={rollout}
                 refreshTick={refreshTick}
                 lang={lang}
                 onOpenIssue={openIssueDetail}
@@ -537,7 +595,8 @@ export function App() {
               />
             )}
             {tab === 'fluency' && (
-              <FluencyPage key={JSON.stringify(filters)} focus={activeFocus} filters={filters} refreshTick={refreshTick} lang={lang} />
+              <FluencyPage key={JSON.stringify(filters)} focus={activeFocus} filters={filters} refreshTick={refreshTick} lang={lang}
+                onInspectCpu={activeFocus === 'scroll' ? () => showExample('cpu', exampleVersion) : undefined} />
             )}
             {(tab === 'impact' || tab === 'waste') && <ImpactPage key={JSON.stringify(filters)} filters={filters} lang={lang}
               versions={versions} refreshTick={refreshTick} waste={tab === 'waste'} switchTab={setTab} />}
@@ -552,6 +611,7 @@ export function App() {
             )}
             {tab === 'diagnostics' && (
               <DiagnosticsPage focus={activeFocus}
+                onReviewFix={activeFocus === 'cpu' ? () => showExample('scroll', '1.2.0') : undefined}
                 filters={filters}
                 releases={releases}
                 refreshTick={refreshTick}

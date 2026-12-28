@@ -10,6 +10,7 @@ import type { CustomJourneyReport, DailyTrendPoint, FluencySceneReport, GlobalFi
 
 interface Props {
   focus?: Experience;
+  onInspectCpu?: () => void;
   filters: GlobalFilters;
   refreshTick: number;
   lang: Lang;
@@ -17,7 +18,7 @@ interface Props {
 
 const STAGE_PALETTE = ['#165dff', '#0fc6c2', '#722ed1', '#ff7d00', '#00b42a', '#f53f3f'];
 
-export function FluencyPage({ filters, refreshTick, lang, focus }: Props) {
+export function FluencyPage({ filters, refreshTick, lang, focus, onInspectCpu }: Props) {
   const [startup, setStartup] = useState<StartupReport | null>(null);
   const [launchTab, setLaunchTab] = useState<'cold' | 'warm' | 'hot'>('cold');
   const [scenes, setScenes] = useState<FluencySceneReport[]>([]);
@@ -591,7 +592,8 @@ export function FluencyPage({ filters, refreshTick, lang, focus }: Props) {
 
       {stallDrawer && (
         <div className="drawer-backdrop" onClick={() => setStallDrawer(null)}>
-          <div className="drawer" onClick={e => e.stopPropagation()}>
+          <div className="drawer" role="dialog" aria-label={t(lang, 'sameWindow')} onClick={e => e.stopPropagation()}
+            onKeyDown={e => { if (e.key === 'Escape') setStallDrawer(null); }}>
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
                 <h2 className="card-title">{lang === 'zh' ? '同一时间窗口的卡顿栈' : 'Same-Window Stall Stacks'} · {stallDrawer.scene}</h2>
@@ -599,7 +601,7 @@ export function FluencyPage({ filters, refreshTick, lang, focus }: Props) {
                   {filters.platform === 'ios' ? 'iOS' : 'Android'} · {filters.appVersion && `${filters.appVersion} · `}{stallDrawer.algorithm}
                 </div>
               </div>
-              <button className="btn" onClick={() => setStallDrawer(null)}>{lang === 'zh' ? '关闭' : 'Close'}</button>
+              <button className="btn" autoFocus onClick={() => setStallDrawer(null)}>{lang === 'zh' ? '关闭' : 'Close'}</button>
             </div>
             <div className="stall-metrics">
               <div className="kpi-card">
@@ -626,6 +628,9 @@ export function FluencyPage({ filters, refreshTick, lang, focus }: Props) {
                 </div>
               </div>
             ))}
+            {onInspectCpu && stallDrawer.scene === feed && <div className="case-actions">
+              <button type="button" className="btn primary" onClick={onInspectCpu}>{t(lang, 'inspectCpu')} →</button>
+            </div>}
           </div>
         </div>
       )}

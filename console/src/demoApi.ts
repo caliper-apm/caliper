@@ -1,4 +1,4 @@
-import { compareKey, sliceKey } from './demoScope.ts';
+import { compareKey, lookupDemoEvents, sliceKey, type DemoSessions } from './demoScope.ts';
 import type {
   AlertIncident,
   AlertRule,
@@ -72,7 +72,12 @@ interface DemoCompareBundle {
   compareHeap?: HeapCompareReport | null;
 }
 
-interface DemoPlatformData {
+interface DemoDiagnostics extends DemoSessions {
+  traceSpans?: Record<string, { trace_id: string; spans: SpanRecord[] }>;
+  otlpTraces?: Record<string, Record<string, unknown>>;
+}
+
+interface DemoPlatformData extends DemoDiagnostics {
   appId: string;
   dimensions: DimensionsResponse;
   releases: { releases: ReleaseRecord[] };
@@ -81,20 +86,17 @@ interface DemoPlatformData {
   alertRules: { rules: AlertRule[] };
   remoteLogTasks: { tasks: RemoteLogTask[] };
   remoteLogContents: Record<string, { task: RemoteLogTask; content: string }>;
-  slices: Record<string, DemoSlice>;
+  slices?: Record<string, DemoSlice>;
+  reportFiles?: Record<string, string>;
+  diagnosticsFile?: string;
   mcpResources: Record<string, import('./performanceExample.ts').MCPResources>;
   sliceFiles: Record<string, string>;
   compareFiles: Record<string, string>;
-  compares: Record<string, DemoCompareBundle>;
+  compares?: Record<string, DemoCompareBundle>;
   earlyDay: string;
   flamegraphs: Record<string, FlamegraphReport>;
-  traceSpans?: Record<string, { trace_id: string; spans: SpanRecord[] }>;
-  otlpTraces?: Record<string, Record<string, unknown>>;
   artifactsByTrigger?: Record<string, DiagnosticArtifactRecord[]>;
   artifactBlobs?: Record<string, { contentType: string; base64: string }>;
-  sessionsByUser: Record<string, SessionLookupResponse>;
-  sessionsByInstall: Record<string, SessionLookupResponse>;
-  sessionsById?: Record<string, SessionLookupResponse>;
 }
 
 export interface DemoSnapshot {
@@ -122,8 +124,11 @@ const auditOverlay: AuditLogEntry[] = [];
 function loadSnapshot(): Promise<DemoSnapshot> {
   if (!cachedPromise) {
     const base = import.meta.env.BASE_URL || '/';
-    const url = `${base.endsWith('/') ? base : `${base}/`}demo-snapshot.json`;
-    cachedPromise = fetch(url, { cache: 'no-cache' }).then(async (resp) => {
+    const prefix = base.endsWith('/') ? base : `${base}/`;
+    cachedPromise = fetch(prefix + 'demo-index.json', { cache: 'no-cache' }).then(async (resp) => {
+      if (resp.status === 404 || resp.headers.get('content-type')?.includes('text/html')) {
+        resp = await fetch(prefix + 'demo-snapshot.json', { cache: 'no-cache' });
+      }
       if (!resp.ok) {
         throw new Error(`Demo snapshot unavailable (HTTP ${resp.status})`);
       }
@@ -156,7 +161,8 @@ async function loadChunk<T>(file?: string): Promise<T> {
 
 async function pickSlice(p: DemoPlatformData, f: GlobalFilters): Promise<DemoSlice> {
   const key = sliceKey(f);
-  if (p.slices[key]) return p.slices[key];
+  if (p.slices?.[key]) return p.slices[key];
+  if (p.reportFiles?.[key]) return loadChunk<DemoSlice>(p.reportFiles[key]);
   const groupKey = sliceKey({ ...f, deviceModel: '', osVersion: '' });
   const group = await loadChunk<Record<string, DemoSlice>>(p.sliceFiles[groupKey]);
   if (!group[key]) throw new Error('Unknown device or OS in demo. Reset the filters to continue.');
@@ -178,7 +184,12 @@ function applyIssueOverlay(iss: IssueSummary): IssueSummary {
 
 async function pickCompare(p: DemoPlatformData, baseline: string, candidate: string, filters?: GlobalFilters) {
   const key = compareKey(baseline, candidate, p.earlyDay, filters);
-  return p.compares[key] ?? loadChunk<DemoCompareBundle>(p.compareFiles[key]);
+  return p.compares?.[key] ?? loadChunk<DemoCompareBundle>(p.compareFiles[key]);
+}
+
+async function diagnostics(platform: Platform): Promise<DemoDiagnostics> {
+  const data = (await loadSnapshot()).platforms[platform];
+  return data.diagnosticsFile ? loadChunk<DemoDiagnostics>(data.diagnosticsFile) : data;
 }
 
 function recordAudit(action: string, targetType: string, targetHash: string, reason: string, resultCount: number) {
@@ -332,8 +343,7 @@ export const demoApi = {
   },
 
   traceSpans: async (traceId: string, f: GlobalFilters, limit = 500): Promise<{ trace_id: string; spans: SpanRecord[] }> => {
-    const snap = await loadSnapshot();
-    const p = snap.platforms[f.platform];
+    const p = await diagnostics(f.platform);
     const hit = p.traceSpans?.[traceId];
     return { trace_id: traceId, spans: (hit?.spans ?? []).slice(0, limit) };
   },
@@ -411,35 +421,13 @@ export const demoApi = {
     params: { sessionId?: string; installHash?: string; userHash?: string; reason: string; platform?: Platform },
     _apiKey?: string,
   ): Promise<SessionLookupResponse> => {
-    const snap = await loadSnapshot();
-    const p = snap.platforms[params.platform || 'android'];
-    if (params.sessionId) {
-      const exactSession = p.sessionsById?.[params.sessionId];
-      if (exactSession) {
-        recordAudit('session_lookup', 'session_id', params.sessionId, params.reason, exactSession.events.length);
-        return { ...exactSession, reason: params.reason, actor: 'demo-visitor' };
-      }
-      const all = [...Object.values(p.sessionsByUser), ...Object.values(p.sessionsByInstall)]
-        .flatMap(s => s.events)
-        .filter(ev => !ev.session_id || ev.session_id === params.sessionId);
-      const dedup = Array.from(new Map(all.map(e => [e.event_id, e])).values());
-      recordAudit('session_lookup', 'session_id', params.sessionId, params.reason, dedup.length);
-      return {
-        target_type: 'session_id',
-        target_hash: params.sessionId,
-        reason: params.reason,
-        actor: 'demo-visitor',
-        events: dedup,
-      };
-    }
-    const isInstall = Boolean(params.installHash && !params.userHash);
-    const hash = (isInstall ? params.installHash : params.userHash) || '0000111122223333';
-    const map = isInstall ? p.sessionsByInstall : p.sessionsByUser;
-    const exact = map[hash] || Object.values(map)[0] || Object.values(p.sessionsByUser)[0];
-    const events = exact?.events ?? [];
-    recordAudit('session_lookup', isInstall ? 'install_hash' : 'user_hash', hash, params.reason, events.length);
+    const p = await diagnostics(params.platform || 'android');
+    const type = params.sessionId != null ? 'session_id' : params.userHash != null ? 'user_hash' : 'install_hash';
+    const hash = params.sessionId ?? params.userHash ?? params.installHash ?? '';
+    const events = lookupDemoEvents(p, type, hash);
+    recordAudit('session_lookup', type, hash, params.reason, events.length);
     return {
-      target_type: isInstall ? 'install_hash' : 'user_hash',
+      target_type: type,
       target_hash: hash,
       reason: params.reason,
       actor: 'demo-visitor',
@@ -486,18 +474,7 @@ export const demoApi = {
         return { contentType: saved.contentType, blob };
       }
     }
-    const body = JSON.stringify({
-      schema: 'caliper.layout_snapshot.v1',
-      masked: true,
-      pii_mode: 'zero_text_zero_image',
-      screen: 'demo_screen',
-      root: { class: 'DemoRootView', id: 'root_container', bounds: [0, 0, 1080, 2400], masked: true, children: [] },
-    });
-    return {
-      contentType: 'application/json',
-      blob: new Blob([body], { type: 'application/json' }),
-      text: body,
-    };
+    throw new Error('This artifact is unavailable in the demo snapshot.');
   },
 
   auditLogs: async (_apiKey?: string): Promise<{ audit_logs: AuditLogEntry[] }> => {
@@ -612,9 +589,8 @@ export const demoApi = {
   },
 
   otlpExportTraces: async (f: GlobalFilters, traceId?: string, _limit = 100): Promise<Record<string, unknown>> => {
-    const snap = await loadSnapshot();
-    const map = snap.platforms[f.platform].otlpTraces ?? {};
-    if (traceId && map[traceId]) return map[traceId];
+    const map = (await diagnostics(f.platform)).otlpTraces ?? {};
+    if (traceId) return map[traceId] ?? { resourceSpans: [] };
     return Object.values(map)[0] ?? { resourceSpans: [] };
   },
 

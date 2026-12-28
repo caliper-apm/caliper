@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
-import { api } from '../api.ts';
+import { api, IS_DEMO_MODE } from '../api.ts';
 import { EChart } from '../components/EChart.tsx';
 import { formatQuantile, formatTime, formatValue, missingLabel } from '../format.ts';
 import { t, type Lang } from '../i18n.ts';
@@ -20,6 +20,7 @@ import type {
 
 interface Props {
   focus?: import('../demoScope.ts').Experience;
+  onReviewFix?: () => void;
   filters: GlobalFilters;
   releases: ReleaseRecord[];
   refreshTick: number;
@@ -117,7 +118,7 @@ function buildWaterfallTree(spans: SpanRecord[]): { items: WaterfallItem[]; trac
   return { items, traceStartMs, traceSpanMs };
 }
 
-export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, initialTarget, onClearInitialTarget, onMutated }: Props) {
+export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, initialTarget, onClearInitialTarget, onMutated, onReviewFix }: Props) {
   const [profiles, setProfiles] = useState<CPUProfileRecord[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [flamegraph, setFlamegraph] = useState<FlamegraphReport | null>(null);
@@ -139,6 +140,7 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
   const [lookupHash, setLookupHash] = useState('0000111122223333');
   const [lookupReason, setLookupReason] = useState('');
   const [lookupResult, setLookupResult] = useState<SessionLookupResponse | null>(null);
+  const lookupRequest = useRef(0);
   const [timelineKindFilter, setTimelineKindFilter] = useState<string>('all');
 
   // Remote log retrieval tasks
@@ -163,6 +165,12 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
     );
     onClearInitialTarget?.();
   }, [initialTarget]);
+
+  useEffect(() => {
+    lookupRequest.current++;
+    setLookupResult(null);
+    setTimelineKindFilter('all');
+  }, [lookupHash, lookupType, filters.platform]);
 
   const filteredTimelineEvents = useMemo(() => {
     const evs = lookupResult?.events ?? [];
@@ -283,6 +291,8 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
 
   async function runSessionLookup(e: FormEvent) {
     e.preventDefault();
+    const request = ++lookupRequest.current;
+    setLookupResult(null);
     setError('');
     setStatusMsg('');
     try {
@@ -295,11 +305,14 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
             reason: lookupReason.trim(),
             platform: filters.platform,
           });
+      if (request !== lookupRequest.current) return;
       setLookupResult(res);
-      setStatusMsg(`${lang === 'zh' ? '已记录强审计追查日志' : 'Audited lookup recorded'}: ${res.target_type}=${res.target_hash} (${res.events.length} events)`);
+      if (!IS_DEMO_MODE) {
+        setStatusMsg(`${lang === 'zh' ? '已记录强审计追查日志' : 'Audited lookup recorded'}: ${res.target_type}=${res.target_hash} (${res.events.length} events)`);
+      }
       onMutated();
     } catch (err) {
-      setError(String(err));
+      if (request === lookupRequest.current) setError(String(err));
     }
   }
 
@@ -399,7 +412,7 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
       {error && <div className="banner red"><span>{error}</span></div>}
       {statusMsg && <div className="banner green"><span>{statusMsg}</span></div>}
 
-      <div className="card">
+      <div className="card cpu-profile">
         <div className="card-header">
           <div>
             <h2 className="card-title">{t(lang, 'flameTitle')}</h2>
@@ -433,14 +446,14 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
               </span>
             </div>
 
-            <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 6, background: '#141923', color: '#e5e7eb', fontSize: 12 }}>
+            <div className="flame-details">
               {hoveredNode ? (
                 <span className="mono">
                   <strong style={{ color: '#6aa1ff' }}>{hoveredNode.name}</strong> — Total: <strong>{hoveredNode.total_pct.toFixed(1)}%</strong> ({hoveredNode.total_samples}) · Self: <strong style={{ color: '#ff9a2e' }}>{hoveredNode.self_pct.toFixed(1)}%</strong> ({hoveredNode.self_samples})
                 </span>
               ) : (
-                <span style={{ color: '#86909c' }}>
-                  {lang === 'zh' ? '悬停帧块查看精确 Self / Total CPU 占比；点击帧块钻取子树。' : 'Hover a frame for self/total CPU share; click to zoom subtree.'}
+                <span>
+                  {lang === 'zh' ? '选择帧块查看函数采样占比，点击可放大调用路径。' : 'Select a frame to check its sample share. Click to zoom.'}
                 </span>
               )}
             </div>
@@ -450,7 +463,8 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
                 <button
                   key={`${bar.row}-${bar.xPct}-${idx}`}
                   type="button"
-                  onClick={() => setZoomRoot(bar.node)}
+                  onClick={() => { setHoveredNode(bar.node); setZoomRoot(bar.node); }}
+                  onFocus={() => setHoveredNode(bar.node)}
                   onMouseEnter={() => setHoveredNode(bar.node)}
                   title={`${bar.node.name} | total ${bar.node.total_pct}% | self ${bar.node.self_pct}%`}
                   style={{
@@ -473,7 +487,7 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
                     cursor: 'pointer',
                   }}
                 >
-                  {bar.node.name} ({bar.node.total_pct}%)
+                  {bar.node.name.replace(/^com\.caliper\.demo\.feed\./, '')} ({bar.node.total_pct}%)
                 </button>
               ))}
             </div>
@@ -481,6 +495,10 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
         ) : (
           <div className="empty">{lang === 'zh' ? '当前筛选条件下暂无 CPU 火焰图样本。' : 'No CPU profiles in current scope.'}</div>
         )}
+        {onReviewFix && <div className="example-footer">
+          <span>{t(lang, 'cpuNote')}</span>
+          <div className="case-actions"><button type="button" className="btn primary" onClick={onReviewFix}>{t(lang, 'reviewFix')} →</button></div>
+        </div>}
       </div>
 
       {spanMetrics.length > 0 && (
@@ -795,7 +813,8 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
           <div className="card-header">
             <div>
               <h2 className="card-title">{t(lang, 'uidTitle')}</h2>
-              <p className="card-sub">{lang === 'zh' ? '仅接受非 PII 哈希 · 强制工单原因 · Fail-Closed 写入安全审计日志' : 'Hex hash only · mandatory ticket reason · fail-closed audit log'}</p>
+              <p className="card-sub">{IS_DEMO_MODE ? t(lang, 'demoAudit') :
+                lang === 'zh' ? '仅接受非 PII 哈希 · 强制工单原因 · Fail-Closed 写入安全审计日志' : 'Hex hash only · mandatory ticket reason · fail-closed audit log'}</p>
             </div>
             <span className="badge amber">RBAC + Audit</span>
           </div>
@@ -839,7 +858,7 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
             </div>
             <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button className="btn primary" type="submit">{lang === 'zh' ? '执行强审计单点追查' : 'Run Audited Lookup'}</button>
-              {lookupResult && (
+              {!!lookupResult?.events.length && (
                 <button
                   type="button"
                   className="btn"
@@ -850,7 +869,8 @@ export function DiagnosticsPage({ focus, filters, releases, refreshTick, lang, i
               )}
             </div>
           </form>
-          {lookupResult && (
+          {IS_DEMO_MODE && lookupResult?.events.length === 0 ?
+            <div className="empty" role="status">{t(lang, 'demoNoMatch')}</div> : lookupResult && (
             <>
               <div className="sub-tabs" style={{ marginBottom: 10 }}>
                 {[

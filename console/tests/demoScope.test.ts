@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareKey, readDemoVersion, readExperience, scenarioTarget, sliceKey } from '../src/demoScope.ts';
-import type { GlobalFilters } from '../src/types.ts';
+import {
+  compareKey, demoVersions, lookupDemoEvents, readComparison, readDemoVersion, readExperience,
+  resolveComparison, rolloutComparison, scenarioTarget, sliceKey, writeComparison,
+} from '../src/demoScope.ts';
+import type { GlobalFilters, SessionLookupResponse, SessionTimelineEvent } from '../src/types.ts';
 
 const f: GlobalFilters = { platform: 'android', env: 'prod', appVersion: '1.1.0', adapter: 'flutter', scene: 'flutter_catalog',
   deviceModel: 'Pixel 8', osVersion: 'Android 14', rangeDays: 7 };
@@ -19,6 +22,44 @@ test('the three examples select the correct build, platform and frame algorithm'
   assert.equal(scenarioTarget('flutter', 'android')?.adapter, 'flutter');
   assert.equal(scenarioTarget('release', 'ios')?.adapter, 'native');
   assert.equal(scenarioTarget('unknown', 'android'), null);
+});
+
+test('shared gate links preserve canary dates, fixes and reversed version pairs', () => {
+  const versions = [...demoVersions];
+  const keys = ['early', 'regression', 'fixed'] as const;
+  for (const stage of keys) {
+    const url = new URLSearchParams({ tour: 'release', platform: 'ios' });
+    const selection = rolloutComparison(stage);
+    writeComparison(url, selection);
+    const reopened = resolveComparison(readComparison(new URLSearchParams(url.toString())), versions, true);
+    assert.deepEqual(reopened, selection);
+    assert.equal(compareKey(reopened.baseline, reopened.candidate, '2026-12-08', {
+      ...f, adapter: 'native', rangeDays: 14, endDayUtc: reopened.early ? '2026-12-08' : '2026-12-17',
+    }), 'native:1.0.0->' + (stage === 'fixed' ? '1.2.0' : '1.1.0') + (stage === 'early' ? '@early' : ''));
+  }
+  const reverse = { baseline: '1.2.0', candidate: '1.0.0', early: false };
+  const params = new URLSearchParams();
+  writeComparison(params, reverse);
+  assert.deepEqual(resolveComparison(readComparison(params), versions, false), reverse);
+  assert.deepEqual(resolveComparison(rolloutComparison('early'), versions, false), rolloutComparison('regression'));
+  assert.deepEqual(resolveComparison({ ...reverse, baseline: 'unknown' }, versions, true), rolloutComparison('regression'));
+  assert.deepEqual(readComparison(new URLSearchParams('tour=release&stage=fixed')), rolloutComparison('fixed'));
+});
+
+test('a lookup never substitutes the first demo user, another target type or an untagged session', () => {
+  const row: SessionTimelineEvent = { event_id: 'one', session_id: 's', occurred_at_ms: 1, platform: 'android',
+    env: 'prod', app_id: 'test', app_version: '1', build_number: '1', kind: 'startup', summary: 'startup', install_hash: 'i' };
+  const user: SessionLookupResponse = { target_type: 'user_hash', target_hash: 'u', reason: 'test', actor: 'test',
+    events: [row, { ...row, event_id: 'two', session_id: undefined }] };
+  const data = { sessionsByUser: { u: user }, sessionsByInstall: { i: { ...user, target_hash: 'i', events: [row] } } };
+  for (const type of ['user_hash', 'install_hash', 'session_id'] as const) {
+    for (const key of ['', 'other', 'constructor']) assert.deepEqual(lookupDemoEvents(data, type, key), []);
+  }
+  assert.deepEqual(lookupDemoEvents(data, 'user_hash', 'u'), user.events);
+  assert.deepEqual(lookupDemoEvents(data, 'install_hash', 'u'), []);
+  assert.deepEqual(lookupDemoEvents(data, 'install_hash', 'i'), [row]);
+  assert.deepEqual(lookupDemoEvents(data, 'session_id', 's'), [row]);
+  assert.deepEqual(lookupDemoEvents({ ...data, sessionsById: { s: { ...user, events: [] } } }, 'session_id', 's'), []);
 });
 
 test('demo overview links select a known interaction and version without overriding legacy links', () => {
