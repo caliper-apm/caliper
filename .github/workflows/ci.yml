@@ -5,14 +5,39 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ios_runner:
+        description: macOS runner for the full iOS suite
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15-intel
 
 jobs:
   cleanroom-guard:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Run Clean-Room & Secret Guard
         run: ./scripts/cleanroom-guard.sh
+      - name: Test CI scope rules
+        run: ./scripts/test-ci-scope.sh
+      - name: Detect documentation-only changes
+        id: scope
+        if: github.event_name != 'workflow_dispatch'
+        # Compare the complete push or the PR merge result against its base.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: ./scripts/ci-scope.sh "$BASE_SHA" | tee -a "$GITHUB_OUTPUT"
 
   readme:
     name: README links and six-language onboarding facts
@@ -36,6 +61,8 @@ jobs:
         run: uv run scripts/check-readme-facts.py --self-test
 
   server-and-cli-go:
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +94,8 @@ jobs:
           ./demo-app/chaos-lab/run-chaos-e2e.sh
 
   sdk-react-native:
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +111,8 @@ jobs:
           python3 scripts/check-adapter-packages.py --rn-tarball "$RUNNER_TEMP/$archive"
 
   sdk-flutter:
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +136,8 @@ jobs:
           flutter test
 
   console-web:
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -122,9 +155,9 @@ jobs:
         run: bash scripts/check-rn-consumer.sh
 
   sdk-ios-swift:
-    # Use macos-15-intel to avoid GitHub-hosted macOS arm64 pool queue starvation while still
-    # executing the full Swift Package & C Mach/signal golden contract test suite on macOS 15.
-    runs-on: macos-15-intel
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
+    runs-on: ${{ inputs.ios_runner || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
       - name: Run Swift Package golden contract tests
@@ -167,6 +200,8 @@ jobs:
           retention-days: 7
 
   sdk-android-kotlin:
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -203,6 +238,8 @@ jobs:
           fi
 
   ci-build-plugins:
+    needs: cleanroom-guard
+    if: needs.cleanroom-guard.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -23,6 +23,18 @@ The link checker scans local Markdown, anchors and images. Add `--external` to l
 
 When a verified release or translation changes these facts, update the affected pages and the corresponding expectations in [the checker](scripts/check-readme-facts.py) together. Verify public downloads before recommending a new version. The checks do not contact registries or assess translation quality.
 
+## CI coverage
+
+Every push to `main` and every pull request runs the clean-room guard and the README checks.
+The [scope check](scripts/ci-scope.sh) skips the seven build and test jobs in `ci.yml` only
+when the entire change consists of root Markdown, Markdown under `docs/`, PNGs under
+`docs/assets/` or the two README checkers. Package documentation, workflow edits, mixed
+changes and unavailable or empty diffs get the full suite. Docker E2E runs independently.
+
+To run all checks in `ci.yml` on demand, choose **Actions → CI → Run workflow**.
+The iOS job defaults to `macos-26` (Apple silicon). If no runner picks it up, select
+`macos-15-intel` in a new manual run to execute the same tests on Intel.
+
 ## Local Verification Checklist
 
 ```bash
