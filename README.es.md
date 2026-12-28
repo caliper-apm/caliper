@@ -2,9 +2,12 @@
 
 # Caliper APM
 
-**APM móvil de código abierto y alojamiento propio para Android, iOS, React Native y Flutter.**
+**APM móvil de código abierto para analizar y mejorar la experiencia real de los usuarios.**
 
-Investiga cierres, tirones y picos de memoria. Verifica la corrección antes de ampliar el despliegue.
+Mide la estabilidad, la latencia, el consumo de recursos y la tasa de éxito de las acciones clave.<br>
+Analiza pilas de llamadas, gráficos de llamas y sesiones. Compara versiones para verificar las mejoras.
+
+Android · iOS · React Native · Flutter · Alojamiento propio
 
 **[Abrir la demo](https://caliper-apm.github.io/caliper/?lang=es&theme=dark)** · [Instalar el SDK](#instalar-el-sdk) · [Enviar el primer evento (EN)](docs/first-event.md) · [Alojar Caliper (EN)](docs/self-hosting.md)
 
@@ -17,34 +20,46 @@ Investiga cierres, tirones y picos de memoria. Verifica la corrección antes de 
 
 </div>
 
+**«Desde la actualización, la lista de inicio va a tirones».** ¿Cómo investigarlo sin el móvil del usuario si en el tuyo no ocurre?
+
+Compara la fluidez por versión, pantalla y modelo de dispositivo. En este ejemplo simulado de Android, el porcentaje de fotogramas lentos en la pantalla de inicio subió del **1,71 %** al **3,73 %**.
+
+[![El hilo principal decodifica una imagen al mostrar una fila. Los fotogramas lentos pasaron del 1,71 % al 3,73 % y bajaron al 1,55 % tras la corrección.](docs/assets/investigations/scroll-es.png)](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll)
+
+La pila del hilo principal capturada durante la pausa muestra que `onBindViewHolder` llamó a `decodeSync`. Revisa `FeedImageDecoder.kt:92` para comprobar si se decodifican imágenes de forma síncrona al mostrar cada fila. Tras la corrección, el porcentaje de fotogramas lentos bajó al **1,55 %**.
+
+**[Ver la pila de Android](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll)** · [Ver la pila de iOS](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll&platform=ios) · [Consultar las muestras de CPU](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=cpu)
+
 ## ¿Qué puedes investigar con Caliper?
 
-Abre un caso en la demo de solo lectura con 14 días de tráfico simulado.
+Elige un síntoma para abrir la vista correspondiente. La demo de solo lectura muestra 14 días de tráfico simulado. Los tiempos de la tabla corresponden a la versión `1.1.0` de Android.
 
-| Caso | Qué verás en la consola |
+| Síntoma o pregunta | Qué puedes comprobar |
 | --- | --- |
-| [¿Qué pasó antes del cierre?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=crash) | La pila de llamadas y los eventos previos de la sesión |
-| [¿Por qué hay tirones?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll) | La línea de código en la pila del hilo principal durante la pausa |
-| [¿Cuándo está lista la pantalla?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=load) | Tiempo hasta la primera visualización y la carga completa, con cobertura |
-| [¿Por qué tarda en actualizarse?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=refresh) | Tiempo de red, análisis del JSON, precarga de imágenes y cambios en la lista |
-| [¿Fallo con HTTP 200?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=business) | Errores HTTP, de análisis y de negocio tras los reintentos |
-| [¿Qué retiene la memoria?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=memory) | Referencias de la sonda y memoria retenida por versión |
-| [¿Qué consume CPU?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=cpu) | Uso de CPU del proceso y rutas más frecuentes en el gráfico de llamas |
-| [¿Qué agota la batería?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=power) | CPU, tráfico y temperatura en segundo plano · **Solo en código fuente** |
-| [¿Cuántos datos de vídeo se desperdician?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Inicios de reproducción a tiempo y descargas sin usar · **Solo en código fuente** |
-| [¿Ampliar el despliegue?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=release) | Tamaño de las muestras y motivos para aprobar o frenar el despliegue |
+| [Hay tirones desde la actualización.](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll) | Compara los fotogramas lentos por versión y consulta la pila del hilo principal capturada durante una pausa. |
+| [La pantalla aparece, pero el contenido tarda.](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=load) | Compara el P90 de la primera visualización (503 ms) con el de la carga completa (1.213 ms). Revisa la cobertura de las mediciones. |
+| [La petición es rápida. ¿Por qué tarda en actualizarse la lista?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=refresh) | El P90 fue de 94 ms para la petición y de 265 ms para el análisis del JSON. Revisa también la precarga de imágenes y la actualización de la lista. |
+| [La operación falló pese al HTTP 200.](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=business) | Distingue los errores HTTP, de análisis y de negocio que comunica la app tras los reintentos. |
+| [La caché de imágenes sigue creciendo.](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=memory) | Sigue las referencias de la sonda de memoria y compara la memoria retenida por versión. |
+| [El uso de CPU se dispara al desplazar la lista.](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=cpu) | Compara el uso de CPU del proceso con las llamadas más frecuentes del gráfico de llamas nativo. |
+| [¿Qué pasó justo antes del cierre?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=crash) | Contrasta la pila de llamadas con los eventos registrados en la sesión. |
+| [La batería se agota en segundo plano.](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=power) | Revisa CPU, tráfico, ubicación, bloqueos de activación y temperatura. **Solo en código fuente** |
+| [¿Cuántos datos de vídeo se desperdician?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Compara los inicios de reproducción a tiempo con las descargas sin usar. **Solo en código fuente** |
+| [¿Funcionó la corrección? ¿Ampliamos el despliegue?](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=release) | Compara las versiones, el tamaño de las muestras y los motivos para aprobar o frenar el despliegue. |
 
 [Analizar fotogramas de Flutter](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=flutter) · [Investigar con MCP](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=mcp) · [Comparar los cuatro SDK (EN)](docs/sdk-capabilities.md)
 
 ## Tres casos para comprobar una corrección
 
-Compara tres versiones de la app de ejemplo para Android. La `1.0.0` sirve de referencia, la `1.1.0` introduce la regresión y la `1.2.0` la corrige. El servidor agrupa los eventos recibidos por `/v1/ingest` en una instantánea. [Analiza tu propia app](#local-demo).
+Los datos simulados de la app de ejemplo para Android cubren tres versiones. La `1.0.0` sirve de referencia, la `1.1.0` introduce la regresión y la `1.2.0` la corrige. [Analiza tu propia app](#local-demo).
 
-### ¿Por qué se entrecorta la lista de inicio?
+<a id="por-qué-se-entrecorta-la-lista-de-inicio"></a>
 
-Con el mismo algoritmo `android_frame_metrics_deadline` en `home_feed`, el porcentaje de fotogramas lentos bajó del **3,73 %** en la versión 1.1.0 al **1,55 %** en la 1.2.0. La pila apunta a `FeedImageDecoder.kt:92`. Comprueba si el hilo principal decodifica imágenes al mostrar cada fila. [Ver la pila de iOS](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll&platform=ios).
+### ¿Por qué revisar primero la decodificación de imágenes?
 
-[![Pila del hilo principal durante la pausa y porcentaje de fotogramas lentos por versión](docs/assets/investigations/scroll-es.png)](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll)
+La pila del hilo principal durante la pausa apunta a `FeedImageDecoder.kt:92`. En el [perfil de CPU de la versión afectada](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=cpu), el decodificador también aparece en 58 de 100 muestras nativas. Comprueba si esa llamada bloquea el hilo principal al desplazar la lista.
+
+Al [comparar las tres versiones](https://caliper-apm.github.io/caliper/?lang=es&theme=dark&tour=scroll), usa la misma pantalla (`home_feed`) y la misma métrica (`android_frame_metrics_deadline`). El porcentaje de fotogramas lentos bajó del **3,73 %** en la versión `1.1.0` al **1,55 %** en la `1.2.0`.
 
 ### ¿Por qué llegó la caché de imágenes a 112 MiB?
 

@@ -2,11 +2,14 @@
 
 # Caliper APM
 
-**Open-source, self-hosted mobile APM for Android, iOS, React Native and Flutter.**
+**Open-source mobile APM for real user monitoring and performance diagnostics.**
 
-Investigate crashes, slow frames and memory spikes. Compare builds before expanding a rollout.
+Track stability, responsiveness, resource usage and success rates for key user actions.<br>
+Investigate issues with stack samples, flamegraphs and session timelines. Compare releases to verify fixes.
 
-**[Explore the demo](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · [Install an SDK](#install-an-sdk) · [Send your first event](docs/first-event.md) · [Self-host](docs/self-hosting.md)
+Self-hosted · Android · iOS · React Native · Flutter
+
+**[Demo overview](https://caliper-apm.github.io/caliper/?lang=en&theme=dark)** · [Install an SDK](#install-an-sdk) · [Send your first event](docs/first-event.md) · [Self-host](docs/self-hosting.md)
 
 [![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
@@ -17,37 +20,49 @@ Investigate crashes, slow frames and memory spikes. Compare builds before expand
 
 </div>
 
+**“The feed started stuttering after the update.”** Where do you start when you can’t reproduce it locally or access the user’s phone?
+
+Compare frame timing by release, screen and device model. In this simulated Android example, the share of janky frames on the home feed rose from **1.71%** to **3.73%**.
+
+[![The main thread calls decodeSync while binding a row. Janky frames on the home feed rose from 1.71% to 3.73% and fell to 1.55% after the fix.](docs/assets/investigations/scroll-en.png)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll)
+
+A main-thread stack sampled during a stall shows `onBindViewHolder` calling `decodeSync`. Check `FeedImageDecoder.kt:92` for synchronous image decoding while binding a row. After the fix, the share of janky frames fell to **1.55%**.
+
+**[Inspect the Android stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll)** · [See the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios) · [Check the CPU samples](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu)
+
 <a id="mobile-sdk-capabilities-matrix"></a>
 <a id="explore-another-investigation"></a>
 
 ## What can you investigate with Caliper?
 
-Pick a question to explore 14 days of simulated traffic in the read-only demo.
+Choose a scenario in the read-only demo. It uses 14 days of simulated traffic. The timings below come from Android build `1.1.0`.
 
-| Try a scenario | What to look for |
+| Where to start | What to check |
 | --- | --- |
-| [What led up to a crash?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) | Match the symbolicated stack to events in the session timeline. |
-| [Why does scrolling stutter?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll) | Find the source line in a main-thread stack sampled during a stall. |
-| [When is the screen ready?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | Compare first and full display times and check reporting coverage. |
-| [What slows down a refresh?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=refresh) | Compare request, JSON decoding, image prefetch and list update times. |
-| [Why did the action fail after HTTP 200?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=business) | Separate HTTP, parsing and business errors after retries. |
-| [What keeps images in memory?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory) | Follow the heap probe’s references and compare retained bytes. |
-| [Which functions use CPU?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu) | Check process CPU trends and find hot paths in a native flamegraph. |
-| [What could be draining the battery?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=power) | Check background CPU, traffic and heat. **Source preview** |
-| [How much video data goes unused?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Compare on-time playback with wasted downloads. **Source preview** |
-| [Is it safe to roll out?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) | Check sample sizes and the reasons behind the release gate verdict. |
+| [Scrolling got choppy after an update.](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll) | Compare janky frames across releases and inspect a main-thread stack sampled during a stall. |
+| [The screen appears, but the content takes a while.](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=load) | Compare first display (503 ms at P90) with full display (1,213 ms at P90). Check how many loads reported full display. |
+| [The request is fast. Why is refresh slow?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=refresh) | Network P90 was 94 ms and JSON decoding P90 was 265 ms. Inspect image prefetch and list updates too. |
+| [The action failed despite HTTP 200.](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=business) | Separate HTTP, parsing and app-reported business errors after retries. |
+| [The image cache keeps growing.](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=memory) | Follow references from a heap probe and compare retained bytes across builds. |
+| [CPU use spikes while scrolling.](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu) | Compare process CPU usage with hot paths in a native flamegraph. |
+| [What happened just before the crash?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=crash) | Match the symbolicated stack to recorded events in the session timeline. |
+| [The battery drains in the background.](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=power) | Check background CPU, traffic, location use, wake locks and heat. **Source preview** |
+| [How much prefetched video went unused?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Compare on-time playback with wasted downloads. **Source preview** |
+| [Did the fix work? Can we roll it out?](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=release) | Compare the baseline and candidate. Check sample sizes and the release gate’s verdict. |
 
 [Inspect Flutter frames](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=flutter) · [Investigate with MCP](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=mcp) · [Compare all four SDKs](docs/sdk-capabilities.md)
 
 ## Three investigations across releases
 
-Compare the Android demo app’s baseline (`1.0.0`), regression (`1.1.0`) and fix (`1.2.0`). The server aggregates events sent through `/v1/ingest` into the demo snapshot. [Run locally](#local-demo) to analyze your own app.
+These examples use simulated data from three Android demo builds. Compare `1.0.0` (baseline), `1.1.0` (regression) and `1.2.0` (fix). [Try it with your own app](#local-demo).
 
-### Why did the home feed stutter?
+<a id="why-did-the-home-feed-stutter"></a>
 
-On `home_feed` the share of janky frames fell from **3.73% in 1.1.0 to 1.55% in 1.2.0** using `android_frame_metrics_deadline` for both builds. A stall sample points to `FeedImageDecoder.kt:92`. Check whether binding a row decodes images on the main thread. [Inspect the iOS stack](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll&platform=ios).
+### Why investigate image decoding first?
 
-[![Main-thread stack during a stall and the janky frame rate across three builds](docs/assets/investigations/scroll-en.png)](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll)
+A main-thread sample during a stall points to `FeedImageDecoder.kt:92`. In the [CPU profile of the affected build](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=cpu), the decoder also appears in 58 of 100 native samples. Check the caller at `FeedAdapter.kt:148` to see when binding a row triggers synchronous decoding.
+
+To verify the fix, compare the same screen (`home_feed`) using the same frame metric (`android_frame_metrics_deadline`). The share of janky frames fell from **3.73%** in `1.1.0` to **1.55%** in `1.2.0`. [Compare all three builds](https://caliper-apm.github.io/caliper/?lang=en&theme=dark&tour=scroll).
 
 ### Why did the image cache grow to 112 MiB?
 

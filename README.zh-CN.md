@@ -2,11 +2,14 @@
 
 # Caliper APM
 
-**开源、可自托管的移动端 APM，支持 Android、iOS、React Native 和 Flutter。**
+**面向真实用户体验的移动端性能监控与诊断平台**
 
-排查崩溃、卡顿、资源消耗和业务失败，对比修复前后的表现，判断新版本能否放量。
+持续监测应用稳定性、响应速度、资源消耗和关键业务操作的成功率。<br>
+结合采样栈、火焰图和会话时间线排查线上问题，对比不同版本验证优化效果。
 
-**[在线演示](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · [安装 SDK](#安装-sdk) · [接收首条事件](docs/first-event.zh-CN.md) · [自托管部署](docs/self-hosting.md)
+开源自托管 · Android · iOS · React Native · Flutter
+
+**[演示总览](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark)** · [安装 SDK](#安装-sdk) · [接收首条事件](docs/first-event.zh-CN.md) · [自托管部署](docs/self-hosting.md)
 
 [![License file](https://img.shields.io/badge/License-view%20text-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/caliper-apm/caliper?color=165dff)](https://github.com/caliper-apm/caliper/releases)
@@ -17,37 +20,49 @@
 
 </div>
 
+**“更新后，刷首页偶尔会卡一下。”** 拿不到用户的手机，本地也复现不了，怎么查？
+
+先按版本、页面和机型查看卡顿分布。在这个 Android 模拟案例中，首页的卡顿帧占比从 **1.71%** 升至 **3.73%**。
+
+[![首页卡顿帧占比从 1.71% 升至 3.73%，修复后降至 1.55%。卡顿时段的主线程栈显示列表绑定调用了同步图片解码](docs/assets/investigations/scroll-zh.png)](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll)
+
+卡顿时的主线程采样栈显示，`onBindViewHolder` 调用了 `decodeSync`。从 `FeedImageDecoder.kt:92` 查起，看看列表绑定时是否在主线程同步解码图片。修复版的卡顿帧占比降至 **1.55%**。
+
+**[Android 采样栈](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll)** · [iOS 采样栈](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll&platform=ios) · [对照 CPU 采样](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=cpu)
+
 <a id="移动端核心能力全景"></a>
 <a id="继续排查其他问题"></a>
 
 ## Caliper 能帮你解决哪些问题？
 
-点击问题，直接打开对应的控制台视图。只读演示使用 14 天模拟数据。
+点击问题，打开对应的控制台视图。只读演示使用 14 天模拟数据，表中耗时来自 Android 问题版 `1.1.0`。
 
-| 在线示例 | 在控制台看什么 |
+| 排查场景 | 在控制台查什么 |
 | --- | --- |
-| [崩溃前发生了什么？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash) | 对照还原后的异常堆栈，回看崩溃前的会话时间线 |
-| [列表滑动为什么卡？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll) | 查看卡顿时段的主线程采样栈，定位到源码行 |
-| [启动后多久能看到首页？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=load) | 对比页面首次显示、完整显示的耗时和上报覆盖率 |
-| [刷新慢在哪一步？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=refresh) | 分阶段比较网络请求、JSON 解析、图片预取和列表更新耗时 |
-| [请求成功，操作却失败？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=business) | 区分 HTTP、解析和业务错误，按重试后的最终结果统计 |
-| [谁在占用内存？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=memory) | 沿堆探针记录的引用链查找持有者，比较各版保留内存 |
-| [哪些函数占用 CPU？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=cpu) | 对照进程 CPU 趋势和原生火焰图，找出采样最集中的调用路径 |
-| [后台为什么还在耗电？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=power) | 对照后台 CPU、流量、定位、唤醒锁和发热情况 · **源码预览** |
-| [视频预取浪费了多少流量？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 对照按时播放率和未使用的下载量 · **源码预览** |
-| [新版本可以放量吗？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=release) | 对比基线和候选版本，查看发布门禁的判断依据和样本量 |
+| [更新后，刷列表变卡了？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll) | 比较各版本的卡顿帧占比，查看同一时段采到的主线程栈 |
+| [首页出来了，内容还在加载？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=load) | 对比首次显示和完整显示的 P90（503 ms 和 1,213 ms），核对上报覆盖率 |
+| [请求很快，刷新为什么还慢？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=refresh) | 分阶段看耗时。网络请求 P90 为 94 ms，JSON 解析 P90 为 265 ms，还可检查图片预取和列表更新 |
+| [HTTP 200，操作却失败了？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=business) | 按重试后的最终结果区分 HTTP 错误、解析失败和应用标记的业务失败 |
+| [图片缓存怎么越用越大？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=memory) | 沿堆探针记录的引用链查找持有者，对比各版保留内存 |
+| [滑动时，谁在占用 CPU？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=cpu) | 对照进程 CPU 趋势和原生火焰图，找出采样最集中的调用路径 |
+| [闪退前，用户做了什么？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=crash) | 对照还原后的异常堆栈，查看崩溃前会话时间线中记录的操作和事件 |
+| [退到后台还在耗电？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=power) | 对照后台 CPU、流量、定位、唤醒锁和发热情况 · **源码预览** |
+| [视频预取浪费了多少流量？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 对比按时播放率和未使用的下载量 · **源码预览** |
+| [修复版可以继续放量吗？](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=release) | 比较基线版和候选版，核对样本量与发布门禁的判断依据 |
 
 [Flutter 帧分析](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=flutter) · [用 MCP 复查](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=mcp) · [四端能力对照](docs/sdk-capabilities.zh-CN.md)
 
 ## 从问题版到修复版
 
-下面对比 Android 示例应用的基线版 `1.0.0`、问题版 `1.1.0` 和修复版 `1.2.0`。演示数据经 `/v1/ingest` 上报，由服务端汇总成快照。分析自己的应用请先[在本地启动采集器](#local-demo)。
+用 Android 模拟数据对比基线版 `1.0.0`、问题版 `1.1.0` 和修复版 `1.2.0`。[用自己的应用验证](#local-demo)
 
-### 首页列表为什么卡？
+<a id="首页列表为什么卡"></a>
 
-在 `home_feed` 使用相同的 `android_frame_metrics_deadline` 算法，卡顿帧占比从 1.1.0 的 **3.73%** 降至 1.2.0 的 **1.55%**。采样栈指向 `FeedImageDecoder.kt:92`，可以先查列表绑定时是否在主线程同步解码图片。[查看 iOS 的 Swift 栈](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll&platform=ios)
+### 为什么优先检查图片解码？
 
-[![卡顿窗口的主线程采样栈和三个版本的卡顿帧占比](docs/assets/investigations/scroll-zh.png)](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll)
+卡顿时段的主线程栈指向 `FeedImageDecoder.kt:92`。再看[问题版的 CPU 采样](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=cpu)，100 次原生采样中有 58 次出现了图片解码函数。下一步可以检查 `FeedAdapter.kt:148`，确认列表在什么条件下会触发同步解码。
+
+[对比三个版本](https://caliper-apm.github.io/caliper/?lang=zh&theme=dark&tour=scroll)时，保持页面 `home_feed` 和帧算法 `android_frame_metrics_deadline` 一致。卡顿帧占比从 `1.1.0` 的 **3.73%** 降至 `1.2.0` 的 **1.55%**。
 
 ### 图片缓存为什么涨到 112 MiB？
 

@@ -2,9 +2,12 @@
 
 # Caliper APM
 
-**Android, iOS, React Native, Flutter를 지원하는 자체 호스팅 오픈 소스 모바일 APM입니다.**
+**실제 사용자 경험을 중심으로 모바일 앱 성능을 모니터링하고 진단하는 오픈 소스 플랫폼**
 
-크래시 스택과 프레임 지연, 메모리 사용량을 분석하세요. 수정 전후를 비교하면 배포 범위를 넓혀도 될지 판단할 수 있습니다.
+앱 안정성, 응답 속도, 리소스 사용량과 주요 작업의 성공률을 지속적으로 확인하세요.<br>
+호출 스택 샘플, 플레임 그래프, 세션 타임라인으로 원인을 조사하고 버전별 지표를 비교해 개선 효과를 검증하세요.
+
+자체 호스팅 · Android · iOS · React Native · Flutter
 
 **[온라인 데모](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark)** · [SDK 설치](#sdk-설치) · [첫 이벤트 전송 (EN)](docs/first-event.md) · [직접 호스팅하기 (EN)](docs/self-hosting.md)
 
@@ -17,34 +20,46 @@
 
 </div>
 
+**“업데이트하고 나서 홈 피드를 스크롤할 때 가끔 끊겨요.”** 사용자 기기를 직접 확인할 수도 없고 테스트 기기에서 재현되지도 않는다면 어디서부터 살펴봐야 할까요?
+
+먼저 버전, 화면, 기기 모델별로 프레임 지연을 비교합니다. 아래 Android 시뮬레이션 예시에서는 홈 피드의 지연 프레임 비율이 <strong>1.71%</strong>에서 <strong>3.73%</strong>로 올랐습니다.
+
+[![목록 항목을 표시할 때 이미지를 동기적으로 디코딩한 메인 스레드 스택과 1.71%에서 3.73%로 올랐다가 수정 후 1.55%로 떨어진 지연 프레임 비율](docs/assets/investigations/scroll-ko.png)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll)
+
+지연 구간에 수집된 메인 스레드 스택을 보면 `onBindViewHolder`가 `decodeSync`를 호출했습니다. `FeedImageDecoder.kt:92`에서 목록 항목을 표시할 때 이미지를 동기적으로 디코딩하는지 확인하세요. 수정 버전에서는 지연 프레임 비율이 <strong>1.55%</strong>로 낮아졌습니다.
+
+**[Android 스택 보기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll)** · [iOS 스택 보기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll&platform=ios) · [CPU 샘플과 비교하기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu)
+
 ## Caliper로 어떤 문제를 분석할 수 있나요?
 
-질문을 선택하면 해당 분석 화면이 열립니다. 읽기 전용 데모는 14일간의 모의 데이터를 사용합니다.
+증상을 선택하면 해당 분석 화면이 열립니다. 읽기 전용 데모는 14일간의 모의 데이터를 사용합니다. 표의 소요 시간은 Android 버전 `1.1.0` 기준입니다.
 
-| 데모에서 살펴볼 문제 | 확인할 단서 |
+| 문제 상황 | 확인할 단서 |
 | --- | --- |
+| [업데이트 후 스크롤이 끊기나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) | 버전별 지연 프레임 비율을 비교하고 같은 구간에 수집된 메인 스레드 스택을 확인합니다. |
+| [화면이 뜬 뒤에도 내용을 기다려야 하나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) | 첫 표시 시간(P90 503 ms)과 전체 표시 시간(P90 1,213 ms)을 비교하고 전체 표시 보고 비율을 확인합니다. |
+| [요청은 빠른데 새로고침은 왜 느릴까요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh) | 네트워크 요청은 P90 94 ms, JSON 파싱은 P90 265 ms입니다. 이미지 미리 가져오기와 목록 갱신 시간도 확인할 수 있습니다. |
+| [HTTP 200인데 작업은 실패했나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=business) | 재시도 후 최종 결과를 HTTP 오류, 파싱 오류, 앱이 보고한 비즈니스 로직 오류로 구분합니다. |
+| [이미지 캐시가 계속 커지나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=memory) | 힙 프로브의 참조 경로를 따라가며 버전별 보유 메모리를 비교합니다. |
+| [스크롤할 때 CPU 사용량이 급증하나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu) | 프로세스 CPU 추이와 네이티브 플레임 그래프에서 부하가 집중되는 호출 경로를 찾습니다. |
 | [크래시 직전에 무슨 일이 있었나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=crash) | 복원한 호출 스택과 세션 타임라인의 이벤트를 대조합니다. |
-| [스크롤이 왜 끊기나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll) | 프레임이 지연된 구간의 메인 스레드 스택에서 소스 코드 위치를 찾습니다. |
-| [앱을 켜면 언제 화면이 준비되나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=load) | 첫 표시와 전체 표시 시간, 전체 표시 보고 비율을 비교합니다. |
-| [새로고침이 어디서 느려지나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=refresh) | 네트워크 요청, JSON 파싱, 이미지 미리 가져오기, 목록 갱신 시간을 봅니다. |
-| [요청은 성공했는데 작업은 왜 실패했나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=business) | 재시도 후 최종 결과를 HTTP, 파싱, 비즈니스 로직 오류로 구분합니다. |
-| [무엇이 메모리를 차지하나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=memory) | 힙 프로브의 참조 경로를 따라가며 버전별 보유 메모리를 비교합니다. |
-| [어떤 함수가 CPU를 많이 쓰나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu) | 프로세스 CPU 추이와 네이티브 플레임 그래프에서 호출 경로를 찾습니다. |
 | [백그라운드에서 배터리가 빨리 닳나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=power) | CPU, 트래픽, 위치 정보 사용, 웨이크 락과 발열을 확인합니다. **소스 빌드 전용** |
-| [미리 받은 동영상 중 얼마나 쓰지 않았나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 시간 내 재생 비율과 사용하지 않은 다운로드 용량을 비교합니다. **소스 빌드 전용** |
-| [배포를 확대해도 될까요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=release) | 기준 버전과 배포 후보의 표본 수와 배포 판정 근거를 확인합니다. |
+| [미리 받은 영상 중 얼마나 쓰지 않았나요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 시간 내 재생 비율과 사용하지 않은 다운로드 용량을 비교합니다. **소스 빌드 전용** |
+| [수정 버전 배포를 확대해도 될까요?](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=release) | 기준 버전과 배포 후보의 표본 수와 배포 판정 근거를 확인합니다. |
 
 [Flutter 프레임 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=flutter) · [MCP로 분석](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=mcp) · [네 가지 SDK 비교 (EN)](docs/sdk-capabilities.md)
 
 ## 세 버전으로 살펴보는 수정 효과
 
-Android 데모 앱의 기준 버전 `1.0.0`, 문제가 생긴 `1.1.0`, 수정 버전 `1.2.0`을 비교합니다. 데모는 서버가 `/v1/ingest`로 받은 이벤트를 집계한 스냅샷입니다. [내 앱 분석하기](#local-demo)
+Android 데모 앱의 모의 데이터로 기준 버전 `1.0.0`, 문제가 생긴 `1.1.0`, 수정 버전 `1.2.0`을 비교합니다. [내 앱 분석하기](#local-demo)
 
-### 홈 피드 스크롤이 왜 끊길까요?
+<a id="홈-피드-스크롤이-왜-끊길까요"></a>
 
-`home_feed`에 같은 `android_frame_metrics_deadline` 알고리즘을 적용하면 지연 프레임 비율은 1.1.0의 <strong>3.73%</strong>에서 1.2.0의 <strong>1.55%</strong>로 줄었습니다. 수집된 스택의 `FeedImageDecoder.kt:92`에서 목록 항목을 표시할 때 메인 스레드가 이미지를 디코딩하는지 확인하세요. [iOS 스택 보기](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll&platform=ios)
+### 왜 이미지 디코딩부터 확인할까요?
 
-[![해당 구간의 메인 스레드 스택과 버전별 지연 프레임 비율](docs/assets/investigations/scroll-ko.png)](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll)
+프레임이 지연된 구간의 메인 스레드 스택이 `FeedImageDecoder.kt:92`를 가리킵니다. [문제가 발생한 버전의 CPU 샘플](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=cpu)을 보면 네이티브 샘플 100개 중 58개에서도 이미지 디코딩 함수가 나타납니다. 스크롤할 때 이 호출이 메인 스레드를 차단하는지 확인하세요.
+
+[세 버전을 비교](https://caliper-apm.github.io/caliper/?lang=ko&theme=dark&tour=scroll)할 때는 같은 화면 `home_feed`와 같은 측정 방식 `android_frame_metrics_deadline`을 사용합니다. 지연 프레임 비율은 `1.1.0`의 <strong>3.73%</strong>에서 `1.2.0`의 <strong>1.55%</strong>로 낮아졌습니다.
 
 ### 이미지 캐시가 왜 112 MiB까지 늘어났나요?
 

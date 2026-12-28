@@ -2,9 +2,12 @@
 
 # Caliper APM
 
-**Android、iOS、React Native、Flutter に対応した、セルフホスト型のオープンソース APM です。**
+**実際のユーザー体験に着目したモバイルアプリの性能監視・診断プラットフォーム**
 
-クラッシュ時のスタックやフレームの遅延、メモリ使用量から原因を探り、修正の効果を確かめてから配信を広げられます。
+アプリの安定性、応答速度、リソース使用量、主要な操作の成功率を継続的に監視します。<br>
+スタックやフレームグラフ、セッションの時系列から原因を探り、バージョン間で改善効果を確かめられます。
+
+オープンソースでセルフホスト可能。Android、iOS、React Native、Flutter に対応。
 
 **[オンラインデモ](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark)** · [SDK の導入](#sdk-の導入) · [最初のイベントを送る (EN)](docs/first-event.md) · [セルフホスト (EN)](docs/self-hosting.md)
 
@@ -17,34 +20,46 @@
 
 </div>
 
+**「アップデートしてから、ホーム画面のスクロールが時々引っかかる」** ユーザーの端末が手元になく、テスト端末でも再現しない場合、どこから調べますか？
+
+まず、バージョン、画面、機種ごとにフレームの遅延を比較します。以下の Android のシミュレーション例では、ホーム画面で遅延したフレームの割合が **1.71%** から **3.73%** に上昇しました。
+
+[![リストの行を表示する際の同期画像デコードを示すスタックと、1.71% から 3.73% に上昇し、修正後に 1.55% に下がった遅延フレームの割合](docs/assets/investigations/scroll-ja.png)](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll)
+
+遅延時に採取したメインスレッドのスタックを見ると、`onBindViewHolder` が `decodeSync` を呼び出しています。`FeedImageDecoder.kt:92` で、行の表示時に画像を同期的にデコードしていないか確認します。修正版では遅延フレームの割合が **1.55%** に下がりました。
+
+**[Android のスタックを見る](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll)** · [iOS のスタックを見る](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll&platform=ios) · [CPU サンプルと照合する](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=cpu)
+
 ## Caliper で何を調べられる？
 
-調べたい項目を選ぶと、該当する画面が開きます。読み取り専用のデモでは 14 日分のシミュレーションデータを使っています。
+気になる症状を選ぶと、該当する画面が開きます。読み取り専用デモには 14 日分のシミュレーションデータを使用しています。表の所要時間は Android 版 `1.1.0` の値です。
 
-| デモで試す | 確認できること |
+| 調べたい症状 | 確認できること |
 | --- | --- |
-| [クラッシュ直前に何が起きた？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=crash) | 復元したスタックとセッション内の操作履歴を照合します。 |
-| [スクロールがカクつくのはなぜ？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll) | フレームが遅れた時間帯のメインスレッドのスタックから該当行を探します。 |
-| [起動後、いつ画面が使える？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=load) | 初回表示と完全表示の時間、完全表示の報告率を比較します。 |
-| [更新のどこで時間がかかる？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=refresh) | 通信、JSON 解析、画像の先読み、リスト更新の所要時間を比べます。 |
-| [通信に成功したのに操作が失敗した？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=business) | 再試行後の結果を HTTP、解析、業務処理のエラーに分けます。 |
-| [何がメモリを占有している？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=memory) | ヒーププローブが記録した参照をたどり、各バージョンの保持量を比較します。 |
-| [どの関数が CPU を使っている？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=cpu) | プロセスの CPU 使用率とネイティブのフレームグラフを確認します。 |
+| [更新後にスクロールがカクつく？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll) | バージョン別の遅延フレーム率と、遅延時に採取したメインスレッドのスタックを確認します。 |
+| [画面が出ても、まだ中身が見えない？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=load) | 初回表示（P90 で 503 ms）と完全表示（P90 で 1,213 ms）を比べ、完全表示の報告率を確認します。 |
+| [通信は速いのに更新が遅い？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=refresh) | 通信の P90 は 94 ms、JSON 解析の P90 は 265 ms です。画像の先読みやリスト更新の時間も確認できます。 |
+| [HTTP 200 でも操作が失敗する？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=business) | 再試行後の結果を HTTP、解析、アプリが報告した業務処理のエラーに分けます。 |
+| [画像キャッシュが増え続ける？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=memory) | ヒーププローブが記録した参照をたどり、各バージョンのメモリ保持量を比較します。 |
+| [スクロール中に CPU 使用率が上がる？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=cpu) | プロセスの CPU 使用率とネイティブのフレームグラフで、負荷が集中する処理を探します。 |
+| [クラッシュ直前に何が起きた？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=crash) | 復元したスタックとセッションに記録されたイベントを照合します。 |
 | [バックグラウンドで電池が減る？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=power) | CPU、通信量、位置情報、WakeLock、発熱を確認します。**ソース版のみ** |
 | [先読みした動画は使われた？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | 時間内に再生できた割合と未使用のダウンロード量を比べます。**ソース版のみ** |
-| [段階的な配信を広げてよい？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=release) | 基準版と候補版のサンプル数、リリース判定の根拠を確認します。 |
+| [修正版の配信を広げてよい？](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=release) | 基準版と候補版のサンプル数、リリース判定の根拠を確認します。 |
 
 [Flutter のフレーム分析](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=flutter) · [MCP で調査](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=mcp) · [4 種類の SDK を比較 (EN)](docs/sdk-capabilities.md)
 
 ## 3 つのバージョンで修正の効果を確かめる
 
-Android デモアプリの基準版 `1.0.0`、問題のある `1.1.0`、修正版 `1.2.0` を比較します。デモは `/v1/ingest` 経由で受け取ったイベントを集計したスナップショットです。[自分のアプリを調べる](#local-demo)
+Android デモアプリのシミュレーションデータで、基準版 `1.0.0`、問題のある `1.1.0`、修正版 `1.2.0` を比較します。[自分のアプリを調べる](#local-demo)
 
-### ホーム画面のスクロールが重くなったのはなぜ？
+<a id="ホーム画面のスクロールが重くなったのはなぜ"></a>
 
-Android の `home_feed` を同じ `android_frame_metrics_deadline` で比べると、遅延フレームの割合は 1.1.0 の **3.73%** から 1.2.0 の **1.55%** に下がりました。スタックの `FeedImageDecoder.kt:92` を手がかりに、リストの表示時にメインスレッドで画像をデコードしていないか確認します。[iOS のスタックを見る](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll&platform=ios)
+### なぜ画像のデコードから調べるのか？
 
-[![同じ時間帯のスタックと各バージョンの遅延フレーム率](docs/assets/investigations/scroll-ja.png)](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll)
+遅延時のメインスレッドのスタックは `FeedImageDecoder.kt:92` を指しています。[問題が起きたバージョンの CPU サンプル](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=cpu)でも、ネイティブのサンプル 100 件中 58 件に画像デコード関数が現れました。スクロール中にこの処理がメインスレッドをブロックしていないか確認します。
+
+[各バージョンを比較](https://caliper-apm.github.io/caliper/?lang=ja&theme=dark&tour=scroll)するときは、画面を `home_feed`、計測方法を `android_frame_metrics_deadline` にそろえます。遅延したフレームの割合は `1.1.0` の **3.73%** から `1.2.0` の **1.55%** に下がりました。
 
 ### 画像キャッシュが 112 MiB に増えたのはなぜ？
 

@@ -2,9 +2,12 @@
 
 # Caliper APM
 
-**Quelloffenes, selbst gehostetes Mobile APM für Android, iOS, React Native und Flutter.**
+**Open-Source-APM für mobile Apps mit Fokus auf die Nutzererfahrung**
 
-Finde die Ursache für Abstürze, Ruckler und Speicherprobleme. Prüfe die Korrektur vor dem Rollout.
+Verfolge Stabilität, Antwortzeiten, Ressourcenverbrauch und Erfolgsraten wichtiger Aktionen.<br>
+Prüfe Stacktraces, Flamegraphs und Sitzungsverläufe. Ein Versionsvergleich zeigt, ob die Korrektur wirkt.
+
+Self-Hosting · Android · iOS · React Native · Flutter
 
 **[Demo öffnen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark)** · [SDK installieren](#sdk-installieren) · [Erstes Ereignis senden (EN)](docs/first-event.md) · [Selbst hosten (EN)](docs/self-hosting.md)
 
@@ -17,34 +20,46 @@ Finde die Ursache für Abstürze, Ruckler und Speicherprobleme. Prüfe die Korre
 
 </div>
 
+**„Seit dem Update ruckelt der Feed beim Scrollen.“** Wie gehst du ohne das betroffene Gerät vor, wenn der Fehler bei dir nicht auftritt?
+
+Vergleiche die Framezeiten nach Version, Ansicht und Gerätemodell. In diesem simulierten Android-Beispiel stieg der Anteil verspäteter Frames im Feed von **1,71 %** auf **3,73 %**.
+
+[![Beim Anzeigen einer Zeile dekodiert der Hauptthread ein Bild. Der Anteil verspäteter Frames stieg von 1,71 % auf 3,73 % und sank nach der Korrektur auf 1,55 %.](docs/assets/investigations/scroll-de.png)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll)
+
+Der Stacktrace des Hauptthreads aus diesem Zeitraum zeigt, dass `onBindViewHolder` die Methode `decodeSync` aufrief. Prüfe in `FeedImageDecoder.kt:92`, ob beim Anzeigen einer Zeile synchron ein Bild dekodiert wird. Nach der Korrektur sank der Anteil verspäteter Frames auf **1,55 %**.
+
+**[Android-Stacktrace ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll)** · [iOS-Stacktrace ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll&platform=ios) · [CPU-Profil prüfen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu)
+
 ## Was kannst du mit Caliper untersuchen?
 
-Wähle ein Beispiel aus 14 Tagen simuliertem Datenverkehr. Die Demo ist schreibgeschützt.
+Wähle eine Frage, um die passende Ansicht zu öffnen. Die schreibgeschützte Demo zeigt 14 Tage simulierten Datenverkehr. Die Zeiten in der Tabelle stammen aus der Android-Version `1.1.0`.
 
-| Demo | Was die Konsole zeigt |
+| Was fällt auf? | Was du prüfen kannst |
 | --- | --- |
-| [Was passierte vor dem Absturz?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=crash) | Stacktrace und Ereignisse vor dem Absturz |
-| [Warum ruckelt die Liste?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) | Codezeile im Stack des Hauptthreads beim Ruckeln |
-| [Wann ist die Seite bereit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) | Zeit bis zur ersten und vollständigen Anzeige, Messabdeckung |
-| [Was bremst das Neuladen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh) | Dauer von Anfrage, JSON-Analyse, Bildabruf und Aufbau der Liste |
-| [Fehler trotz HTTP 200?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) | HTTP-, Parsing- und fachliche Fehler nach dem letzten Versuch |
-| [Was belegt den Speicher?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory) | Referenzpfade im Heap und gebundener Speicher pro Version |
-| [Was kostet CPU-Zeit?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) | CPU-Last des Prozesses und häufige Aufrufe im Flamegraph |
-| [Warum sinkt der Akkustand?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) | CPU, Datenverkehr und Wärme im Hintergrund · **Nur im Quellcode** |
-| [Wie viel Video bleibt ungenutzt?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Anteil pünktlicher Starts und ungenutzte Downloads · **Nur im Quellcode** |
-| [Rollout fortsetzen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=release) | Anzahl der Messwerte und Gründe für die Freigabe oder Sperre |
+| [Seit dem Update ruckelt die Liste.](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) | Vergleiche den Anteil verspäteter Frames je Version und prüfe den Stacktrace des Hauptthreads aus demselben Zeitraum. |
+| [Die Ansicht ist da, aber der Inhalt fehlt noch.](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=load) | Vergleiche das P90 bis zur ersten Anzeige (503 ms) mit dem P90 bis zur vollständigen Anzeige (1.213 ms). Prüfe die Messabdeckung. |
+| [Die Anfrage ist schnell. Warum dauert das Neuladen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=refresh) | Das P90 lag für die Anfrage bei 94 ms und für die JSON-Analyse bei 265 ms. Prüfe auch das Vorladen der Bilder und die Aktualisierung der Liste. |
+| [Die Aktion schlägt trotz HTTP 200 fehl.](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=business) | Unterscheide nach dem letzten Versuch zwischen HTTP-, Parsing- und von der App gemeldeten fachlichen Fehlern. |
+| [Der Bildcache wächst weiter.](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=memory) | Verfolge die Referenzen der Heap-Analyse und vergleiche den gebundenen Speicher je Version. |
+| [Beim Scrollen steigt die CPU-Last.](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) | Vergleiche die CPU-Last des Prozesses mit häufigen Aufrufpfaden im nativen Flamegraph. |
+| [Was passierte kurz vor dem Absturz?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=crash) | Gleiche den aufgelösten Stacktrace mit den protokollierten Ereignissen der Sitzung ab. |
+| [Im Hintergrund entlädt sich der Akku.](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=power) | Prüfe CPU, Datenverkehr, Standortzugriffe, Wake Locks und Wärmeentwicklung. **Nur im Quellcode** |
+| [Wie viele Videodaten wurden umsonst geladen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tab=waste&version=1.1.0&scene=home_feed) | Vergleiche den Anteil pünktlicher Wiedergabestarts mit ungenutzten Downloads. **Nur im Quellcode** |
+| [Hat die Korrektur geholfen?](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=release) | Vergleiche die Versionen und prüfe Stichprobengröße und Gründe für die Freigabe oder Sperre. |
 
 [Flutter-Frames ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=flutter) · [Mit MCP untersuchen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=mcp) · [Alle vier SDKs vergleichen (EN)](docs/sdk-capabilities.md)
 
 ## Drei Beispiele für den Versionsvergleich
 
-Vergleiche die Basisversion (`1.0.0`), die fehlerhafte Version (`1.1.0`) und die Korrektur (`1.2.0`) der Android-Demo. Der Server fasst die über `/v1/ingest` empfangenen Ereignisse zu einer Momentaufnahme zusammen. [Eigene App untersuchen](#local-demo).
+Die simulierten Daten der Android-Demo zeigen die Basisversion `1.0.0`, die fehlerhafte Version `1.1.0` und die Korrektur `1.2.0`. [Eigene App untersuchen](#local-demo).
 
-### Warum ruckelt der Startbildschirm?
+<a id="warum-ruckelt-der-startbildschirm"></a>
 
-In `home_feed` sank der Anteil verspäteter Frames von **3,73 %** in Version 1.1.0 auf **1,55 %** in Version 1.2.0. Beide Messungen verwenden `android_frame_metrics_deadline`. Der Stacktrace verweist auf `FeedImageDecoder.kt:92`. Prüfe, ob der Hauptthread beim Befüllen der Liste Bilder dekodiert. [iOS-Stacktrace ansehen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll&platform=ios).
+### Warum zuerst die Bilddekodierung prüfen?
 
-[![Stack des Hauptthreads beim Ruckeln und Anteil verspäteter Frames je Version](docs/assets/investigations/scroll-de.png)](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll)
+Der Stacktrace des Hauptthreads verweist auf `FeedImageDecoder.kt:92`. Auch im [CPU-Profil der betroffenen Version](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=cpu) taucht der Bilddekoder in 58 von 100 nativen Stichproben auf. Prüfe, ob dieser Aufruf den Hauptthread beim Scrollen blockiert.
+
+Verwende beim [Vergleich der drei Versionen](https://caliper-apm.github.io/caliper/?lang=de&theme=dark&tour=scroll) dieselbe Ansicht (`home_feed`) und dieselbe Messmethode (`android_frame_metrics_deadline`). Der Anteil verspäteter Frames sank von **3,73 %** in `1.1.0` auf **1,55 %** in `1.2.0`.
 
 ### Warum wuchs der Bildcache auf 112 MiB?
 
